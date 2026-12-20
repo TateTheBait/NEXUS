@@ -76,3 +76,32 @@ export function toggleProperties() {
   if (p) dockApi.removePanel(p);
   else dockApi.addPanel({ id: "properties", component: "properties", title: "Properties", position: { direction: "right" }, initialWidth: 290 });
 }
+
+/** Show the transfer queue docked below the file panes; does nothing if already open. */
+export function ensureTransfersPanel(focus = false) {
+  if (!dockApi) return;
+  const existing = dockApi.getPanel("transfers");
+  if (existing) {
+    if (focus) existing.api.setActive();
+    return;
+  }
+  const ref = dockApi.panels.find((p) => p.id.startsWith("browser-"));
+  const previous = dockApi.activePanel;
+  // Not `inactive: true`: in a new group that leaves the group with no active
+  // panel and Dockview shows the empty watermark instead of the queue.
+  dockApi.addPanel({
+    id: "transfers",
+    component: "transfers",
+    title: "Transfers",
+    position: ref ? { referencePanel: ref.id, direction: "below" } : { direction: "below" },
+    initialHeight: 200,
+  });
+  if (!focus) previous?.api.setActive();
+}
+
+export function toggleTransfers() {
+  if (!dockApi) return;
+  const p = dockApi.getPanel("transfers");
+  if (p) dockApi.removePanel(p);
+  else ensureTransfersPanel(true);
+}

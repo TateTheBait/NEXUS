@@ -1,0 +1,239 @@
+use super::*;
+use std::time::Duration;
+
+fn mgr() -> TransferManager {
+    TransferManager::new(Arc::new(|_| {}), 2)
+}
+
+async fn wait(m: &TransferManager, id: u64) -> JobSnapshot {
+    for _ in 0..500 {
+        let s = m.get(id).unwrap();
+        if s.status.is_finished() {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("transfer {id} did not finish: {:?}", m.get(id));
+}
+
+async fn wait_conflict(m: &TransferManager, id: u64) -> Conflict {
+    for _ in 0..500 {
+        if let Some(c) = m.get(id).unwrap().conflict {
+            return c;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no conflict raised");
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_a_tree_and_verifies() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("src");
+    fs::create_dir_all(src.join("a/b")).unwrap();
+    fs::write(src.join("a/b/deep.bin"), vec![7u8; 3_000_000]).unwrap();
+    fs::write(src.join("top.txt"), "hello").unwrap();
+    fs::create_dir(src.join("empty")).unwrap();
+    let dst = d.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+
+    let m = mgr();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(r.total_files, 2);
+    assert_eq!(r.verified_files, 2);
+    assert_eq!(r.done_bytes, 3_000_005);
+    assert_eq!(fs::read(dst.join("src/a/b/deep.bin")).unwrap().len(), 3_000_000);
+    assert!(dst.join("src/empty").is_dir(), "empty folders are copied");
+    assert!(src.join("top.txt").exists(), "copy keeps the source");
+    let leftovers: Vec<_> = walk(&dst).into_iter().filter(|p| s(p).ends_with(".nexus-partial")).collect();
+    assert!(leftovers.is_empty(), "no temp files left: {leftovers:?}");
+}
+
+fn walk(p: &Path) -> Vec<PathBuf> {
+    let mut v = vec![];
+    for e in fs::read_dir(p).unwrap().flatten() {
+        v.push(e.path());
+        if e.path().is_dir() {
+            v.extend(walk(&e.path()));
+        }
+    }
+    v
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn never_overwrites_without_a_decision() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("f.txt"), "new").unwrap();
+    let dst = d.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+    fs::write(dst.join("f.txt"), "old").unwrap();
+    let m = mgr();
+
+    // Ask -> Skip
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let c = wait_conflict(&m, id).await;
+    assert_eq!(c.destination_size, Some(3));
+    assert_eq!(m.get(id).unwrap().status, JobStatus::AwaitingConflict);
+    m.resolve_conflict(id, ConflictAction::Skip, false).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.skipped_files, 1);
+    assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
+
+    // Keep both
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::KeepBoth).unwrap();
+    wait(&m, id).await;
+    assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
+    assert_eq!(fs::read_to_string(dst.join("f (2).txt")).unwrap(), "new");
+
+    // Replace
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    wait_conflict(&m, id).await;
+    m.resolve_conflict(id, ConflictAction::Replace, false).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "new");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_to_remaining_conflicts() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("src");
+    let dst = d.path().join("dst");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(dst.join("src")).unwrap();
+    for i in 0..3 {
+        fs::write(src.join(format!("{i}.txt")), "new").unwrap();
+        fs::write(dst.join("src").join(format!("{i}.txt")), "old").unwrap();
+    }
+    let m = mgr();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Ask).unwrap();
+    wait_conflict(&m, id).await;
+    m.resolve_conflict(id, ConflictAction::Skip, true).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.skipped_files, 3, "one answer applied to all three");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_into_same_folder_makes_a_copy() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("doc.txt"), "x").unwrap();
+    let m = mgr();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("doc.txt"))], &s(d.path()), ConflictPolicy::Replace).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    assert!(d.path().join("doc (2).txt").exists());
+    assert_eq!(fs::read_to_string(d.path().join("doc.txt")).unwrap(), "x");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn move_same_volume_renames() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("folder");
+    fs::create_dir_all(src.join("inner")).unwrap();
+    fs::write(src.join("inner/f.txt"), "abc").unwrap();
+    let dst = d.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+    let m = mgr();
+    let id = m.start(TransferKind::Move, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(r.done_files, 1);
+    assert!(!src.exists());
+    assert_eq!(fs::read_to_string(dst.join("folder/inner/f.txt")).unwrap(), "abc");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn move_merging_into_existing_folder_keeps_skipped_sources() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("data");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.txt"), "a").unwrap();
+    fs::write(src.join("b.txt"), "b-new").unwrap();
+    let dst = d.path().join("dst");
+    fs::create_dir_all(dst.join("data")).unwrap();
+    fs::write(dst.join("data/b.txt"), "b-old").unwrap();
+    let m = mgr();
+    let id = m.start(TransferKind::Move, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Skip).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert!(!src.join("a.txt").exists());
+    assert_eq!(fs::read_to_string(src.join("b.txt")).unwrap(), "b-new", "skipped source kept");
+    assert!(src.exists(), "non-empty source folder is not removed");
+    assert_eq!(fs::read_to_string(dst.join("data/b.txt")).unwrap(), "b-old");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_copy_into_itself_and_other_providers() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("x");
+    fs::create_dir_all(src.join("y")).unwrap();
+    let m = mgr();
+    let e = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&src.join("y")), ConflictPolicy::Ask).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidPath);
+    let e = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&src), ConflictPolicy::Ask).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidPath);
+    // Sibling with a shared prefix is fine: x -> x2
+    fs::create_dir(d.path().join("x2")).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&d.path().join("x2")), ConflictPolicy::Ask).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    let e = m.start(TransferKind::Copy, "sftp", vec![s(&src)], &s(d.path()), ConflictPolicy::Ask).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_while_waiting_for_conflict_and_retry() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("f.txt"), "new").unwrap();
+    let dst = d.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+    fs::write(dst.join("f.txt"), "old").unwrap();
+    let m = mgr();
+    let id = m.start(TransferKind::Move, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    wait_conflict(&m, id).await;
+    m.cancel(id).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Cancelled);
+    assert!(d.path().join("f.txt").exists(), "source untouched after cancel");
+    assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
+    let again = m.retry(id).unwrap();
+    wait_conflict(&m, again).await;
+    m.resolve_conflict(again, ConflictAction::KeepBoth, false).unwrap();
+    assert_eq!(wait(&m, again).await.status, JobStatus::Completed);
+    assert!(dst.join("f (2).txt").exists());
+    m.clear_finished();
+    assert!(m.list().is_empty());
+}
+
+#[test]
+fn unique_names() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.tar.gz"), "").unwrap();
+    fs::write(d.path().join("a.tar (2).gz"), "").unwrap();
+    assert_eq!(unique_destination(&d.path().join("a.tar.gz")), d.path().join("a.tar (3).gz"));
+    fs::create_dir(d.path().join("dir.v1")).unwrap();
+    assert_eq!(unique_destination(&d.path().join("dir.v1")), d.path().join("dir.v1 (2)"));
+}
+
+/// Regression: Tauri runs synchronous commands on the main thread, outside any
+/// Tokio runtime. Starting a transfer there must not panic.
+#[test]
+fn start_works_outside_a_tokio_runtime() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("f.txt"), "x").unwrap();
+    let dst = d.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+    let m = mgr();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    for _ in 0..500 {
+        if m.get(id).unwrap().status.is_finished() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(m.get(id).unwrap().status, JobStatus::Completed);
+    assert!(dst.join("f.txt").exists());
+}

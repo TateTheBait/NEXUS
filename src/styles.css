@@ -97,7 +97,7 @@
   --color-network: var(--network);
   --color-analysis: var(--analysis);
   --color-neutral: var(--neutral);
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
@@ -105,7 +105,8 @@ html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg-0);
   color: var(--text-1);
-  font-family: var(--font-sans);
+  font-family: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss01"; /* Inter: single-storey a, open digits */
   font-size: var(--font-size);
   -webkit-font-smoothing: antialiased;
   user-select: none;

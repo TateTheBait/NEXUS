@@ -8,10 +8,15 @@ import { api } from "../../lib/ipc";
 import { baseName, parentOf } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { isContainer, type Entry, type NexusError } from "../../types/nexus";
-import { qk, useListing } from "../queries";
+import { isAvailable, isContainer, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { qk, useCapabilities, useListing } from "../queries";
+import { addBookmarkCurrent, buildMenu } from "./menu";
+import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer } from "./actions";
+import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
+import { useUi } from "../../stores/ui";
 import { FileList } from "./FileList";
 import { PathBar } from "./PathBar";
+import { BrowserMenu } from "./BrowserMenu";
 
 export interface BrowserParams {
   providerId: string;
@@ -28,6 +33,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   const providerId = pane?.providerId ?? props.params.providerId;
   const qc = useQueryClient();
   const listing = useListing(providerId, path);
+  const caps = useCapabilities(providerId, path);
+  const clipboard = useUi((s) => s.clipboard);
+  const [bgDrop, setBgDrop] = useState(false);
   const [pathFocus, setPathFocus] = useState(0);
   const [listFocus, setListFocus] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -74,8 +82,51 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
     }
   };
 
+  const can = (c: Capability) => isAvailable(caps.data?.[c]);
+  const recycleAvailable = caps.data?.delete?.level === "native";
+  const ctx = {
+    paneId: id,
+    providerId,
+    path,
+    selected: selectedEntries,
+    can,
+    recycleAvailable,
+    clipboard,
+    open,
+    refresh,
+  };
+
+  const canDropInto = (target: string) => {
+    const drag = getDrag();
+    if (!drag || drag.providerId !== providerId) return false;
+    const t = target.replace(/\\$/, "").toLowerCase();
+    if (drag.sourceFolder.replace(/\\$/, "").toLowerCase() === t) return false;
+    return !drag.paths.some((p) => p.toLowerCase() === t);
+  };
+  const dropInto = (target: string, mods: { ctrl: boolean; shift: boolean }) => {
+    const drag = getDrag();
+    setDrag(null);
+    if (!drag || !canDropInto(target)) return;
+    startTransfer(dropKind(drag.paths[0]!, target, mods), providerId, drag.paths, target);
+  };
+
   const paneKeys = (e: KeyboardEvent<HTMLDivElement>): boolean => {
-    if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) {
+    const k = e.key.toLowerCase();
+    if (e.key === "F2" && selectedEntries.length === 1 && can("rename")) {
+      renameEntry(id, providerId, selectedEntries[0]!);
+    } else if (e.key === "Delete" && selectedEntries.length > 0 && can("delete")) {
+      deleteEntries(providerId, selectedEntries, { permanent: e.shiftKey, recycleAvailable });
+    } else if (e.ctrlKey && e.shiftKey && k === "n" && can("create_directory")) {
+      newFolder(id, providerId, path);
+    } else if (e.ctrlKey && !e.shiftKey && k === "c" && selectedEntries.length > 0) {
+      copyToClipboard("copy", providerId, selectedEntries.map((x) => x.path));
+    } else if (e.ctrlKey && !e.shiftKey && k === "x" && selectedEntries.length > 0 && can("move")) {
+      copyToClipboard("cut", providerId, selectedEntries.map((x) => x.path));
+    } else if (e.ctrlKey && !e.shiftKey && k === "v" && clipboard) {
+      pasteInto(providerId, path);
+    } else if (e.ctrlKey && k === "d") {
+      addBookmarkCurrent(providerId, path);
+    } else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) {
       up();
     } else if (e.altKey && e.key === "ArrowLeft") {
       ws.back(id);
@@ -170,39 +221,66 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         </div>
       )}
 
+      <BrowserMenu items={() => buildMenu(ctx)}>
+        <div
+          className={`flex min-h-0 flex-1 flex-col ${bgDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes(NEXUS_MIME) || !canDropInto(path)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+            if (!bgDrop) setBgDrop(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setBgDrop(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setBgDrop(false);
+            dropInto(path, { ctrl: e.ctrlKey, shift: e.shiftKey });
+          }}
+        >
       {listing.isPending ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-fg-3" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden /> Reading folder…
+          <div className="flex flex-1 items-center justify-center gap-2 text-fg-3" role="status">
+            <Loader2 size={14} className="animate-spin" aria-hidden /> Reading folder…
+          </div>
+        ) : listing.isError ? (
+          <ListingError error={listing.error} onRetry={refresh} onUp={parent ? up : undefined} onBack={pane.index > 0 ? () => ws.back(id) : undefined} />
+        ) : (
+          <>
+            {visible.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3">
+                <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
+                <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
+                {!pane.filter && hiddenCount > 0 && (
+                  <button type="button" className="text-accent hover:underline" onClick={() => ws.setShowHidden(true)}>
+                    Show {hiddenCount} hidden item{hiddenCount === 1 ? "" : "s"}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <FileList
+                entries={visible}
+                sel={pane}
+                sort={pane.sort}
+                rowHeight={ROW_HEIGHT[ws.density]}
+                onSort={(s) => ws.setSort(id, s)}
+                onSelect={(s) => ws.setSelection(id, s)}
+                onOpen={open}
+                onKeyDown={paneKeys}
+                focusSignal={listFocus}
+                onDragStartEntries={(entry) => {
+                  const paths = pane.selection.includes(entry.path) ? visible.filter((v) => pane.selection.includes(v.path)).map((v) => v.path) : [entry.path];
+                  setDrag({ providerId, paths, sourceFolder: path, folders: visible.filter((v) => paths.includes(v.path) && isContainer(v)).map((v) => v.path) });
+                  return paths;
+                }}
+                canDropInto={canDropInto}
+                onDropInto={(t, m) => dropInto(t, m)}
+              />
+            )}
+          </>
+        )}
         </div>
-      ) : listing.isError ? (
-        <ListingError error={listing.error} onRetry={refresh} onUp={parent ? up : undefined} onBack={pane.index > 0 ? () => ws.back(id) : undefined} />
-      ) : (
-        <>
-          {visible.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3">
-              <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
-              <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
-              {!pane.filter && hiddenCount > 0 && (
-                <button type="button" className="text-accent hover:underline" onClick={() => ws.setShowHidden(true)}>
-                  Show {hiddenCount} hidden item{hiddenCount === 1 ? "" : "s"}
-                </button>
-              )}
-            </div>
-          ) : (
-            <FileList
-              entries={visible}
-              sel={pane}
-              sort={pane.sort}
-              rowHeight={ROW_HEIGHT[ws.density]}
-              onSort={(s) => ws.setSort(id, s)}
-              onSelect={(s) => ws.setSelection(id, s)}
-              onOpen={open}
-              onKeyDown={paneKeys}
-              focusSignal={listFocus}
-            />
-          )}
-        </>
-      )}
+      </BrowserMenu>
 
       <div className="flex h-6 shrink-0 items-center gap-3 border-t border-line bg-bg-2 px-2.5 text-[11px] text-fg-3" aria-live="polite">
         {listing.data && (

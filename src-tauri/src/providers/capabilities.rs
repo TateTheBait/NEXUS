@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     ListDirectory,
+    MetadataRetrieval,
+    CreateDirectory,
     ReadFile,
     WriteFile,
     Upload,
@@ -31,11 +33,14 @@ pub enum Capability {
     ServerSideCopy,
     AtomicOperations,
     MetadataModification,
+    ResumableTransfers,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 21] = [
+    pub const ALL: [Capability; 24] = [
         Capability::ListDirectory,
+        Capability::MetadataRetrieval,
+        Capability::CreateDirectory,
         Capability::ReadFile,
         Capability::WriteFile,
         Capability::Upload,
@@ -56,6 +61,7 @@ impl Capability {
         Capability::ServerSideCopy,
         Capability::AtomicOperations,
         Capability::MetadataModification,
+        Capability::ResumableTransfers,
     ];
 }
 

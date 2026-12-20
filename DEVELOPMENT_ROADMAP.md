@@ -1,45 +1,38 @@
 # NEXUS — Development Roadmap
 
-Ordered by the addendum's MVP priority (§2.8, §14). Each milestone ends with: tests run,
-the feature verified in the running app, and PROJECT_STATE.md / FEATURE_STATUS.md updated.
+Source of truth: the NEXUS Master Development Prompt (phases §20, MVP priorities §21) plus the
+Universal Storage addendum. Remaining hackathon time has not been stated; order follows §21.
 
-## M1 — Foundation (in progress)
-Scaffold, capability contract, local provider, volume discovery, app shell with design tokens,
-connection sidebar (drives + quick access), dual-pane Dockview workspace, virtualized file list
-with sorting/filtering/selection/keyboard navigation, properties + capabilities panel,
-layout restore (localStorage interim).
-**Exit:** browse two local drives side by side in the real app; UNC paths typed into the path bar work.
+Each milestone ends with: tests run, behaviour verified in the running app, docs updated.
 
-## M2 — Persistence + transfer engine
-SQLite (rusqlite) for preferences, bookmarks, workspace layouts, transfer history.
-Rust transfer engine: bounded-concurrency queue, real byte progress via Tauri channels,
-cancel/retry, conflict resolution (skip/replace/keep both/rename), temp-file + rename writes,
-cross-provider move = copy → verify → delete source. New folder, rename, delete to Recycle Bin.
-Drag and drop between panes. Transfer queue panel.
+| # | Phase (master §20) | Status | Notes |
+|---|---|---|---|
+| 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks) done. Layouts/history in SQLite outstanding. |
+| 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts, accent colors, settings UI outstanding. |
+| 3 | Local file manager | 🟡 **← current** | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
+| 4 | Connections | ⬜ | Connection manager, Quick/Guided Connect, tooltips, help panel, SMB, real SFTP, Credential Manager, testing. |
+| 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
+| 6 | Storage analyzer | ⬜ | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
+| 7 | Archives | ⬜ | ZIP browse/extract/create via `safe_join`. |
+| 8 | Automation & search | ⬜ | Post-MVP unless time allows. |
+| 9 | Polish & delivery | ⬜ | Installer, README screenshots, demo run-through. |
 
-## M3 — Connections framework
-Saved connection model, Windows Credential Manager storage (never plaintext), connection sidebar
-states (connected/connecting/auth required/error…), Quick Connect + Guided Connect sharing one
-form state, tooltip/help definitions stored separately from forms, Test Connection with
-classified diagnostics.
+## Current milestone — Phase 3 local file operations (with the transfer engine core)
+1. Rust transfer engine: job queue, bounded concurrency, progress events, cancel, conflict policy
+   (skip / replace / keep both / ask), temp-file writes, size verification,
+   move = same-volume rename, else copy → verify → delete source.
+2. Rust ops: create folder, rename, delete to Recycle Bin, permanent delete (confirmed).
+3. Capability contract update: create_directory, metadata_retrieval, resumable_transfers; local ops become native.
+4. UI: context menu, keyboard shortcuts (F2, Del, Shift+Del, Ctrl+Shift+N, Ctrl+C/X/V, F5/F6 to other pane),
+   confirm dialogs, conflict dialog, transfer queue panel, drag & drop between panes.
+5. Bookmarks sidebar replacing Quick access (SQLite, removable defaults, any provider).
 
-## M4 — SFTP provider
-russh/ssh2-based adapter, password + key auth, host-key verification (trust-on-first-use with
-explicit confirmation), listing, upload/download through the M2 queue.
+Status: 1–5 implemented; all verified on screen except drag-and-drop. F6 "to other pane" is
+not implemented (the context menu covers it).
 
-## M5 — Network shares
-UNC/SMB share experience: add a share via guided flow, NAS-specific help (Synology, QNAP,
-TrueNAS, Unraid, Windows), clear distinction between Windows-mounted shares and NAS management.
-
-## M6 — ZIP archives
-Browse as virtual directory, selective/full extraction through `safe_join`, archive creation.
-
-## M7 — Storage analyzer
-Background cancellable scan, ECharts treemap, largest files/folders, extension and category
-breakdown, "locate in explorer", logical vs allocated size labelling.
-
-## M8 — Demo hardening + packaging
-Saved workspaces, onboarding/empty states, accessibility pass, NSIS/MSI installer, demo script run end-to-end.
-
-## After MVP
-FTP/FTPS, WebDAV, OneDrive, Google Drive, Dropbox, S3-compatible, 7Z/TAR, then the long tail.
+## Next
+- Real-mouse check of drag-and-drop; then commit Phase 3.
+- Phase 1 remainder: layouts and transfer history in SQLite.
+- Phase 3 remainder: previews (image/text/markdown/JSON/PDF), list & grid views, checksums.
+- Phase 4: connections + real SFTP (MVP #4–5), then SMB (#6).
+- Phase 6 analyzer (#8), Phase 7 ZIP (#9).

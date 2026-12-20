@@ -5,10 +5,11 @@ import { api } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
 import { FileBrowserPanel } from "../browser/FileBrowserPanel";
 import { PropertiesPanel } from "./PropertiesPanel";
+import { TransfersPanel } from "../transfers/TransfersPanel";
 import { addBrowserPane, buildLayout, setDockApi } from "./dock";
 
 const LAYOUT_KEY = "nexus.layout.v1";
-const components = { browser: FileBrowserPanel, properties: PropertiesPanel };
+const components = { browser: FileBrowserPanel, properties: PropertiesPanel, transfers: TransfersPanel };
 const theme = { name: "nexus", className: "dockview-theme-nexus", gap: 0 };
 
 /** Initial folders for a fresh workspace: the system drive and the user's home folder. */

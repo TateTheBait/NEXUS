@@ -88,3 +88,23 @@ describe("toNexusError", () => {
     expect(wrapped.detail).toBe("boom");
   });
 });
+
+import { validateName } from "./names";
+describe("validateName", () => {
+  it("matches backend rules", () => {
+    for (const ok of ["report.pdf", ".gitignore", "日本語"]) expect(validateName(ok)).toBeNull();
+    for (const bad of ["", "..", "a/b", "x:y", "trail.", "CON", "lpt1.txt"]) expect(validateName(bad)).not.toBeNull();
+  });
+});
+
+import { dropKind } from "../features/browser/actions";
+describe("dropKind", () => {
+  it("moves within a drive, copies across, modifiers override", () => {
+    expect(dropKind("C:\\a\\f.txt", "C:\\b", { ctrl: false, shift: false })).toBe("move");
+    expect(dropKind("C:\\a\\f.txt", "E:\\b", { ctrl: false, shift: false })).toBe("copy");
+    expect(dropKind("C:\\a\\f.txt", "C:\\b", { ctrl: true, shift: false })).toBe("copy");
+    expect(dropKind("C:\\a\\f.txt", "E:\\b", { ctrl: false, shift: true })).toBe("move");
+    expect(dropKind("\\\\nas\\a\\x", "\\\\nas\\a\\y", { ctrl: false, shift: false })).toBe("move");
+    expect(dropKind("\\\\nas\\a\\x", "\\\\nas\\b\\y", { ctrl: false, shift: false })).toBe("copy");
+  });
+});

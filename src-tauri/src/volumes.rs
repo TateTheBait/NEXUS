@@ -44,6 +44,13 @@ pub struct Volume {
     pub limitations: Vec<String>,
 }
 
+impl Volume {
+    /// Windows keeps a Recycle Bin on fixed drives only. Removable and network drives delete permanently.
+    pub fn has_recycle_bin(&self) -> bool {
+        self.drive_type == DriveType::Fixed && self.status == VolumeStatus::Ready && !self.read_only
+    }
+}
+
 pub fn filesystem_limitations(fs: Option<&str>) -> Vec<String> {
     match fs.map(|s| s.to_ascii_uppercase()).as_deref() {
         Some("FAT32") | Some("FAT") => vec![

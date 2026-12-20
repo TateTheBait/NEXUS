@@ -87,3 +87,128 @@ pub fn reveal_in_explorer(app: tauri::AppHandle, path: String) -> NexusResult<()
         .reveal_item_in_dir(&p)
         .map_err(|e| NexusError::new(ErrorKind::Io, "Windows Explorer could not show this item.").with_detail(e.to_string()))
 }
+
+// ---- File operations -------------------------------------------------------
+
+fn local_only(provider_id: &str, op: &str) -> NexusResult<()> {
+    if provider_id == LOCAL_PROVIDER_ID {
+        Ok(())
+    } else {
+        Err(NexusError::new(ErrorKind::Unsupported, "This operation is not available for this storage type yet.").op(op).provider(provider_id))
+    }
+}
+
+#[tauri::command]
+pub async fn create_folder(provider_id: String, parent: String, name: String) -> NexusResult<Entry> {
+    local_only(&provider_id, "create_folder")?;
+    crate::providers::local::run_blocking(move || crate::ops::create_folder(&parent, &name)).await
+}
+
+#[tauri::command]
+pub async fn rename_entry(provider_id: String, path: String, new_name: String) -> NexusResult<Entry> {
+    local_only(&provider_id, "rename")?;
+    crate::providers::local::run_blocking(move || crate::ops::rename(&path, &new_name)).await
+}
+
+#[tauri::command]
+pub async fn delete_entries(provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
+    local_only(&provider_id, "delete")?;
+    crate::ops::delete(paths, permanent).await
+}
+
+// ---- Transfers -------------------------------------------------------------
+
+use crate::transfer::{ConflictAction, ConflictPolicy, JobSnapshot, TransferKind, TransferManager};
+
+#[tauri::command]
+pub fn transfer_start(
+    transfers: State<'_, TransferManager>,
+    kind: TransferKind,
+    provider_id: String,
+    sources: Vec<String>,
+    destination: String,
+    policy: ConflictPolicy,
+) -> NexusResult<u64> {
+    transfers.start(kind, &provider_id, sources, &destination, policy)
+}
+
+#[tauri::command]
+pub fn transfer_list(transfers: State<'_, TransferManager>) -> Vec<JobSnapshot> {
+    transfers.list()
+}
+
+#[tauri::command]
+pub fn transfer_cancel(transfers: State<'_, TransferManager>, id: u64) -> NexusResult<()> {
+    transfers.cancel(id)
+}
+
+#[tauri::command]
+pub fn transfer_pause(transfers: State<'_, TransferManager>, id: u64, paused: bool) -> NexusResult<()> {
+    transfers.set_paused(id, paused)
+}
+
+#[tauri::command]
+pub fn transfer_resolve_conflict(transfers: State<'_, TransferManager>, id: u64, action: ConflictAction, apply_to_remaining: bool) -> NexusResult<()> {
+    transfers.resolve_conflict(id, action, apply_to_remaining)
+}
+
+#[tauri::command]
+pub fn transfer_retry(transfers: State<'_, TransferManager>, id: u64) -> NexusResult<u64> {
+    transfers.retry(id)
+}
+
+#[tauri::command]
+pub fn transfer_clear_finished(transfers: State<'_, TransferManager>) {
+    transfers.clear_finished()
+}
+
+// ---- Bookmarks ---------------------------------------------------------------
+
+use crate::db::{Bookmark, Store};
+
+/// Built-in default bookmarks: (default id, label, path). Only folders that exist.
+pub fn default_bookmarks() -> Vec<(String, String, String)> {
+    known_folders().into_iter().map(|f| (f.id.to_string(), f.label.to_string(), f.path)).collect()
+}
+
+#[tauri::command]
+pub fn bookmarks_list(store: State<'_, Store>) -> NexusResult<Vec<Bookmark>> {
+    store.list_bookmarks()
+}
+
+#[tauri::command]
+pub fn bookmark_add(store: State<'_, Store>, provider_id: String, path: String, label: String) -> NexusResult<Bookmark> {
+    let path = if provider_id == LOCAL_PROVIDER_ID { normalize_local_path(&path)?.to_string_lossy().into_owned() } else { path };
+    store.add_bookmark(&provider_id, &path, &label, None)
+}
+
+#[tauri::command]
+pub fn bookmark_remove(store: State<'_, Store>, id: i64) -> NexusResult<()> {
+    store.remove_bookmark(id)
+}
+
+#[tauri::command]
+pub fn bookmark_rename(store: State<'_, Store>, id: i64, label: String) -> NexusResult<()> {
+    store.rename_bookmark(id, &label)
+}
+
+#[tauri::command]
+pub fn bookmark_move(store: State<'_, Store>, id: i64, index: usize) -> NexusResult<()> {
+    store.move_bookmark(id, index)
+}
+
+#[tauri::command]
+pub fn bookmarks_restore_defaults(store: State<'_, Store>) -> NexusResult<usize> {
+    store.restore_default_bookmarks(&default_bookmarks())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStatus {
+    pub persistent: bool,
+}
+
+#[tauri::command]
+pub fn storage_status(store: State<'_, Store>) -> StorageStatus {
+    StorageStatus { persistent: store.persistent }
+}

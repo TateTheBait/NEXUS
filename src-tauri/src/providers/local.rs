@@ -119,35 +119,43 @@ fn stat_blocking(path: PathBuf) -> NexusResult<Entry> {
     Ok(entry_from_path(&path, name, &md))
 }
 
-/// Capabilities for a local location, based on its volume's filesystem.
-pub fn local_capabilities(fs_name: Option<&str>, read_only: bool) -> CapabilitySet {
+/// Capabilities for a local location, based on its volume's filesystem and drive type.
+pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: bool) -> CapabilitySet {
     let fs_upper = fs_name.unwrap_or("").to_ascii_uppercase();
     let fat = fs_upper == "FAT32" || fs_upper == "FAT" || fs_upper == "EXFAT";
     let fs_label = fs_name.unwrap_or("This filesystem").to_string();
-    let engine = "Arrives with the NEXUS transfer engine milestone.";
     CapabilitySet::from_fn(|c| {
         let writes = matches!(
             c,
-            Capability::WriteFile | Capability::Copy | Capability::Move | Capability::Rename | Capability::Delete
-                | Capability::MetadataModification | Capability::AtomicOperations
+            Capability::WriteFile | Capability::CreateDirectory | Capability::Copy | Capability::Move | Capability::Rename
+                | Capability::Delete | Capability::MetadataModification | Capability::AtomicOperations
         );
         if read_only && writes {
             return Support::unsupported("This volume is read-only.");
         }
         match c {
-            Capability::ListDirectory => Support::Native,
-            Capability::QuotaInformation => Support::Native,
-            Capability::ReadFile | Capability::WriteFile | Capability::Copy | Capability::Move | Capability::Rename | Capability::Delete => {
-                Support::planned(engine)
+            Capability::ListDirectory | Capability::MetadataRetrieval | Capability::QuotaInformation => Support::Native,
+            Capability::CreateDirectory | Capability::Rename => Support::Native,
+            Capability::Delete => {
+                if recycle_bin {
+                    Support::Native
+                } else {
+                    Support::managed("This drive has no Recycle Bin, so deleting is permanent. NEXUS asks for confirmation first.")
+                }
             }
-            Capability::AtomicOperations => Support::planned("Same-volume renames are atomic on Windows; NEXUS will use this for safe writes."),
+            Capability::Copy => Support::managed("NEXUS copies through its transfer queue: temporary file, then size verification, then rename into place."),
+            Capability::Move => Support::managed("Instant rename on the same drive; across drives NEXUS copies, verifies, then deletes the source."),
+            Capability::AtomicOperations => Support::Native,
+            Capability::ReadFile => Support::planned("Built-in file previews are not implemented yet."),
+            Capability::WriteFile => Support::planned("Creating and editing file contents is not implemented yet."),
             Capability::Upload | Capability::Download => {
                 Support::unsupported("Local storage is accessed directly. Use Copy or Move instead.")
             }
             Capability::ServerSideCopy => Support::unsupported("Not applicable: local copies are performed by Windows directly."),
+            Capability::ResumableTransfers => Support::planned("Interrupted copies restart from the beginning of the file for now."),
             Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
             Capability::FilePreview => Support::planned("File previews are not implemented yet."),
-            Capability::FileWatching => Support::planned("Live folder refresh is not implemented yet."),
+            Capability::FileWatching => Support::planned("Live folder refresh is not implemented yet; NEXUS refreshes after its own operations."),
             Capability::Checksums => Support::planned("NEXUS will compute checksums by reading file contents."),
             Capability::MetadataModification => Support::planned("Editing timestamps and attributes is not implemented yet."),
             Capability::VersionHistory => Support::unsupported("Local drives don't keep file versions that NEXUS can read."),
@@ -179,8 +187,8 @@ impl StorageProvider for LocalProvider {
         let p = normalize_local_path(path)?;
         let vol = volumes::volume_for_path(p).await;
         Ok(match vol {
-            Some(v) => local_capabilities(v.filesystem.as_deref(), v.read_only),
-            None => local_capabilities(None, false),
+            Some(v) => local_capabilities(v.filesystem.as_deref(), v.read_only, v.has_recycle_bin()),
+            None => local_capabilities(None, false, false),
         })
     }
 
@@ -259,16 +267,19 @@ mod tests {
 
     #[test]
     fn fat_volumes_lack_links_and_permissions() {
-        let caps = local_capabilities(Some("FAT32"), false);
+        let caps = local_capabilities(Some("FAT32"), false, false);
         assert!(matches!(caps.get(Capability::SymbolicLinks), Support::Unsupported { .. }));
         assert!(matches!(caps.get(Capability::Permissions), Support::Unsupported { .. }));
-        let ntfs = local_capabilities(Some("NTFS"), false);
+        let ntfs = local_capabilities(Some("NTFS"), false, true);
         assert_eq!(ntfs.get(Capability::SymbolicLinks), &Support::Native);
+        assert_eq!(ntfs.get(Capability::Delete), &Support::Native);
+        // No Recycle Bin: delete is still possible but flagged as permanent.
+        assert!(matches!(caps.get(Capability::Delete), Support::Managed { .. }));
     }
 
     #[test]
     fn read_only_volumes_block_writes() {
-        let caps = local_capabilities(Some("UDF"), true);
+        let caps = local_capabilities(Some("UDF"), true, false);
         for c in [Capability::WriteFile, Capability::Delete, Capability::Rename, Capability::Move] {
             assert!(matches!(caps.get(c), Support::Unsupported { .. }), "{c:?}");
         }

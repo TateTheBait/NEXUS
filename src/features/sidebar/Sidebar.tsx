@@ -1,22 +1,13 @@
-import { Cloud, Download, FileText, Folder, Home, Image, Monitor, Music, Plus, Video, type LucideIcon } from "lucide-react";
+import { Cloud, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { DriveIcon } from "../../components/icons";
 import { Tip, UsageBar } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { currentPath, useWorkspace } from "../../stores/workspace";
 import type { Volume } from "../../types/nexus";
-import { useKnownFolders, useVolumes } from "../queries";
+import { useVolumes } from "../queries";
+import { BookmarksSection } from "./Bookmarks";
 import { openLocation } from "../workspace/dock";
-
-const FOLDER_ICONS: Record<string, LucideIcon> = {
-  home: Home,
-  desktop: Monitor,
-  documents: FileText,
-  downloads: Download,
-  pictures: Image,
-  music: Music,
-  videos: Video,
-};
 
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
@@ -123,24 +114,13 @@ function VolumeItem({ v, active }: { v: Volume; active: boolean }) {
 
 export function Sidebar() {
   const volumes = useVolumes();
-  const folders = useKnownFolders();
   const isActive = useIsActiveLocation();
   const local = (volumes.data ?? []).filter((v) => v.driveType !== "network");
   const network = (volumes.data ?? []).filter((v) => v.driveType === "network");
 
   return (
     <aside aria-label="Locations" className="flex h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-bg-1 py-2">
-      <Section title="Quick access">
-        {(folders.data ?? []).map((f) => {
-          const Icon = FOLDER_ICONS[f.id] ?? Folder;
-          return (
-            <Item key={f.id} active={isActive(f.path)} title={f.path} onOpen={(n) => openLocation("local", f.path, n)}>
-              <Icon size={15} strokeWidth={1.75} className="shrink-0 text-fg-2" aria-hidden />
-              <span className="truncate">{f.label}</span>
-            </Item>
-          );
-        })}
-      </Section>
+      <BookmarksSection isActive={isActive} />
 
       <Section title="This PC">
         {volumes.isPending && <li className="px-3 py-1 text-fg-3">Detecting drives…</li>}
@@ -178,7 +158,7 @@ export function Sidebar() {
         </li>
       </Section>
 
-      <div className="mt-auto px-3 pt-2 text-[10.5px] text-fg-3">Ctrl+click or middle-click opens in a new tab.</div>
+      <div className="mt-auto px-3 pt-2 text-[10.5px] leading-snug text-fg-3">Ctrl+click or middle-click opens in a new tab. Right-click a bookmark to rename, reorder or remove it.</div>
     </aside>
   );
 }

@@ -1,18 +1,51 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { Columns2, Moon, PanelRight, Rows3, Square, Sun } from "lucide-react";
+import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Square, Sun } from "lucide-react";
+import { DialogHost } from "./components/DialogHost";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Toasts } from "./components/Toasts";
+import { refreshFolder } from "./features/browser/actions";
+import { ConflictDialog } from "./features/transfers/ConflictDialog";
+import { parentOf } from "./lib/paths";
+import { queryClient } from "./lib/queryClient";
+import { startTransferSync, useTransfers } from "./stores/transfers";
+import { toast } from "./stores/ui";
+import { isFinished, type TransferJob } from "./types/nexus";
 import { useEffect } from "react";
 import { IconButton } from "./components/ui";
 import { Sidebar } from "./features/sidebar/Sidebar";
-import { applyPreset, toggleProperties } from "./features/workspace/dock";
+import { applyPreset, ensureTransfersPanel, toggleProperties, toggleTransfers } from "./features/workspace/dock";
 import { defaultLocations, Workspace } from "./features/workspace/Workspace";
 import { useWorkspace, type Density } from "./stores/workspace";
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { refetchOnWindowFocus: true } },
-});
 
 const DENSITIES: Density[] = ["compact", "default", "comfortable"];
+
+function TransfersButton() {
+  const active = useTransfers((s) => Object.values(s.jobs).filter((j) => !isFinished(j.status)).length);
+  return (
+    <button
+      type="button"
+      onClick={toggleTransfers}
+      aria-label={`Show or hide transfers${active ? `, ${active} active` : ""}`}
+      className="ml-1 flex h-6 items-center gap-1.5 rounded-[3px] px-1.5 text-[12px] text-fg-2 hover:bg-bg-3 hover:text-fg-1"
+    >
+      <ArrowDownUp size={13} className={active ? "text-network" : ""} aria-hidden />
+      Transfers
+      {active > 0 && <span className="rounded-full bg-network px-1.5 text-[10.5px] font-semibold text-bg-0">{active}</span>}
+    </button>
+  );
+}
+
+function onTransferFinished(j: TransferJob) {
+  refreshFolder(j.providerId, j.destination);
+  new Set(j.sources.map(parentOf)).forEach((p) => refreshFolder(j.providerId, p));
+  const verb = j.kind === "move" ? "Moved" : "Copied";
+  const files = `${j.doneFiles.toLocaleString()} file${j.doneFiles === 1 ? "" : "s"}`;
+  if (j.status === "completed") toast({ tone: "success", title: `${verb} ${files}`, body: j.skippedFiles ? `${j.skippedFiles} skipped.` : undefined });
+  else if (j.status === "completed_with_errors") toast({ tone: "warning", title: `${verb} ${files} with ${j.errors.length} error${j.errors.length === 1 ? "" : "s"}`, body: "See the Transfers panel for details." });
+  else if (j.status === "failed") toast({ tone: "error", title: `${j.kind === "move" ? "Move" : "Copy"} failed`, body: j.errors[0]?.message ?? j.message ?? undefined });
+}
 
 function TopBar() {
   const ws = useWorkspace();
@@ -35,6 +68,7 @@ function TopBar() {
         <IconButton label="Show or hide properties" onClick={toggleProperties}>
           <PanelRight size={14} />
         </IconButton>
+        <TransfersButton />
       </div>
       <div className="ml-auto flex items-center gap-0.5" role="toolbar" aria-label="View">
         <label className="mr-2 flex cursor-pointer items-center gap-1.5 text-[12px] text-fg-2">
@@ -59,6 +93,19 @@ export default function App() {
   const theme = useWorkspace((s) => s.theme);
   const density = useWorkspace((s) => s.density);
   useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    startTransferSync(onTransferFinished, () => ensureTransfersPanel(false)).then((un) => {
+      if (cancelled) un();
+      else stop = un;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
+
+  useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", theme === "dark");
     root.classList.toggle("light", theme === "light");
@@ -74,10 +121,17 @@ export default function App() {
           <div className="flex min-h-0 flex-1">
             <Sidebar />
             <main className="min-w-0 flex-1">
-              <Workspace />
+              <ErrorBoundary area="the workspace">
+                <Workspace />
+              </ErrorBoundary>
             </main>
           </div>
         </div>
+        <ErrorBoundary area="a dialog">
+          <DialogHost />
+          <ConflictDialog />
+        </ErrorBoundary>
+        <Toasts />
       </Tooltip.Provider>
     </QueryClientProvider>
   );

@@ -33,7 +33,7 @@ Used for file icons and (later) analyzer charts. Never used to signal status.
 
 ## Shape, type, density
 - Radius 3–4 px. No gradients, no glass, no decorative animation (spinners only for real work).
-- Font: Segoe UI Variable / Segoe UI; mono: Cascadia Mono. Base 13 px.
+- Font: Inter Variable (bundled via `@fontsource-variable/inter`, features `cv11`, `ss01`), falling back to Segoe UI Variable / Segoe UI; mono: Cascadia Mono. Base 13 px.
 - Row heights: compact 22 px, default 26 px, comfortable 30 px (`--row-h`, density classes on `<html>`).
 
 ## Dockview

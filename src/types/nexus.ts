@@ -17,6 +17,9 @@ export interface NexusError {
   kind: ErrorKind;
   message: string;
   detail?: string;
+  operation?: string;
+  provider?: string;
+  hint?: string;
 }
 
 export type ProviderKind = "local" | "smb" | "sftp" | "ftp" | "web_dav" | "cloud" | "object_storage" | "archive";
@@ -75,6 +78,8 @@ export interface KnownFolder {
 
 export type Capability =
   | "list_directory"
+  | "metadata_retrieval"
+  | "create_directory"
   | "read_file"
   | "write_file"
   | "upload"
@@ -94,7 +99,8 @@ export type Capability =
   | "quota_information"
   | "server_side_copy"
   | "atomic_operations"
-  | "metadata_modification";
+  | "metadata_modification"
+  | "resumable_transfers";
 
 export type Support =
   | { level: "native" }
@@ -106,4 +112,80 @@ export type CapabilitySet = Record<Capability, Support>;
 
 export function isContainer(e: Entry): boolean {
   return e.kind === "directory" || (e.kind === "link" && e.linkTargetKind === "directory");
+}
+
+export const isAvailable = (s: Support | undefined) => !!s && (s.level === "native" || s.level === "managed");
+
+// ---- File operations / transfers ----
+
+export interface DeleteReport {
+  deleted: string[];
+  failed: { path: string; message: string }[];
+  recycled: boolean;
+}
+
+export type TransferKind = "copy" | "move";
+export type ConflictPolicy = "ask" | "skip" | "replace" | "keep_both";
+export type ConflictAction = "skip" | "replace" | "keep_both" | "cancel";
+export type JobStatus =
+  | "queued"
+  | "planning"
+  | "running"
+  | "paused"
+  | "awaiting_conflict"
+  | "completed"
+  | "completed_with_errors"
+  | "failed"
+  | "cancelled";
+
+export const isFinished = (s: JobStatus) => s === "completed" || s === "completed_with_errors" || s === "failed" || s === "cancelled";
+
+export interface Conflict {
+  source: string;
+  destination: string;
+  sourceSize: number | null;
+  destinationSize: number | null;
+  sourceModified: number | null;
+  destinationModified: number | null;
+  index: number;
+}
+
+export interface ItemIssue {
+  path: string;
+  message: string;
+}
+
+export interface TransferJob {
+  id: number;
+  kind: TransferKind;
+  providerId: string;
+  sources: string[];
+  destination: string;
+  policy: ConflictPolicy;
+  status: JobStatus;
+  totalBytes: number;
+  doneBytes: number;
+  totalFiles: number;
+  doneFiles: number;
+  verifiedFiles: number;
+  skippedFiles: number;
+  current: string | null;
+  bytesPerSec: number;
+  errors: ItemIssue[];
+  warnings: ItemIssue[];
+  conflict: Conflict | null;
+  message: string | null;
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+// ---- Bookmarks ----
+
+export interface Bookmark {
+  id: number;
+  providerId: string;
+  path: string;
+  label: string;
+  position: number;
+  defaultId: string | null;
 }

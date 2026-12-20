@@ -1,0 +1,89 @@
+import { api } from "../../lib/ipc";
+import { baseName } from "../../lib/paths";
+import type { ClipboardState } from "../../stores/ui";
+import { toastError } from "../../stores/ui";
+import { isContainer, type Capability, type Entry } from "../../types/nexus";
+import { addBrowserPane } from "../workspace/dock";
+import { useWorkspace } from "../../stores/workspace";
+import type { MenuEntry } from "./BrowserMenu";
+import { addBookmark, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer } from "./actions";
+
+export interface MenuContext {
+  paneId: string;
+  providerId: string;
+  path: string;
+  selected: Entry[];
+  can: (c: Capability) => boolean;
+  recycleAvailable: boolean;
+  clipboard: ClipboardState | null;
+  open: (e: Entry) => void;
+  refresh: () => void;
+}
+
+export function addBookmarkCurrent(providerId: string, path: string) {
+  return addBookmark(providerId, path, baseName(path));
+}
+
+const why = (ok: boolean, reason: string) => (ok ? false : reason);
+
+export function buildMenu(c: MenuContext): MenuEntry[] {
+  const other = otherPaneId(c.paneId);
+  const target = panePath(other);
+  const sameProviderTarget = target && target.providerId === c.providerId ? target : null;
+  const paths = c.selected.map((e) => e.path);
+  const single = c.selected.length === 1 ? c.selected[0]! : null;
+  const folder = single && isContainer(single) ? single : null;
+  const clip = c.clipboard && c.clipboard.providerId === c.providerId ? c.clipboard : null;
+  const notHere = "Not supported at this location.";
+
+  if (c.selected.length === 0) {
+    return [
+      { label: "New folder", shortcut: "Ctrl+Shift+N", onSelect: () => newFolder(c.paneId, c.providerId, c.path), disabled: why(c.can("create_directory"), notHere) },
+      { label: clip ? `Paste ${clip.paths.length} item${clip.paths.length === 1 ? "" : "s"}` : "Paste", shortcut: "Ctrl+V", onSelect: () => pasteInto(c.providerId, c.path), disabled: why(!!clip, "Nothing to paste. Copy or cut files first.") },
+      "sep",
+      { label: "Refresh", shortcut: "F5", onSelect: c.refresh },
+      { label: "Bookmark this folder", shortcut: "Ctrl+D", onSelect: () => addBookmarkCurrent(c.providerId, c.path) },
+      { label: "Open in Windows Explorer", onSelect: () => api.revealInExplorer(c.path).catch((e) => toastError(e)), disabled: why(c.providerId === "local", notHere) },
+    ];
+  }
+
+  const plural = c.selected.length > 1 ? ` ${c.selected.length} items` : "";
+  return [
+    ...(single ? [{ label: "Open", shortcut: "Enter", onSelect: () => c.open(single) } as MenuEntry] : []),
+    ...(folder
+      ? ([
+          { label: "Open in new tab", onSelect: () => addBrowserPane({ providerId: c.providerId, path: folder.path }) },
+          { label: "Open in other pane", onSelect: () => other && useWorkspace.getState().navigate(other, folder.path, c.providerId), disabled: why(!!other, "Open a second pane first.") },
+        ] as MenuEntry[])
+      : []),
+    "sep",
+    { label: `Cut${plural}`, shortcut: "Ctrl+X", onSelect: () => copyToClipboard("cut", c.providerId, paths), disabled: why(c.can("move"), notHere) },
+    { label: `Copy${plural}`, shortcut: "Ctrl+C", onSelect: () => copyToClipboard("copy", c.providerId, paths) },
+    ...(folder && clip ? [{ label: "Paste into folder", onSelect: () => pasteInto(c.providerId, folder.path) } as MenuEntry] : []),
+    {
+      label: "Copy to other pane",
+      onSelect: () => sameProviderTarget && startTransfer("copy", c.providerId, paths, sameProviderTarget.path),
+      disabled: why(!!sameProviderTarget && c.can("copy"), other ? notHere : "Open a second pane first."),
+    },
+    {
+      label: "Move to other pane",
+      onSelect: () => sameProviderTarget && startTransfer("move", c.providerId, paths, sameProviderTarget.path),
+      disabled: why(!!sameProviderTarget && c.can("move"), other ? notHere : "Open a second pane first."),
+    },
+    "sep",
+    { label: "Rename", shortcut: "F2", onSelect: () => single && renameEntry(c.paneId, c.providerId, single), disabled: why(!!single && c.can("rename"), single ? notHere : "Select one item to rename.") },
+    {
+      label: c.recycleAvailable ? "Move to Recycle Bin" : "Delete permanently",
+      shortcut: "Del",
+      danger: !c.recycleAvailable,
+      onSelect: () => deleteEntries(c.providerId, c.selected, { permanent: false, recycleAvailable: c.recycleAvailable }),
+      disabled: why(c.can("delete"), notHere),
+    },
+    ...(c.recycleAvailable
+      ? [{ label: "Delete permanently", shortcut: "Shift+Del", danger: true, onSelect: () => deleteEntries(c.providerId, c.selected, { permanent: true, recycleAvailable: true }), disabled: why(c.can("delete"), notHere) } as MenuEntry]
+      : []),
+    "sep",
+    ...(folder ? [{ label: "Add to bookmarks", onSelect: () => addBookmark(c.providerId, folder.path, folder.name) } as MenuEntry] : []),
+    ...(single ? [{ label: "Show in Windows Explorer", onSelect: () => api.revealInExplorer(single.path).catch((e) => toastError(e)), disabled: why(c.providerId === "local", notHere) } as MenuEntry] : []),
+  ];
+}

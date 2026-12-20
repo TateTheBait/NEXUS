@@ -5,6 +5,7 @@ import type { NexusError } from "../types/nexus";
 export const qk = {
   volumes: ["volumes"] as const,
   knownFolders: ["knownFolders"] as const,
+  bookmarks: ["bookmarks"] as const,
   listing: (providerId: string, path: string) => ["listing", providerId, path] as const,
   capabilities: (providerId: string, path: string) => ["capabilities", providerId, path] as const,
 };
@@ -36,4 +37,8 @@ export function useCapabilities(providerId: string, path: string | undefined) {
     staleTime: 30_000,
     retry: false,
   });
+}
+
+export function useBookmarks() {
+  return useQuery({ queryKey: qk.bookmarks, queryFn: api.bookmarksList });
 }

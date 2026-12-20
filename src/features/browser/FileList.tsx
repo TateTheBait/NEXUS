@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { EntryIcon } from "../../components/icons";
 import { formatBytes, formatDate } from "../../lib/format";
 import { typeLabel, type SortKey, type SortSpec } from "../../lib/sort";
-import type { Entry } from "../../types/nexus";
+import { isContainer, type Entry } from "../../types/nexus";
+import { useUi } from "../../stores/ui";
+import { NEXUS_MIME, setDrag } from "./dnd";
 import type { Selection } from "../../stores/workspace";
 import { clickSelect, moveSelect } from "./selection";
 
@@ -19,6 +21,11 @@ interface Props {
   /** Pane-level shortcuts; return true if handled. */
   onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
   focusSignal: number;
+  /** Paths being dragged when a drag starts on `entry`. */
+  onDragStartEntries: (entry: Entry) => string[];
+  /** Drop onto a folder row (its path) or onto the list background (null). */
+  onDropInto: (target: string, mods: { ctrl: boolean; shift: boolean }) => void;
+  canDropInto: (target: string) => boolean;
 }
 
 type Col = { key: SortKey; label: string; width: string; align?: "right" };
@@ -36,7 +43,8 @@ export function columnsForWidth(width: number): Col[] {
   return ALL_COLS.filter((c) => keep.includes(c.key));
 }
 
-export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal }: Props) {
+export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto }: Props) {
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   useEffect(() => {
@@ -65,6 +73,8 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
     if (focusSignal > 0) scrollRef.current?.focus();
   }, [focusSignal]);
 
+  const clip = useUi((s) => s.clipboard);
+  const cutPaths = clip?.mode === "cut" ? new Set(clip.paths) : null;
   const cursorIndex = sel.cursor ? paths.indexOf(sel.cursor) : -1;
 
   const clickRow = (ev: MouseEvent, idx: number) => {
@@ -151,6 +161,9 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
         }}
+        onContextMenu={(e) => {
+          if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
+        }}
       >
         <div style={{ height: virt.getTotalSize(), position: "relative" }}>
           {virt.getVirtualItems().map((vi) => {
@@ -166,13 +179,42 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
                 className={`absolute left-0 right-0 grid items-center text-fg-1 ${
                   isSel ? "bg-accent-soft" : vi.index % 2 ? "bg-bg-1" : "bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))]"
                 } ${isSel ? "" : "hover:bg-bg-3"} ${isFocus ? "shadow-[inset_2px_0_0_var(--accent)]" : ""} ${
-                  entry.hidden || entry.system ? "opacity-60" : ""
-                }`}
+                  entry.hidden || entry.system || cutPaths?.has(entry.path) ? "opacity-55" : ""
+                } ${dropTarget === entry.path ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
                 style={{ height: vi.size, transform: `translateY(${vi.start}px)`, gridTemplateColumns }}
                 onMouseDown={(ev) => {
                   if (ev.button === 0) clickRow(ev, vi.index);
                 }}
                 onDoubleClick={() => onOpen(entry)}
+                onContextMenu={() => {
+                  if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
+                }}
+                draggable
+                onDragStart={(ev) => {
+                  if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
+                  const paths = onDragStartEntries(entry);
+                  ev.dataTransfer.setData(NEXUS_MIME, JSON.stringify(paths));
+                  ev.dataTransfer.setData("text/plain", paths.join("\n"));
+                  ev.dataTransfer.effectAllowed = "copyMove";
+                }}
+                onDragEnd={() => setDrag(null)}
+                onDragLeave={() => {
+                  if (dropTarget === entry.path) setDropTarget(null);
+                }}
+                onDragOver={(ev) => {
+                  if (!isContainer(entry) || !ev.dataTransfer.types.includes(NEXUS_MIME) || !canDropInto(entry.path)) return;
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  ev.dataTransfer.dropEffect = ev.ctrlKey ? "copy" : "move";
+                  if (dropTarget !== entry.path) setDropTarget(entry.path);
+                }}
+                onDrop={(ev) => {
+                  if (!isContainer(entry) || !canDropInto(entry.path)) return;
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setDropTarget(null);
+                  onDropInto(entry.path, { ctrl: ev.ctrlKey, shift: ev.shiftKey });
+                }}
               >
                 {cols.map((c) => (
                   <Cell key={c.key} col={c.key} entry={entry} />

@@ -1,0 +1,149 @@
+import { api } from "../../lib/ipc";
+import { validateName } from "../../lib/names";
+import { parentOf } from "../../lib/paths";
+import { queryClient } from "../../lib/queryClient";
+import { confirmDialog, promptDialog, toast, toastError, useUi } from "../../stores/ui";
+import { currentPath, useWorkspace } from "../../stores/workspace";
+import type { Entry, TransferKind } from "../../types/nexus";
+import { qk } from "../queries";
+import { getDockApi } from "../workspace/dock";
+
+export function refreshFolder(providerId: string, path: string | null | undefined) {
+  if (!path) return;
+  queryClient.invalidateQueries({ queryKey: ["listing", providerId] , predicate: (q) => {
+    const p = q.queryKey[2];
+    return typeof p === "string" && p.replace(/\\$/, "").toLowerCase() === path.replace(/\\$/, "").toLowerCase();
+  } });
+  queryClient.invalidateQueries({ queryKey: qk.volumes });
+}
+
+/** Another open browser pane to act as the copy/move target, preferring visible ones. */
+export function otherPaneId(paneId: string): string | null {
+  const dock = getDockApi();
+  if (!dock) return null;
+  const ids = dock.panels.filter((p) => p.id.startsWith("browser-") && p.id !== paneId);
+  const visible = ids.filter((p) => p.api.isVisible);
+  return (visible[0] ?? ids[0])?.id ?? null;
+}
+
+export function panePath(paneId: string | null): { providerId: string; path: string } | null {
+  if (!paneId) return null;
+  const p = useWorkspace.getState().panes[paneId];
+  const path = currentPath(p);
+  return p && path ? { providerId: p.providerId, path } : null;
+}
+
+export async function newFolder(paneId: string, providerId: string, parent: string) {
+  const name = await promptDialog({ title: "New folder", label: "Folder name", initial: "New folder", confirmLabel: "Create", validate: validateName });
+  if (name == null) return;
+  try {
+    const e = await api.createFolder(providerId, parent, name);
+    await queryClient.invalidateQueries({ queryKey: qk.listing(providerId, parent) });
+    useWorkspace.getState().setSelection(paneId, { selection: [e.path], anchor: e.path, cursor: e.path });
+  } catch (err) {
+    toastError(err, "Couldn't create the folder");
+  }
+}
+
+export async function renameEntry(paneId: string, providerId: string, entry: Entry) {
+  const name = await promptDialog({
+    title: "Rename",
+    label: "New name",
+    initial: entry.name,
+    confirmLabel: "Rename",
+    selectStem: entry.kind === "file",
+    validate: validateName,
+  });
+  if (name == null || name === entry.name) return;
+  try {
+    const e = await api.renameEntry(providerId, entry.path, name);
+    refreshFolder(providerId, parentOf(entry.path));
+    useWorkspace.getState().setSelection(paneId, { selection: [e.path], anchor: e.path, cursor: e.path });
+  } catch (err) {
+    toastError(err, "Couldn't rename");
+  }
+}
+
+export async function deleteEntries(providerId: string, entries: Entry[], opts: { permanent: boolean; recycleAvailable: boolean }) {
+  if (entries.length === 0) return;
+  const permanent = opts.permanent || !opts.recycleAvailable;
+  const what = entries.length === 1 ? `"${entries[0]!.name}"` : `${entries.length.toLocaleString()} items`;
+  const ok = await confirmDialog(
+    permanent
+      ? {
+          title: "Delete permanently?",
+          body: opts.permanent
+            ? `${what} will be deleted permanently. This can't be undone.`
+            : `This drive has no Recycle Bin, so ${what} will be deleted permanently. This can't be undone.`,
+          details: entries.slice(0, 8).map((e) => e.name).concat(entries.length > 8 ? [`…and ${entries.length - 8} more`] : []),
+          confirmLabel: "Delete permanently",
+          destructive: true,
+        }
+      : {
+          title: "Move to Recycle Bin?",
+          body: `${what} will be moved to the Recycle Bin. You can restore ${entries.length === 1 ? "it" : "them"} from there.`,
+          details: entries.slice(0, 8).map((e) => e.name).concat(entries.length > 8 ? [`…and ${entries.length - 8} more`] : []),
+          confirmLabel: "Move to Recycle Bin",
+        },
+  );
+  if (!ok) return;
+  try {
+    const report = await api.deleteEntries(providerId, entries.map((e) => e.path), permanent);
+    const parents = new Set(entries.map((e) => parentOf(e.path)));
+    parents.forEach((p) => refreshFolder(providerId, p));
+    if (report.failed.length) {
+      toast({ tone: "error", title: `${report.failed.length} item${report.failed.length === 1 ? "" : "s"} couldn't be deleted`, body: report.failed[0]!.message });
+    }
+    if (report.deleted.length) {
+      toast({ tone: "success", title: report.recycled ? `Moved ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} to the Recycle Bin` : `Deleted ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} permanently` });
+    }
+  } catch (err) {
+    toastError(err, "Couldn't delete");
+  }
+}
+
+export async function startTransfer(kind: TransferKind, providerId: string, paths: string[], destination: string) {
+  if (paths.length === 0) return;
+  try {
+    await api.transferStart(kind, providerId, paths, destination, "ask");
+  } catch (err) {
+    toastError(err, kind === "move" ? "Couldn't start the move" : "Couldn't start the copy");
+  }
+}
+
+export function copyToClipboard(mode: "copy" | "cut", providerId: string, paths: string[]) {
+  if (paths.length === 0) return;
+  useUi.getState().setClipboard({ mode, providerId, paths });
+  toast({ tone: "info", title: `${mode === "cut" ? "Cut" : "Copied"} ${paths.length} item${paths.length === 1 ? "" : "s"}`, body: "Paste with Ctrl+V in any pane." });
+}
+
+export async function pasteInto(providerId: string, destination: string) {
+  const clip = useUi.getState().clipboard;
+  if (!clip) return;
+  if (clip.providerId !== providerId) {
+    toast({ tone: "warning", title: "Can't paste here yet", body: "Transfers between different storage types are not available yet." });
+    return;
+  }
+  await startTransfer(clip.mode === "cut" ? "move" : "copy", providerId, clip.paths, destination);
+  if (clip.mode === "cut") useUi.getState().setClipboard(null);
+}
+
+export async function addBookmark(providerId: string, path: string, suggested: string) {
+  const label = await promptDialog({ title: "Add bookmark", label: "Bookmark name", initial: suggested, confirmLabel: "Add bookmark", validate: (v) => (v.trim() ? null : "Enter a name.") });
+  if (label == null) return;
+  try {
+    await api.bookmarkAdd(providerId, path, label);
+    await queryClient.invalidateQueries({ queryKey: qk.bookmarks });
+    toast({ tone: "success", title: `Bookmarked "${label}"` });
+  } catch (err) {
+    toastError(err, "Couldn't add the bookmark");
+  }
+}
+
+/** Explorer-style default for drag and drop: move within a drive, copy across drives. Ctrl forces copy, Shift forces move. */
+export function dropKind(src: string, dest: string, mods: { ctrl: boolean; shift: boolean }): TransferKind {
+  if (mods.ctrl) return "copy";
+  if (mods.shift) return "move";
+  const root = (p: string) => (p.startsWith("\\\\") ? p.split("\\").slice(0, 4).join("\\") : p.slice(0, 2)).toLowerCase();
+  return root(src) === root(dest) ? "move" : "copy";
+}

@@ -11,6 +11,8 @@ import { useCapabilities, useListing, useVolumes } from "../queries";
 
 const CAP_LABEL: Record<Capability, string> = {
   list_directory: "Browse folders",
+  metadata_retrieval: "Read file details",
+  create_directory: "Create folders",
   read_file: "Read files",
   write_file: "Write files",
   upload: "Upload",
@@ -31,6 +33,7 @@ const CAP_LABEL: Record<Capability, string> = {
   server_side_copy: "Server-side copy",
   atomic_operations: "Atomic operations",
   metadata_modification: "Edit metadata",
+  resumable_transfers: "Resume interrupted transfers",
 };
 
 // Every state has an icon and a text label; color is never the only signal.
