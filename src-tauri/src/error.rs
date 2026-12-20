@@ -18,6 +18,14 @@ pub enum ErrorKind {
     Unavailable,
     Timeout,
     UnknownProvider,
+    /// Could not reach the server (DNS, refused, network down).
+    ConnectionFailed,
+    /// The server rejected the credentials.
+    AuthenticationFailed,
+    /// The server's host key is unknown, changed, or unsupported.
+    HostKeyRejected,
+    /// The connection for this location is closed; reconnect to continue.
+    NotConnected,
     Io,
     Internal,
 }

@@ -4,31 +4,28 @@ pub mod error;
 pub mod ops;
 pub mod path_safety;
 pub mod providers;
+pub mod sftp;
 pub mod transfer;
+pub mod vault;
 pub mod volumes;
 
 use providers::{local::LocalProvider, ProviderRegistry};
 use std::sync::Arc;
 
-pub fn build_registry() -> ProviderRegistry {
-    let mut registry = ProviderRegistry::default();
+pub fn build_registry() -> Arc<ProviderRegistry> {
+    let registry = ProviderRegistry::default();
     registry.register(Arc::new(LocalProvider));
-    registry
+    Arc::new(registry)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let registry = build_registry();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(commands::AppState { registry: build_registry() })
-        .setup(|app| {
+        .manage(commands::AppState { registry: registry.clone() })
+        .setup(move |app| {
             use tauri::{Emitter, Manager};
-            let handle = app.handle().clone();
-            let emitter: transfer::Emitter = std::sync::Arc::new(move |snap| {
-                let _ = handle.emit("transfer://update", snap);
-            });
-            app.manage(transfer::TransferManager::new(emitter, 2));
-
             let store = match app.path().app_data_dir() {
                 Ok(dir) => db::Store::open(&dir.join("nexus.db")).unwrap_or_else(|e| {
                     eprintln!("NEXUS: settings database unavailable, using temporary storage: {e} {:?}", e.detail);
@@ -37,7 +34,23 @@ pub fn run() {
                 Err(_) => db::Store::in_memory(),
             };
             let _ = store.seed_default_bookmarks(&commands::default_bookmarks());
+            let store = Arc::new(store);
+            let sftp = Arc::new(sftp::SftpManager::new(store.clone(), registry.clone()));
             app.manage(store);
+            app.manage(sftp.clone());
+
+            let handle = app.handle().clone();
+            let emitter: transfer::Emitter = Arc::new(move |snap| {
+                let _ = handle.emit("transfer://update", snap);
+            });
+            let resolver: transfer::Resolver = Arc::new(move |id: &str| -> error::NexusResult<Arc<dyn transfer::vfs::Vfs>> {
+                if id == providers::local::LOCAL_PROVIDER_ID {
+                    Ok(Arc::new(transfer::vfs::LocalFs))
+                } else {
+                    sftp.vfs(id)
+                }
+            });
+            app.manage(transfer::TransferManager::new(emitter, 2, resolver));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -66,6 +79,14 @@ pub fn run() {
             commands::bookmark_move,
             commands::bookmarks_restore_defaults,
             commands::storage_status,
+            commands::connections_list,
+            commands::connection_save,
+            commands::connection_delete,
+            commands::connection_test,
+            commands::connection_connect,
+            commands::connection_disconnect,
+            commands::host_key_trust,
+            commands::host_key_forget,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXUS");

@@ -5,7 +5,9 @@
 npx vitest run                          # frontend unit tests
 npx tsc --noEmit -p .                   # typecheck
 cd src-tauri; cargo test                # Rust unit + real-filesystem tests
-cd src-tauri; cargo test -- --ignored   # also touches the real Recycle Bin (leaves one test file there)
+cd src-tauri; cargo test -- --ignored   # also touches the real Recycle Bin and Windows Credential Manager
+# Real SFTP server on 127.0.0.1 for manual testing (new host key each run; user "nexus", password "nexus-dev"):
+cd src-tauri; cargo run --example dev_sftp_server --features dev-sftp-server -- <folder> [port] [authorized_key.pub]
 npm run tauri dev                       # run the app
 ```
 Install deps with `npx npm@10.9.4 install` (npm 10.7 crashes on this lockfile).
@@ -19,7 +21,13 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
   copy into same folder → keep both, same-volume move, merge-move keeping skipped sources, refusing copy
   into itself / other providers, cancel while waiting + retry, starting outside a Tokio runtime);
   SQLite bookmarks (seed once, restore, add/rename/move, duplicates, persistence to disk).
-- Frontend (16): breadcrumbs, parent paths, formatting, natural sort, filtering, categories, error
+- Rust SFTP integration (7, `sftp/tests.rs`): a real SSH/SFTP server (`sftp/test_server.rs`, russh)
+  on localhost — unknown key never accepted silently and wrong fingerprint refused; changed key refused
+  until explicitly forgotten; missing/wrong password asks again; Test Connection steps (and no password
+  in diagnostics); browse, hidden files, new folder, rename without overwrite, Recycle-Bin delete
+  refused, permanent delete, root protected; disconnect; upload/download/replace/move between local and
+  SFTP with byte comparison. Plus POSIX path rules and the connection/known-hosts store.
+- Frontend (22, was 16): breadcrumbs, parent paths, formatting, natural sort, filtering, categories, error
   normalization, pane history, selection model, name validation, drag copy/move rules.
 
 ## Manual verification log (2026-12-20, sandbox `E:\nexus-sandbox`)
@@ -34,6 +42,20 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 | New folder with invalid then valid name; F2 rename; Shift+Del permanent delete | Pass |
 | Keyboard focus returns to the list after dialogs | Pass after fix |
 | Drag-and-drop between panes | Not verified (automation limitation) |
+
+## Manual verification log — SFTP (2026-12-20, `dev_sftp_server` on 127.0.0.1:2222)
+| Scenario | Result |
+|---|---|
+| Quick connect `nexus@127.0.0.1:2222` fills host/port/user | Pass |
+| Test connection (private key): stops at "Server identity" showing the exact fingerprint the server printed | Pass |
+| Check and trust → re-test: all 5 steps pass | Pass |
+| Save and connect → server root opens in the pane, tab named after the connection, SFTP capabilities in Properties | Pass |
+| Upload 47.7 MB via "Copy to other pane" | Pass (size-verified, byte-identical, no `.nexus-partial`) |
+| Download a folder from the server | Pass (byte-identical) |
+| Server context menu offers only "Delete permanently" | Pass |
+| Disconnect → pane shows "Not connected" + Connect → reconnects without prompting | Pass |
+| Server restarted with a new host key → "identity has changed", both fingerprints, did not connect | Pass |
+| Password prompt dialog, "remember" in Credential Manager | Not verified (automation can't type passwords; sandbox has no credential vault) |
 
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md

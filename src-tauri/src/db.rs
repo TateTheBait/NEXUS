@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -73,6 +73,36 @@ impl Store {
                     position INTEGER NOT NULL,
                     default_id TEXT,
                     created_at INTEGER NOT NULL
+                 );",
+            )
+            .map_err(db_err)?;
+        }
+        if version < 2 {
+            // Saved connections hold no secrets: passwords and key passphrases
+            // are in Windows Credential Manager (see vault.rs).
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS connections (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    protocol TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    host TEXT NOT NULL,
+                    port INTEGER NOT NULL,
+                    username TEXT NOT NULL,
+                    auth TEXT NOT NULL,
+                    key_path TEXT,
+                    start_path TEXT,
+                    remember_secret INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    last_connected_at INTEGER
+                 );
+                 CREATE TABLE IF NOT EXISTS known_hosts (
+                    host TEXT NOT NULL,
+                    port INTEGER NOT NULL,
+                    algorithm TEXT NOT NULL,
+                    public_key TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    added_at INTEGER NOT NULL,
+                    PRIMARY KEY (host, port, algorithm)
                  );",
             )
             .map_err(db_err)?;
@@ -190,6 +220,165 @@ impl Store {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMethod {
+    Password,
+    PrivateKey,
+}
+
+impl AuthMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            AuthMethod::Password => "password",
+            AuthMethod::PrivateKey => "private_key",
+        }
+    }
+    fn parse(s: &str) -> Self {
+        if s == "private_key" {
+            AuthMethod::PrivateKey
+        } else {
+            AuthMethod::Password
+        }
+    }
+}
+
+/// A saved connection. Never contains a password or passphrase.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionProfile {
+    #[serde(default)]
+    pub id: i64,
+    pub protocol: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth: AuthMethod,
+    pub key_path: Option<String>,
+    pub start_path: Option<String>,
+    /// Whether the password / passphrase is kept in Windows Credential Manager.
+    pub remember_secret: bool,
+    #[serde(default)]
+    pub last_connected_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownHost {
+    pub host: String,
+    pub port: u16,
+    pub algorithm: String,
+    /// OpenSSH-format public key (not secret).
+    pub public_key: String,
+    pub fingerprint: String,
+    pub added_at: i64,
+}
+
+fn row_to_profile(r: &rusqlite::Row) -> rusqlite::Result<ConnectionProfile> {
+    Ok(ConnectionProfile {
+        id: r.get(0)?,
+        protocol: r.get(1)?,
+        name: r.get(2)?,
+        host: r.get(3)?,
+        port: r.get::<_, i64>(4)? as u16,
+        username: r.get(5)?,
+        auth: AuthMethod::parse(&r.get::<_, String>(6)?),
+        key_path: r.get(7)?,
+        start_path: r.get(8)?,
+        remember_secret: r.get::<_, i64>(9)? != 0,
+        last_connected_at: r.get(10)?,
+    })
+}
+
+const PROFILE_COLS: &str = "id, protocol, name, host, port, username, auth, key_path, start_path, remember_secret, last_connected_at";
+
+impl Store {
+    pub fn list_connections(&self) -> NexusResult<Vec<ConnectionProfile>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(&format!("SELECT {PROFILE_COLS} FROM connections ORDER BY name COLLATE NOCASE, id")).map_err(db_err)?;
+        let rows = st.query_map([], row_to_profile).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub fn get_connection(&self, id: i64) -> NexusResult<ConnectionProfile> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {PROFILE_COLS} FROM connections WHERE id = ?1"), [id], row_to_profile)
+            .optional()
+            .map_err(db_err)?
+            .ok_or_else(|| NexusError::new(ErrorKind::NotFound, "This saved connection no longer exists.").op("connection"))
+    }
+
+    /// Insert (id == 0) or update a profile. Returns the stored profile.
+    pub fn save_connection(&self, p: &ConnectionProfile) -> NexusResult<ConnectionProfile> {
+        let id = {
+            let conn = self.conn.lock().unwrap();
+            if p.id == 0 {
+                conn.execute(
+                    "INSERT INTO connections (protocol, name, host, port, username, auth, key_path, start_path, remember_secret, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![p.protocol, p.name, p.host, p.port as i64, p.username, p.auth.as_str(), p.key_path, p.start_path, p.remember_secret as i64, now_ms()],
+                )
+                .map_err(db_err)?;
+                conn.last_insert_rowid()
+            } else {
+                let n = conn
+                    .execute(
+                        "UPDATE connections SET protocol=?2, name=?3, host=?4, port=?5, username=?6, auth=?7, key_path=?8, start_path=?9, remember_secret=?10 WHERE id=?1",
+                        params![p.id, p.protocol, p.name, p.host, p.port as i64, p.username, p.auth.as_str(), p.key_path, p.start_path, p.remember_secret as i64],
+                    )
+                    .map_err(db_err)?;
+                if n == 0 {
+                    return Err(NexusError::new(ErrorKind::NotFound, "This saved connection no longer exists.").op("connection"));
+                }
+                p.id
+            }
+        };
+        self.get_connection(id)
+    }
+
+    pub fn delete_connection(&self, id: i64) -> NexusResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM connections WHERE id = ?1", [id]).map_err(db_err)?;
+        conn.execute("DELETE FROM bookmarks WHERE provider_id = ?1", [format!("sftp:{id}")]).map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn touch_connection(&self, id: i64) -> NexusResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE connections SET last_connected_at = ?2 WHERE id = ?1", params![id, now_ms()]).map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn known_hosts_for(&self, host: &str, port: u16) -> NexusResult<Vec<KnownHost>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn
+            .prepare("SELECT host, port, algorithm, public_key, fingerprint, added_at FROM known_hosts WHERE host = ?1 COLLATE NOCASE AND port = ?2")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map(params![host, port as i64], |r| {
+                Ok(KnownHost { host: r.get(0)?, port: r.get::<_, i64>(1)? as u16, algorithm: r.get(2)?, public_key: r.get(3)?, fingerprint: r.get(4)?, added_at: r.get(5)? })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub fn trust_host_key(&self, host: &str, port: u16, algorithm: &str, public_key: &str, fingerprint: &str) -> NexusResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO known_hosts (host, port, algorithm, public_key, fingerprint, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![host.to_ascii_lowercase(), port as i64, algorithm, public_key, fingerprint, now_ms()],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn forget_host_keys(&self, host: &str, port: u16) -> NexusResult<usize> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM known_hosts WHERE host = ?1 COLLATE NOCASE AND port = ?2", params![host, port as i64]).map_err(db_err)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +430,40 @@ mod tests {
         assert_eq!(s.list_bookmarks().unwrap()[0].label, "X");
         assert_eq!(s.get_setting("theme").unwrap().as_deref(), Some("dark"));
         assert!(s.persistent);
+    }
+
+    #[test]
+    fn connections_and_known_hosts() {
+        let st = Store::in_memory();
+        let mut p = ConnectionProfile {
+            id: 0,
+            protocol: "sftp".into(),
+            name: "Pi".into(),
+            host: "pi.local".into(),
+            port: 22,
+            username: "me".into(),
+            auth: AuthMethod::Password,
+            key_path: None,
+            start_path: None,
+            remember_secret: true,
+            last_connected_at: None,
+        };
+        let saved = st.save_connection(&p).unwrap();
+        assert!(saved.id > 0);
+        p.id = saved.id;
+        p.name = "Raspberry Pi".into();
+        p.auth = AuthMethod::PrivateKey;
+        p.key_path = Some("C:\\keys\\id_ed25519".into());
+        assert_eq!(st.save_connection(&p).unwrap().name, "Raspberry Pi");
+        assert_eq!(st.list_connections().unwrap().len(), 1);
+        assert_eq!(st.get_connection(p.id).unwrap().auth, AuthMethod::PrivateKey);
+
+        st.trust_host_key("Pi.Local", 22, "ssh-ed25519", "ssh-ed25519 AAAA", "SHA256:abc").unwrap();
+        assert_eq!(st.known_hosts_for("pi.local", 22).unwrap().len(), 1);
+        assert_eq!(st.known_hosts_for("pi.local", 2222).unwrap().len(), 0);
+        assert_eq!(st.forget_host_keys("PI.LOCAL", 22).unwrap(), 1);
+
+        st.delete_connection(p.id).unwrap();
+        assert!(st.get_connection(p.id).is_err());
     }
 }

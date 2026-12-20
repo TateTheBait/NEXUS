@@ -5,12 +5,16 @@ import type {
   CapabilitySet,
   ConflictAction,
   ConflictPolicy,
+  ConnectionProfile,
+  ConnectionState,
+  ConnectOutcome,
   DeleteReport,
   Entry,
   KnownFolder,
   Listing,
   NexusError,
   ProviderInfo,
+  TestReport,
   TransferJob,
   TransferKind,
   Volume,
@@ -45,8 +49,8 @@ export const api = {
   renameEntry: (providerId: string, path: string, newName: string) => call<Entry>("rename_entry", { providerId, path, newName }),
   deleteEntries: (providerId: string, paths: string[], permanent: boolean) => call<DeleteReport>("delete_entries", { providerId, paths, permanent }),
 
-  transferStart: (kind: TransferKind, providerId: string, sources: string[], destination: string, policy: ConflictPolicy = "ask") =>
-    call<number>("transfer_start", { kind, providerId, sources, destination, policy }),
+  transferStart: (kind: TransferKind, providerId: string, sources: string[], destinationProviderId: string, destination: string, policy: ConflictPolicy = "ask") =>
+    call<number>("transfer_start", { kind, providerId, sources, destinationProviderId, destination, policy }),
   transferList: () => call<TransferJob[]>("transfer_list"),
   transferCancel: (id: number) => call<void>("transfer_cancel", { id }),
   transferPause: (id: number, paused: boolean) => call<void>("transfer_pause", { id, paused }),
@@ -62,4 +66,15 @@ export const api = {
   bookmarkMove: (id: number, index: number) => call<void>("bookmark_move", { id, index }),
   bookmarksRestoreDefaults: () => call<number>("bookmarks_restore_defaults"),
   storageStatus: () => call<{ persistent: boolean }>("storage_status"),
+
+  // Secrets are passed straight to the backend, which keeps them only in
+  // memory or in Windows Credential Manager. Never log these arguments.
+  connectionsList: () => call<ConnectionState[]>("connections_list"),
+  connectionSave: (profile: ConnectionProfile, secret: string | null) => call<ConnectionProfile>("connection_save", { profile, secret }),
+  connectionDelete: (id: number) => call<void>("connection_delete", { id }),
+  connectionTest: (profile: ConnectionProfile, secret: string | null) => call<TestReport>("connection_test", { profile, secret }),
+  connectionConnect: (id: number, secret: string | null, remember: boolean) => call<ConnectOutcome>("connection_connect", { id, secret, remember }),
+  connectionDisconnect: (id: number) => call<void>("connection_disconnect", { id }),
+  hostKeyTrust: (host: string, port: number, fingerprint: string) => call<void>("host_key_trust", { host, port, fingerprint }),
+  hostKeyForget: (host: string, port: number) => call<number>("host_key_forget", { host, port }),
 };

@@ -10,6 +10,10 @@ export type ErrorKind =
   | "unavailable"
   | "timeout"
   | "unknown_provider"
+  | "connection_failed"
+  | "authentication_failed"
+  | "host_key_rejected"
+  | "not_connected"
   | "io"
   | "internal";
 
@@ -159,6 +163,7 @@ export interface TransferJob {
   id: number;
   kind: TransferKind;
   providerId: string;
+  destinationProviderId: string;
   sources: string[];
   destination: string;
   policy: ConflictPolicy;
@@ -189,3 +194,64 @@ export interface Bookmark {
   position: number;
   defaultId: string | null;
 }
+
+// ---- Connections (SFTP) ----
+
+export type AuthMethod = "password" | "private_key";
+
+/** A saved connection. Never contains a password or passphrase. */
+export interface ConnectionProfile {
+  id: number;
+  protocol: "sftp";
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth: AuthMethod;
+  keyPath: string | null;
+  startPath: string | null;
+  /** The password / passphrase is kept in Windows Credential Manager. */
+  rememberSecret: boolean;
+  lastConnectedAt?: number | null;
+}
+
+export interface ConnectionState extends ConnectionProfile {
+  providerId: string;
+  connected: boolean;
+  hasSavedSecret: boolean;
+}
+
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  algorithm: string;
+  /** "SHA256:…", the format `ssh-keygen -l` prints. */
+  fingerprint: string;
+  previousFingerprint: string | null;
+}
+
+export type ConnectOutcome =
+  | { status: "connected"; providerId: string; home: string; startPath: string }
+  | { status: "host_key_unknown"; key: HostKeyInfo }
+  | { status: "host_key_changed"; key: HostKeyInfo; error: NexusError }
+  | { status: "needs_secret"; what: "password" | "passphrase"; rejected: boolean };
+
+export interface TestStep {
+  name: string;
+  ok: boolean;
+  detail: string;
+  millis: number;
+}
+
+export interface TestReport {
+  ok: boolean;
+  steps: TestStep[];
+  outcome: ConnectOutcome | null;
+  error: NexusError | null;
+}
+
+export const isRemote = (providerId: string) => providerId !== "local";
+export const connectionIdOf = (providerId: string): number | null => {
+  const m = /^sftp:(\d+)$/.exec(providerId);
+  return m ? Number(m[1]) : null;
+};

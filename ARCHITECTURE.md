@@ -18,8 +18,13 @@
 - Generic Tauri fs/shell plugins are not enabled; the window only has `core:default`.
 
 ## Provider contract
-`StorageProvider` (async): `info()`, `capabilities(path)`, `list_dir(path)`, `stat(path)`; file
-operations are added as the contract grows. Capabilities are evaluated **per location at runtime**
+`StorageProvider` (async): `info()`, `capabilities(path)`, `list_dir(path)`, `stat(path)`,
+`create_dir`, `rename`, `delete` (the last three default to Unsupported). The registry is dynamic:
+an open SFTP connection registers as provider `sftp:<connectionId>` and is removed on disconnect;
+asking for a closed one returns `not_connected`. Transfers use a separate blocking `Vfs` trait
+(`transfer/vfs.rs`) implemented by `LocalFs` and `SftpFs`, so local↔SFTP and SFTP↔SFTP share the
+same rules (temp file, verify, rename; move deletes the source only after verification; rename-based
+moves only within one provider). Capabilities are evaluated **per location at runtime**
 and every capability must be declared as `native`, `managed` (NEXUS emulates it), `planned`, or
 `unsupported` with a reason. The UI hides or explains actions based on this.
 
@@ -32,7 +37,12 @@ and every capability must be declared as `native`, `managed` (NEXUS emulates it)
 - Links are never followed during recursive operations.
 - Destructive operations require confirmation in the UI; moves across volumes delete the source only
   after the copy is verified.
-- Secrets (Phase 4) go to Windows Credential Manager, never SQLite or logs.
+- Secrets go to Windows Credential Manager (`vault.rs`, target `NEXUS:sftp:<id>`) only when the user
+  ticks "remember"; never SQLite, logs or error details. Saved profiles hold no secrets.
+- SSH host keys (`sftp/session.rs`): checked against NEXUS's `known_hosts` table, then the user's
+  `~/.ssh/known_hosts` (read-only). Unknown → structured outcome with the SHA256 fingerprint; the key
+  is held server-side and stored only if `host_key_trust` sends back the same fingerprint. Changed →
+  refused. Host certificates are refused (not yet verifiable).
 
 ## Data flow (listing)
 Pane state (Zustand) → `useListing` (TanStack Query) → `api.listDirectory` → `list_directory`
@@ -45,9 +55,16 @@ Menu/shortcut/drop → `actions.startTransfer` → `transfer_start` → `Transfe
 dialog, toasts, listing refresh. A conflict pauses the job until the user decides; nothing is
 overwritten without that decision.
 
+## Data flow (connect)
+Sidebar/Connect button → `connections/connect.ts` → `connection_connect` → `SftpManager` →
+`session::open` (TCP → handshake → host key → auth → SFTP subsystem). Outcomes `connected`,
+`host_key_unknown`, `host_key_changed`, `needs_secret` are answered by dialogs (`ConnectionDialogs`)
+and the call repeats. `connection_test` runs the same path with a step trail and keeps nothing.
+
 ## Frontend state
 - `stores/workspace` (persisted): panes, history, sort, selection, theme, density.
 - `stores/transfers`: job snapshots mirrored from backend events.
 - `stores/ui`: toasts, promise-based dialogs, file clipboard.
+- `features/connections/store`: stacked connection dialogs (editor, host key, password).
 - Server data (listings, volumes, bookmarks, capabilities) is TanStack Query.
 - Error boundaries around the workspace and dialogs contain render failures.

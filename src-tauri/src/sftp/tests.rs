@@ -1,0 +1,289 @@
+//! Integration tests against a real SSH/SFTP server on 127.0.0.1
+//! (`test_server`): real key exchange, host keys, auth and SFTP v3.
+
+use super::*;
+use crate::db::{AuthMethod, ConnectionProfile, Store};
+use crate::providers::EntryKind;
+use crate::transfer::{ConflictPolicy, JobStatus, TransferKind, TransferManager};
+use std::fs;
+use std::time::Duration;
+
+const USER: &str = "tester";
+const PASS: &str = "correct horse";
+
+struct Env {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    server: test_server::TestServer,
+    mgr: Arc<SftpManager>,
+    registry: Arc<ProviderRegistry>,
+    store: Arc<Store>,
+}
+
+async fn env() -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("served");
+    fs::create_dir(&root).unwrap();
+    let server = test_server::start(root.clone(), USER, PASS, None, 0).await.unwrap();
+    let store = Arc::new(Store::in_memory());
+    let registry = Arc::new(ProviderRegistry::default());
+    registry.register(Arc::new(crate::providers::local::LocalProvider));
+    let mgr = Arc::new(SftpManager::new(store.clone(), registry.clone()));
+    Env { _dir: dir, root, server, mgr, registry, store }
+}
+
+fn profile(port: u16) -> ConnectionProfile {
+    ConnectionProfile {
+        id: 0,
+        protocol: "sftp".into(),
+        name: "Test server".into(),
+        host: "127.0.0.1".into(),
+        port,
+        username: USER.into(),
+        auth: AuthMethod::Password,
+        key_path: None,
+        start_path: None,
+        remember_secret: false,
+        last_connected_at: None,
+    }
+}
+
+/// Save, accept the host key after checking its fingerprint, and connect.
+async fn connected(e: &Env) -> (i64, String) {
+    let saved = e.mgr.save(profile(e.server.port), None).unwrap();
+    match e.mgr.connect(saved.id, Some(PASS.into()), false).await.unwrap() {
+        ConnectOutcome::HostKeyUnknown { key } => {
+            assert_eq!(key.fingerprint, session::fingerprint(&e.server.host_key));
+            e.mgr.trust_host_key(&key.host, key.port, &key.fingerprint).unwrap();
+        }
+        other => panic!("expected an unknown host key first, got {other:?}"),
+    }
+    match e.mgr.connect(saved.id, Some(PASS.into()), false).await.unwrap() {
+        ConnectOutcome::Connected { provider_id, home, .. } => {
+            assert_eq!(home, "/");
+            (saved.id, provider_id)
+        }
+        other => panic!("expected Connected, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_host_key_is_never_accepted_silently() {
+    let e = env().await;
+    let saved = e.mgr.save(profile(e.server.port), None).unwrap();
+    let out = e.mgr.connect(saved.id, Some(PASS.into()), false).await.unwrap();
+    let ConnectOutcome::HostKeyUnknown { key } = out else { panic!("{out:?}") };
+    assert!(key.fingerprint.starts_with("SHA256:"));
+    assert_eq!(key.algorithm, "ssh-ed25519");
+    assert!(e.registry.get(&provider::provider_id(saved.id)).is_err(), "nothing registered before trust");
+    assert!(e.store.known_hosts_for("127.0.0.1", e.server.port).unwrap().is_empty());
+
+    // A fingerprint that differs from the one shown is refused.
+    assert!(e.mgr.trust_host_key("127.0.0.1", e.server.port, "SHA256:not-the-one").is_err());
+    // …and consumes the pending key, so the user must look again.
+    assert!(e.mgr.trust_host_key("127.0.0.1", e.server.port, &key.fingerprint).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_host_key_is_refused() {
+    let e = env().await;
+    let (id, _) = connected(&e).await;
+    e.mgr.disconnect(id);
+    // Same address, different server key (e.g. reinstalled — or intercepted).
+    drop(e.server);
+    let other = test_server::start(e.root.clone(), USER, PASS, None, 0).await.unwrap();
+    let mut p = e.store.get_connection(id).unwrap();
+    p.port = other.port;
+    e.store.save_connection(&p).unwrap();
+    assert!(e.store.known_hosts_for("127.0.0.1", other.port).unwrap().is_empty());
+    // Pretend NEXUS had stored a different key for this address.
+    let stale = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap();
+    let stale_pub = stale.public_key();
+    e.store
+        .trust_host_key("127.0.0.1", other.port, "ssh-ed25519", &stale_pub.to_openssh().unwrap(), &session::fingerprint(stale_pub))
+        .unwrap();
+    let out = e.mgr.connect(id, Some(PASS.into()), false).await.unwrap();
+    let ConnectOutcome::HostKeyChanged { key, error } = out else { panic!("{out:?}") };
+    assert_eq!(key.fingerprint, session::fingerprint(&other.host_key));
+    assert_eq!(key.previous_fingerprint.as_deref(), Some(session::fingerprint(stale_pub).as_str()));
+    assert_eq!(error.kind, ErrorKind::HostKeyRejected);
+    assert!(e.mgr.list().unwrap().iter().all(|c| !c.connected));
+    // A changed key can't be trusted through the "new key" path.
+    assert!(e.mgr.trust_host_key("127.0.0.1", other.port, &key.fingerprint).is_err());
+    // Only after the user explicitly forgets the stored key is it treated as new.
+    assert_eq!(e.mgr.forget_host_keys("127.0.0.1", other.port).unwrap(), 1);
+    assert!(matches!(e.mgr.connect(id, Some(PASS.into()), false).await.unwrap(), ConnectOutcome::HostKeyUnknown { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_or_missing_password_asks_again() {
+    let e = env().await;
+    let (id, _) = connected(&e).await;
+    e.mgr.disconnect(id);
+    let out = e.mgr.connect(id, None, false).await.unwrap();
+    assert!(matches!(out, ConnectOutcome::NeedsSecret { rejected: false, .. }), "{out:?}");
+    let out = e.mgr.connect(id, Some("wrong".into()), false).await.unwrap();
+    assert!(matches!(out, ConnectOutcome::NeedsSecret { rejected: true, .. }), "{out:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_connection_reports_each_step() {
+    let e = env().await;
+    // Unknown key: stops at the identity step.
+    let r = e.mgr.test(profile(e.server.port), Some(PASS.into())).await;
+    assert!(!r.ok);
+    assert!(matches!(r.outcome, Some(ConnectOutcome::HostKeyUnknown { .. })));
+    assert_eq!(r.steps.last().unwrap().name, "Server identity");
+
+    let (_, _) = connected(&e).await;
+    let r = e.mgr.test(profile(e.server.port), Some(PASS.into())).await;
+    assert!(r.ok, "{r:?}");
+    let names: Vec<_> = r.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Connect", "Server identity", "Sign in", "SFTP"]);
+    assert!(r.steps.iter().all(|s| s.ok));
+    assert!(r.steps.iter().all(|s| !s.detail.contains(PASS)), "the password never appears in diagnostics");
+
+    let r = e.mgr.test(profile(e.server.port), Some("nope".into())).await;
+    assert!(!r.ok);
+    assert!(matches!(r.outcome, Some(ConnectOutcome::NeedsSecret { rejected: true, .. })));
+
+    // Nothing listening.
+    let r = e.mgr.test(profile(1), Some(PASS.into())).await;
+    assert!(!r.ok);
+    assert_eq!(r.error.as_ref().unwrap().kind, ErrorKind::ConnectionFailed, "{r:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_and_manage_files() {
+    let e = env().await;
+    fs::create_dir(e.root.join("docs")).unwrap();
+    fs::write(e.root.join("docs/readme.md"), "hello").unwrap();
+    fs::write(e.root.join(".hidden"), "x").unwrap();
+    let (_, pid) = connected(&e).await;
+    let p = e.registry.get(&pid).unwrap();
+
+    let l = p.list_dir("/").await.unwrap();
+    assert_eq!(l.provider_id, pid);
+    assert_eq!(l.parent, None);
+    let mut names: Vec<_> = l.entries.iter().map(|x| (x.name.clone(), x.kind)).collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(names, [(".hidden".into(), EntryKind::File), ("docs".into(), EntryKind::Directory)]);
+    assert!(l.entries.iter().find(|x| x.name == ".hidden").unwrap().hidden);
+
+    let l = p.list_dir("/docs").await.unwrap();
+    assert_eq!(l.parent.as_deref(), Some("/"));
+    let f = &l.entries[0];
+    assert_eq!((f.path.as_str(), f.size, f.extension.as_deref()), ("/docs/readme.md", Some(5), Some("md")));
+
+    let made = p.create_dir("/docs", "new folder").await.unwrap();
+    assert_eq!(made.path, "/docs/new folder");
+    assert!(e.root.join("docs/new folder").is_dir());
+    assert_eq!(p.create_dir("/docs", "new folder").await.unwrap_err().kind, ErrorKind::AlreadyExists);
+    assert_eq!(p.create_dir("/docs", "a/b").await.unwrap_err().kind, ErrorKind::InvalidPath);
+
+    let renamed = p.rename("/docs/readme.md", "README.md").await.unwrap();
+    assert_eq!(renamed.path, "/docs/README.md");
+    assert_eq!(p.rename("/docs/README.md", "new folder").await.unwrap_err().kind, ErrorKind::AlreadyExists, "rename never replaces");
+
+    // No Recycle Bin on SFTP: a recoverable delete is refused, not downgraded.
+    assert_eq!(p.delete(vec!["/docs".into()], false).await.unwrap_err().kind, ErrorKind::Unsupported);
+    assert!(e.root.join("docs").exists());
+    let r = p.delete(vec!["/docs".into(), "/".into()], true).await.unwrap();
+    assert_eq!(r.deleted, ["/docs"]);
+    assert_eq!(r.failed.len(), 1, "the root is never deleted");
+    assert!(!e.root.join("docs").exists());
+
+    assert_eq!(p.list_dir("/missing").await.unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(p.list_dir("relative").await.unwrap_err().kind, ErrorKind::InvalidPath);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnect_unregisters_the_provider() {
+    let e = env().await;
+    let (id, pid) = connected(&e).await;
+    assert!(e.mgr.list().unwrap()[0].connected);
+    e.mgr.disconnect(id);
+    assert_eq!(e.registry.get(&pid).err().unwrap().kind, ErrorKind::NotConnected);
+    assert_eq!(e.mgr.vfs(&pid).err().unwrap().kind, ErrorKind::NotConnected);
+    assert!(!e.mgr.list().unwrap()[0].connected);
+}
+
+fn transfers(e: &Env) -> TransferManager {
+    let mgr = e.mgr.clone();
+    TransferManager::new(
+        Arc::new(|_| {}),
+        2,
+        Arc::new(move |id: &str| -> NexusResult<Arc<dyn Vfs>> {
+            if id == "local" {
+                Ok(Arc::new(crate::transfer::vfs::LocalFs))
+            } else {
+                mgr.vfs(id)
+            }
+        }),
+    )
+}
+
+async fn wait(m: &TransferManager, id: u64) -> crate::transfer::JobSnapshot {
+    for _ in 0..1000 {
+        let s = m.get(id).unwrap();
+        if s.status.is_finished() {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("transfer {id} did not finish: {:?}", m.get(id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_download_and_move_between_local_and_sftp() {
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    let t = transfers(&e);
+    let local = tempfile::tempdir().unwrap();
+    let src = local.path().join("project");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    let big: Vec<u8> = (0..2_500_000u32).map(|i| (i % 251) as u8).collect();
+    fs::write(src.join("sub/big.bin"), &big).unwrap();
+    fs::write(src.join("a.txt"), "alpha").unwrap();
+
+    // Upload a tree.
+    let id = t.start(TransferKind::Copy, "local", vec![src.to_string_lossy().into()], &pid, "/", ConflictPolicy::Ask).unwrap();
+    let r = wait(&t, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(r.verified_files, 2);
+    assert_eq!(fs::read(e.root.join("project/sub/big.bin")).unwrap(), big, "bytes identical after upload");
+    assert!(!e.root.join("project/a.txt.nexus-partial").exists());
+
+    // Uploading again never overwrites silently: with Skip, nothing changes.
+    fs::write(e.root.join("project/a.txt"), "server copy").unwrap();
+    let id = t.start(TransferKind::Copy, "local", vec![src.to_string_lossy().into()], &pid, "/", ConflictPolicy::Skip).unwrap();
+    let r = wait(&t, id).await;
+    assert!(r.status.is_finished());
+    assert_eq!(fs::read_to_string(e.root.join("project/a.txt")).unwrap(), "server copy");
+
+    // Replace goes through temp + verify + rename on the server.
+    let id = t.start(TransferKind::Copy, "local", vec![src.join("a.txt").to_string_lossy().into()], &pid, "/project", ConflictPolicy::Replace).unwrap();
+    assert_eq!(wait(&t, id).await.status, JobStatus::Completed);
+    assert_eq!(fs::read_to_string(e.root.join("project/a.txt")).unwrap(), "alpha");
+
+    // Download.
+    let down = local.path().join("down");
+    fs::create_dir(&down).unwrap();
+    let id = t.start(TransferKind::Copy, &pid, vec!["/project".into()], "local", &down.to_string_lossy(), ConflictPolicy::Ask).unwrap();
+    let r = wait(&t, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(fs::read(down.join("project/sub/big.bin")).unwrap(), big, "bytes identical after download");
+
+    // Move server → local: source removed only after the copy is verified.
+    let id = t.start(TransferKind::Move, &pid, vec!["/project/sub".into()], "local", &down.to_string_lossy(), ConflictPolicy::Ask).unwrap();
+    let r = wait(&t, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(fs::read(down.join("sub/big.bin")).unwrap(), big);
+    assert!(!e.root.join("project/sub").exists(), "moved source deleted after verification");
+
+    // Move within the server is a rename.
+    fs::create_dir(e.root.join("archive")).unwrap();
+    let id = t.start(TransferKind::Move, &pid, vec!["/project/a.txt".into()], &pid, "/archive", ConflictPolicy::Ask).unwrap();
+    assert_eq!(wait(&t, id).await.status, JobStatus::Completed);
+    assert!(e.root.join("archive/a.txt").exists() && !e.root.join("project/a.txt").exists());
+}

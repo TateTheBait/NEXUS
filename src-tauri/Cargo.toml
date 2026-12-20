@@ -19,9 +19,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 async-trait = "0.1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "signal"] }
 dirs = "6"
 rusqlite = { version = "0.37", features = ["bundled"] }
+russh = "0.66"
+russh-sftp = "4"
+# Only for the localhost SFTP test server (tests and the dev example).
+rand = { version = "0.10", features = ["thread_rng"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -31,10 +35,20 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Diagnostics_Debug",
   "Win32_NetworkManagement_WNet",
   "Win32_UI_Shell",
+  "Win32_Security_Credentials",
 ] }
+
+[features]
+# Builds the real localhost SSH/SFTP test server used by `examples/dev_sftp_server.rs`.
+dev-sftp-server = ["dep:rand"]
 
 [dev-dependencies]
 tempfile = "3"
+rand = { version = "0.10", features = ["thread_rng"] }
+
+[[example]]
+name = "dev_sftp_server"
+required-features = ["dev-sftp-server"]
 
 [profile.release]
 codegen-units = 1

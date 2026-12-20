@@ -1,0 +1,481 @@
+import { AlertTriangle, CheckCircle2, CircleHelp, Info, KeyRound, Loader2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { btn, DialogFrame } from "../../components/DialogHost";
+import { Tip } from "../../components/ui";
+import { api } from "../../lib/ipc";
+import { toastError } from "../../stores/ui";
+import type { AuthMethod, ConnectionProfile, NexusError, TestReport } from "../../types/nexus";
+import { useConnections } from "../queries";
+import { connectAndOpen, refreshConnections } from "./connect";
+import { FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, parseQuickAddress } from "./help";
+import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
+
+const input =
+  "h-7 w-full rounded-[3px] border border-line-strong bg-bg-0 px-2 text-[12.5px] text-fg-1 outline-none focus:border-accent aria-[invalid=true]:border-danger";
+
+/** Inline code spans in help text written with `backticks`. */
+function Rich({ text }: { text: string }) {
+  const parts = text.split(/(`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.startsWith("`") ? (
+          <code key={i} className="rounded-[2px] bg-bg-0 px-1 font-mono text-[11px] text-fg-1">
+            {p.slice(1, -1)}
+          </code>
+        ) : (
+          <span key={i}>{p}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+function Field({ label, help, htmlFor, children }: { label: string; help: string; htmlFor: string; children: ReactNode }) {
+  return (
+    <div>
+      <div className="mb-0.5 flex items-center gap-1">
+        <label htmlFor={htmlFor} className="text-fg-2">
+          {label}
+        </label>
+        <Tip label={help} side="right">
+          <button type="button" aria-label={`About ${label}`} className="text-fg-3 hover:text-fg-1">
+            <Info size={11} />
+          </button>
+        </Tip>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ErrorBox({ error }: { error: NexusError }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div role="alert" className="rounded-[3px] border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger)_10%,var(--bg-1))] p-2 text-[12px]">
+      <div className="flex gap-1.5 text-fg-1">
+        <AlertTriangle size={13} className="mt-px shrink-0 text-danger" aria-hidden />
+        <span>{error.message}</span>
+      </div>
+      {error.hint && <div className="mt-1 pl-5 text-fg-2">{error.hint}</div>}
+      {error.detail && (
+        <div className="pl-5">
+          <button type="button" className="mt-1 text-[11px] text-fg-3 hover:text-fg-1" onClick={() => setOpen((v) => !v)}>
+            {open ? "Hide" : "Show"} technical details
+          </button>
+          {open && <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-fg-3">{error.detail}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TestResult({ report, onTrust }: { report: TestReport; onTrust: () => void }) {
+  const o = report.outcome;
+  return (
+    <div className="space-y-1.5" aria-live="polite">
+      <ol className="space-y-0.5">
+        {report.steps.map((s, i) => (
+          <li key={i} className="flex items-start gap-1.5 text-[12px]">
+            {s.ok ? <CheckCircle2 size={13} className="mt-px shrink-0 text-success" aria-label="Passed" /> : <XCircle size={13} className="mt-px shrink-0 text-danger" aria-label="Failed" />}
+            <span className="w-28 shrink-0 text-fg-1">{s.name}</span>
+            <span className="min-w-0 flex-1 break-words text-fg-2">{s.detail}</span>
+            <span className="shrink-0 text-[10.5px] text-fg-3">{s.millis} ms</span>
+          </li>
+        ))}
+      </ol>
+      {report.ok && <div className="text-[12px] font-medium text-success">Everything works. You can save and connect.</div>}
+      {o?.status === "host_key_unknown" && (
+        <div className="rounded-[3px] border border-line bg-bg-1 p-2 text-[12px] text-fg-2">
+          The server is new to NEXUS. Its key fingerprint is <code className="font-mono text-fg-1">{o.key.fingerprint}</code>.{" "}
+          <button type="button" className="text-accent hover:underline" onClick={onTrust}>
+            Check and trust it…
+          </button>
+        </div>
+      )}
+      {o?.status === "host_key_changed" && <ErrorBox error={o.error} />}
+      {o?.status === "needs_secret" && (
+        <div className="text-[12px] text-warning">{o.rejected ? `The server did not accept that ${o.what}.` : `Enter the ${o.what} to test signing in.`}</div>
+      )}
+      {report.error && <ErrorBox error={report.error} />}
+    </div>
+  );
+}
+
+function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "editor" }>; close: () => void }) {
+  const { data: connections = [] } = useConnections();
+  const existing = d.initial ? connections.find((c) => c.id === d.initial!.id) : undefined;
+  const [f, setF] = useState(() => ({
+    name: d.initial?.name ?? "",
+    host: d.initial?.host ?? "",
+    port: String(d.initial?.port ?? 22),
+    username: d.initial?.username ?? "",
+    auth: (d.initial?.auth ?? "password") as AuthMethod,
+    keyPath: d.initial?.keyPath ?? "",
+    startPath: d.initial?.startPath ?? "",
+    rememberSecret: d.initial?.rememberSecret ?? false,
+  }));
+  const [secret, setSecret] = useState("");
+  const [quick, setQuick] = useState("");
+  const [showHelp, setShowHelp] = useState(!d.initial);
+  const [busy, setBusy] = useState<null | "test" | "save">(null);
+  const [report, setReport] = useState<TestReport | null>(null);
+  const [error, setError] = useState<NexusError | null>(null);
+  const hostRef = useRef<HTMLInputElement>(null);
+  useEffect(() => hostRef.current?.focus(), []);
+
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
+    setF((x) => ({ ...x, [k]: v }));
+    setReport(null);
+    setError(null);
+  };
+  const portNum = Number(f.port);
+  const portError = !/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535 ? "Enter a port from 1 to 65535." : null;
+  const ready = f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.keyPath.trim());
+  const savedSecretNote = existing?.hasSavedSecret ? "Saved in Windows Credential Manager. Leave empty to keep it." : undefined;
+
+  const profile = (): ConnectionProfile => ({
+    id: d.initial?.id ?? 0,
+    protocol: "sftp",
+    name: f.name.trim(),
+    host: f.host.trim(),
+    port: portNum,
+    username: f.username.trim(),
+    auth: f.auth,
+    keyPath: f.auth === "private_key" ? f.keyPath.trim() || null : null,
+    startPath: f.startPath.trim() || null,
+    rememberSecret: f.rememberSecret,
+  });
+
+  const applyQuick = (v: string) => {
+    setQuick(v);
+    const q = parseQuickAddress(v);
+    if (!q) return;
+    setF((x) => ({ ...x, host: q.host, port: q.port ? String(q.port) : x.port, username: q.username ?? x.username, startPath: q.startPath ?? x.startPath }));
+    setReport(null);
+  };
+
+  const test = async () => {
+    setBusy("test");
+    setError(null);
+    try {
+      setReport(await api.connectionTest(profile(), secret || null));
+    } catch (e) {
+      setError(e as NexusError);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const trustFromTest = async () => {
+    const o = report?.outcome;
+    if (o?.status !== "host_key_unknown") return;
+    if ((await askHostKey(o.key, f.name || f.host)) !== "trust") return;
+    try {
+      await api.hostKeyTrust(o.key.host, o.key.port, o.key.fingerprint);
+      await test();
+    } catch (e) {
+      toastError(e, "Couldn't save the server key");
+    }
+  };
+
+  const save = async (andConnect: boolean) => {
+    setBusy("save");
+    setError(null);
+    try {
+      const saved = await api.connectionSave(profile(), f.rememberSecret && secret ? secret : null);
+      refreshConnections();
+      close();
+      if (andConnect) connectAndOpen(saved.id, false, secret ? { secret, remember: f.rememberSecret } : undefined);
+    } catch (e) {
+      setError(e as NexusError);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const secretLabel = f.auth === "password" ? "Password" : "Key passphrase";
+  return (
+    <DialogFrame title={d.initial ? `Edit ${d.initial.name}` : "New SFTP connection"} onClose={close} width={showHelp ? 860 : 520}>
+      <div className="flex gap-4">
+        <form
+          className="min-w-0 flex-1 space-y-2.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready && !busy) save(true);
+          }}
+        >
+          {!d.initial && (
+            <Field label="Quick connect" help={FIELD_HELP.quick} htmlFor="c-quick">
+              <input id="c-quick" className={`${input} font-mono`} placeholder="user@server:22" value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />
+            </Field>
+          )}
+          <div className="grid grid-cols-[1fr_88px] gap-2">
+            <Field label="Server address" help={FIELD_HELP.host} htmlFor="c-host">
+              <input id="c-host" ref={hostRef} className={input} placeholder="files.example.com" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+            </Field>
+            <Field label="Port" help={FIELD_HELP.port} htmlFor="c-port">
+              <input id="c-port" className={input} inputMode="numeric" aria-invalid={!!portError} value={f.port} onChange={(e) => set("port", e.target.value)} />
+            </Field>
+          </div>
+          <Field label="User name" help={FIELD_HELP.username} htmlFor="c-user">
+            <input id="c-user" className={input} spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
+          </Field>
+          <fieldset>
+            <div className="mb-0.5 flex items-center gap-1">
+              <legend className="text-fg-2">Sign in with</legend>
+              <Tip label={FIELD_HELP.auth} side="right">
+                <button type="button" aria-label="About signing in" className="text-fg-3 hover:text-fg-1">
+                  <Info size={11} />
+                </button>
+              </Tip>
+            </div>
+            <div className="flex gap-4">
+              {(["password", "private_key"] as const).map((a) => (
+                <label key={a} className="flex cursor-pointer items-center gap-1.5 text-fg-1">
+                  <input type="radio" name="c-auth" className="accent-[var(--accent)]" checked={f.auth === a} onChange={() => set("auth", a)} />
+                  {a === "password" ? "Password" : "Private key file"}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {f.auth === "private_key" && (
+            <Field label="Private key file" help={FIELD_HELP.keyPath} htmlFor="c-key">
+              <input id="c-key" className={`${input} font-mono`} placeholder="C:\Users\you\.ssh\id_ed25519" spellCheck={false} value={f.keyPath} onChange={(e) => set("keyPath", e.target.value)} />
+            </Field>
+          )}
+          <Field label={f.auth === "password" ? "Password" : "Key passphrase (if any)"} help={f.auth === "password" ? FIELD_HELP.password : FIELD_HELP.passphrase} htmlFor="c-secret">
+            <input
+              id="c-secret"
+              type="password"
+              className={input}
+              autoComplete="new-password"
+              placeholder={savedSecretNote ?? (f.auth === "password" ? "Asked when you connect if left empty" : "")}
+              value={secret}
+              onChange={(e) => {
+                setSecret(e.target.value);
+                setReport(null);
+              }}
+            />
+          </Field>
+          <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
+            <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
+            <span>
+              Remember the {secretLabel.toLowerCase()} in Windows Credential Manager
+              <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
+            </span>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Name" help={FIELD_HELP.name} htmlFor="c-name">
+              <input id="c-name" className={input} placeholder={f.username && f.host ? `${f.username}@${f.host}` : "My server"} value={f.name} onChange={(e) => set("name", e.target.value)} />
+            </Field>
+            <Field label="Start folder" help={FIELD_HELP.startPath} htmlFor="c-start">
+              <input id="c-start" className={`${input} font-mono`} placeholder="Home folder" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
+            </Field>
+          </div>
+
+          {portError && f.port !== "" && <div className="text-[11.5px] text-danger">{portError}</div>}
+          {error && <ErrorBox error={error} />}
+          {busy === "test" && (
+            <div className="flex items-center gap-1.5 text-fg-2" role="status">
+              <Loader2 size={13} className="animate-spin" aria-hidden /> Testing — this can take up to 20 seconds if the server doesn't answer…
+            </div>
+          )}
+          {report && busy !== "test" && <TestResult report={report} onTrust={trustFromTest} />}
+
+          <div className="flex items-center gap-2 pt-1">
+            <button type="button" className={`${btn.secondary} flex items-center gap-1`} onClick={() => setShowHelp((v) => !v)} aria-expanded={showHelp}>
+              <CircleHelp size={12} aria-hidden /> {showHelp ? "Hide help" : "Help"}
+            </button>
+            <button type="button" className={btn.secondary} disabled={!ready || !!busy} onClick={test}>
+              Test connection
+            </button>
+            <div className="flex-1" />
+            <button type="button" className={btn.secondary} onClick={close}>
+              Cancel
+            </button>
+            <button type="button" className={btn.secondary} disabled={!ready || !!busy} onClick={() => save(false)}>
+              Save
+            </button>
+            <button type="submit" className={btn.primary} disabled={!ready || !!busy}>
+              Save and connect
+            </button>
+          </div>
+        </form>
+        {showHelp && (
+          <aside aria-label="Connection help" className="w-[300px] shrink-0 space-y-3 overflow-y-auto border-l border-line pl-4 text-[12px] leading-snug" style={{ maxHeight: 520 }}>
+            {HELP_SECTIONS.map((s) => (
+              <section key={s.title}>
+                <h3 className="mb-1 font-semibold text-fg-1">{s.title}</h3>
+                {s.body.map((b, i) => (
+                  <p key={i} className="mb-1 text-fg-2">
+                    <Rich text={b} />
+                  </p>
+                ))}
+              </section>
+            ))}
+          </aside>
+        )}
+      </div>
+    </DialogFrame>
+  );
+}
+
+function HostKeyDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "host_key" }>; close: () => void }) {
+  const answer = (a: "trust" | "cancel") => {
+    d.resolve(a);
+    close();
+  };
+  return (
+    <DialogFrame title="Check the server's identity" onClose={() => answer("cancel")} width={500}>
+      <div className="flex gap-2">
+        <ShieldCheck size={18} className="mt-px shrink-0 text-accent" aria-hidden />
+        <div className="space-y-2 text-fg-1">
+          <p>
+            This is the first time NEXUS has connected to <span className="font-mono">{d.key.host}:{d.key.port}</span> ({d.connectionName}). Before
+            trusting it, make sure it really is your server and not an impostor.
+          </p>
+          <div className="rounded-[3px] border border-line bg-bg-0 p-2">
+            <div className="text-[11px] text-fg-3">{d.key.algorithm} key fingerprint</div>
+            <div className="select-all break-all font-mono text-[12.5px] text-fg-1">{d.key.fingerprint}</div>
+          </div>
+          <p className="text-[12px] text-fg-2">
+            Compare it with the fingerprint from the server's administrator, or run this on the server:
+            <code className="mt-1 block select-all rounded-[2px] bg-bg-0 px-1.5 py-1 font-mono text-[11.5px] text-fg-1">ssh-keygen -l -f {hostKeyFileFor(d.key.algorithm)}</code>
+          </p>
+          <p className="text-[12px] text-fg-2">If you trust it, NEXUS remembers this key and will refuse to connect if the server ever presents a different one.</p>
+        </div>
+      </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" className={btn.secondary} onClick={() => answer("cancel")} autoFocus>
+          Cancel
+        </button>
+        <button type="button" className={btn.primary} onClick={() => answer("trust")}>
+          Trust this server
+        </button>
+      </div>
+    </DialogFrame>
+  );
+}
+
+function ChangedKeyDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "host_key_changed" }>; close: () => void }) {
+  const answer = (a: "forget" | "cancel") => {
+    d.resolve(a);
+    close();
+  };
+  return (
+    <DialogFrame title="The server's identity has changed" onClose={() => answer("cancel")} width={520}>
+      <div className="flex gap-2">
+        <ShieldAlert size={18} className="mt-px shrink-0 text-danger" aria-hidden />
+        <div className="space-y-2 text-fg-1">
+          <p>
+            <span className="font-mono">{d.key.host}:{d.key.port}</span> ({d.connectionName}) presented a different key from the one NEXUS saved. NEXUS did{" "}
+            <strong>not</strong> connect.
+          </p>
+          <p className="text-[12px] text-fg-2">
+            This happens when a server is reinstalled or its keys are replaced — but it is also exactly what an attacker intercepting the connection would look
+            like. Ask the server's administrator whether the key was changed, and compare fingerprints, before going on.
+          </p>
+          <div className="space-y-1 rounded-[3px] border border-line bg-bg-0 p-2 font-mono text-[11.5px]">
+            <div>
+              <span className="text-fg-3">Saved: </span>
+              <span className="break-all text-fg-2">{d.key.previousFingerprint ?? "unknown"}</span>
+            </div>
+            <div>
+              <span className="text-fg-3">Now: </span>
+              <span className="select-all break-all text-fg-1">
+                {d.key.algorithm} {d.key.fingerprint}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" className={btn.danger} onClick={() => answer("forget")}>
+          Forget saved key…
+        </button>
+        <button type="button" className={btn.primary} onClick={() => answer("cancel")} autoFocus>
+          Don't connect
+        </button>
+      </div>
+    </DialogFrame>
+  );
+}
+
+function SecretDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "secret" }>; close: () => void }) {
+  const [value, setValue] = useState("");
+  const [remember, setRemember] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const answer = (a: { secret: string; remember: boolean } | null) => {
+    d.resolve(a);
+    close();
+  };
+  const what = d.what === "password" ? "password" : "key passphrase";
+  return (
+    <DialogFrame title={`Sign in to ${d.connectionName}`} onClose={() => answer(null)} width={400}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value) answer({ secret: value, remember });
+        }}
+      >
+        <div className="mb-2 flex items-start gap-2">
+          <KeyRound size={15} className="mt-px shrink-0 text-fg-2" aria-hidden />
+          <p className="text-fg-1">
+            {d.what === "password" ? (
+              <>
+                Enter the password for <span className="font-mono">{d.username}</span>.
+              </>
+            ) : (
+              "The private key file is protected. Enter its passphrase."
+            )}
+          </p>
+        </div>
+        {d.rejected && (
+          <div role="alert" className="mb-2 text-[12px] text-danger">
+            That {what} was not accepted. Check it and try again — it is case-sensitive.
+          </div>
+        )}
+        <input ref={ref} type="password" aria-label={what} className={input} autoComplete="current-password" value={value} onChange={(e) => setValue(e.target.value)} />
+        {d.canRemember && (
+          <label className="mt-2 flex cursor-pointer items-center gap-1.5 text-fg-1">
+            <input type="checkbox" className="accent-[var(--accent)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+            Remember in Windows Credential Manager
+          </label>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className={btn.secondary} onClick={() => answer(null)}>
+            Cancel
+          </button>
+          <button type="submit" className={btn.primary} disabled={!value}>
+            Connect
+          </button>
+        </div>
+      </form>
+    </DialogFrame>
+  );
+}
+
+export function ConnectionDialogs() {
+  const stack = useConnectionDialogs((s) => s.stack);
+  const pop = useConnectionDialogs((s) => s.pop);
+  return (
+    <>
+      {stack.map((d, i) => {
+        const close = () => pop(d);
+        const key = `${d.kind}-${i}`;
+        switch (d.kind) {
+          case "editor":
+            return <EditorDialog key={key} d={d} close={close} />;
+          case "host_key":
+            return <HostKeyDialog key={key} d={d} close={close} />;
+          case "host_key_changed":
+            return <ChangedKeyDialog key={key} d={d} close={close} />;
+          case "secret":
+            return <SecretDialog key={key} d={d} close={close} />;
+        }
+      })}
+    </>
+  );
+}

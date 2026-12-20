@@ -11,7 +11,7 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
-    pub registry: ProviderRegistry,
+    pub registry: std::sync::Arc<ProviderRegistry>,
 }
 
 #[tauri::command]
@@ -90,30 +90,19 @@ pub fn reveal_in_explorer(app: tauri::AppHandle, path: String) -> NexusResult<()
 
 // ---- File operations -------------------------------------------------------
 
-fn local_only(provider_id: &str, op: &str) -> NexusResult<()> {
-    if provider_id == LOCAL_PROVIDER_ID {
-        Ok(())
-    } else {
-        Err(NexusError::new(ErrorKind::Unsupported, "This operation is not available for this storage type yet.").op(op).provider(provider_id))
-    }
+#[tauri::command]
+pub async fn create_folder(state: State<'_, AppState>, provider_id: String, parent: String, name: String) -> NexusResult<Entry> {
+    state.registry.get(&provider_id)?.create_dir(&parent, &name).await
 }
 
 #[tauri::command]
-pub async fn create_folder(provider_id: String, parent: String, name: String) -> NexusResult<Entry> {
-    local_only(&provider_id, "create_folder")?;
-    crate::providers::local::run_blocking(move || crate::ops::create_folder(&parent, &name)).await
+pub async fn rename_entry(state: State<'_, AppState>, provider_id: String, path: String, new_name: String) -> NexusResult<Entry> {
+    state.registry.get(&provider_id)?.rename(&path, &new_name).await
 }
 
 #[tauri::command]
-pub async fn rename_entry(provider_id: String, path: String, new_name: String) -> NexusResult<Entry> {
-    local_only(&provider_id, "rename")?;
-    crate::providers::local::run_blocking(move || crate::ops::rename(&path, &new_name)).await
-}
-
-#[tauri::command]
-pub async fn delete_entries(provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
-    local_only(&provider_id, "delete")?;
-    crate::ops::delete(paths, permanent).await
+pub async fn delete_entries(state: State<'_, AppState>, provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
+    state.registry.get(&provider_id)?.delete(paths, permanent).await
 }
 
 // ---- Transfers -------------------------------------------------------------
@@ -126,10 +115,12 @@ pub fn transfer_start(
     kind: TransferKind,
     provider_id: String,
     sources: Vec<String>,
+    destination_provider_id: Option<String>,
     destination: String,
     policy: ConflictPolicy,
 ) -> NexusResult<u64> {
-    transfers.start(kind, &provider_id, sources, &destination, policy)
+    let dst = destination_provider_id.unwrap_or_else(|| provider_id.clone());
+    transfers.start(kind, &provider_id, sources, &dst, &destination, policy)
 }
 
 #[tauri::command]
@@ -172,33 +163,39 @@ pub fn default_bookmarks() -> Vec<(String, String, String)> {
 }
 
 #[tauri::command]
-pub fn bookmarks_list(store: State<'_, Store>) -> NexusResult<Vec<Bookmark>> {
+pub fn bookmarks_list(store: State<'_, std::sync::Arc<Store>>) -> NexusResult<Vec<Bookmark>> {
     store.list_bookmarks()
 }
 
 #[tauri::command]
-pub fn bookmark_add(store: State<'_, Store>, provider_id: String, path: String, label: String) -> NexusResult<Bookmark> {
-    let path = if provider_id == LOCAL_PROVIDER_ID { normalize_local_path(&path)?.to_string_lossy().into_owned() } else { path };
+pub fn bookmark_add(store: State<'_, std::sync::Arc<Store>>, provider_id: String, path: String, label: String) -> NexusResult<Bookmark> {
+    let path = if provider_id == LOCAL_PROVIDER_ID {
+        normalize_local_path(&path)?.to_string_lossy().into_owned()
+    } else if provider_id.starts_with("sftp:") {
+        crate::sftp::provider::normalize(&path)?
+    } else {
+        path
+    };
     store.add_bookmark(&provider_id, &path, &label, None)
 }
 
 #[tauri::command]
-pub fn bookmark_remove(store: State<'_, Store>, id: i64) -> NexusResult<()> {
+pub fn bookmark_remove(store: State<'_, std::sync::Arc<Store>>, id: i64) -> NexusResult<()> {
     store.remove_bookmark(id)
 }
 
 #[tauri::command]
-pub fn bookmark_rename(store: State<'_, Store>, id: i64, label: String) -> NexusResult<()> {
+pub fn bookmark_rename(store: State<'_, std::sync::Arc<Store>>, id: i64, label: String) -> NexusResult<()> {
     store.rename_bookmark(id, &label)
 }
 
 #[tauri::command]
-pub fn bookmark_move(store: State<'_, Store>, id: i64, index: usize) -> NexusResult<()> {
+pub fn bookmark_move(store: State<'_, std::sync::Arc<Store>>, id: i64, index: usize) -> NexusResult<()> {
     store.move_bookmark(id, index)
 }
 
 #[tauri::command]
-pub fn bookmarks_restore_defaults(store: State<'_, Store>) -> NexusResult<usize> {
+pub fn bookmarks_restore_defaults(store: State<'_, std::sync::Arc<Store>>) -> NexusResult<usize> {
     store.restore_default_bookmarks(&default_bookmarks())
 }
 
@@ -209,6 +206,54 @@ pub struct StorageStatus {
 }
 
 #[tauri::command]
-pub fn storage_status(store: State<'_, Store>) -> StorageStatus {
+pub fn storage_status(store: State<'_, std::sync::Arc<Store>>) -> StorageStatus {
     StorageStatus { persistent: store.persistent }
+}
+
+// ---- Connections (SFTP) -------------------------------------------------------
+
+use crate::db::ConnectionProfile;
+use crate::sftp::{ConnectOutcome, ConnectionState, SftpManager, TestReport};
+use std::sync::Arc;
+
+#[tauri::command]
+pub fn connections_list(sftp: State<'_, Arc<SftpManager>>) -> NexusResult<Vec<ConnectionState>> {
+    sftp.list()
+}
+
+/// `secret` is a password or key passphrase. It goes to Windows Credential
+/// Manager (only when `profile.rememberSecret`), never to the database.
+#[tauri::command]
+pub fn connection_save(sftp: State<'_, Arc<SftpManager>>, profile: ConnectionProfile, secret: Option<String>) -> NexusResult<ConnectionProfile> {
+    sftp.save(profile, secret)
+}
+
+#[tauri::command]
+pub fn connection_delete(sftp: State<'_, Arc<SftpManager>>, id: i64) -> NexusResult<()> {
+    sftp.delete(id)
+}
+
+#[tauri::command]
+pub async fn connection_test(sftp: State<'_, Arc<SftpManager>>, profile: ConnectionProfile, secret: Option<String>) -> NexusResult<TestReport> {
+    Ok(sftp.test(profile, secret).await)
+}
+
+#[tauri::command]
+pub async fn connection_connect(sftp: State<'_, Arc<SftpManager>>, id: i64, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
+    sftp.connect(id, secret, remember).await
+}
+
+#[tauri::command]
+pub fn connection_disconnect(sftp: State<'_, Arc<SftpManager>>, id: i64) {
+    sftp.disconnect(id)
+}
+
+#[tauri::command]
+pub fn host_key_trust(sftp: State<'_, Arc<SftpManager>>, host: String, port: u16, fingerprint: String) -> NexusResult<()> {
+    sftp.trust_host_key(&host, port, &fingerprint)
+}
+
+#[tauri::command]
+pub fn host_key_forget(sftp: State<'_, Arc<SftpManager>>, host: String, port: u16) -> NexusResult<usize> {
+    sftp.forget_host_keys(&host, port)
 }

@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toasts } from "./components/Toasts";
 import { refreshFolder } from "./features/browser/actions";
 import { ConflictDialog } from "./features/transfers/ConflictDialog";
+import { ConnectionDialogs } from "./features/connections/ConnectionDialogs";
 import { parentOf } from "./lib/paths";
 import { queryClient } from "./lib/queryClient";
 import { startTransferSync, useTransfers } from "./stores/transfers";
@@ -38,7 +39,7 @@ function TransfersButton() {
 }
 
 function onTransferFinished(j: TransferJob) {
-  refreshFolder(j.providerId, j.destination);
+  refreshFolder(j.destinationProviderId ?? j.providerId, j.destination);
   new Set(j.sources.map(parentOf)).forEach((p) => refreshFolder(j.providerId, p));
   const verb = j.kind === "move" ? "Moved" : "Copied";
   const files = `${j.doneFiles.toLocaleString()} file${j.doneFiles === 1 ? "" : "s"}`;
@@ -128,6 +129,7 @@ export default function App() {
           </div>
         </div>
         <ErrorBoundary area="a dialog">
+          <ConnectionDialogs />
           <DialogHost />
           <ConflictDialog />
         </ErrorBoundary>

@@ -1,0 +1,313 @@
+//! SFTP connections: saved profiles (SQLite, no secrets), secrets (Windows
+//! Credential Manager), host-key trust, and live sessions registered as
+//! `sftp:<id>` providers.
+
+pub mod provider;
+pub mod session;
+#[cfg(any(test, feature = "dev-sftp-server"))]
+pub mod test_server;
+
+use crate::db::{AuthMethod, ConnectionProfile, Store};
+use crate::error::{ErrorKind, NexusError, NexusResult};
+use crate::providers::ProviderRegistry;
+use crate::transfer::vfs::Vfs;
+use crate::vault;
+use provider::{SftpConn, SftpFs, SftpProvider};
+use serde::Serialize;
+use session::{HostKeyCheck, HostKeyInfo, OpenError, TestStep};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ConnectOutcome {
+    Connected {
+        #[serde(rename = "providerId")]
+        provider_id: String,
+        home: String,
+        #[serde(rename = "startPath")]
+        start_path: String,
+    },
+    /// First connection to this server: show the fingerprint and ask.
+    HostKeyUnknown { key: HostKeyInfo },
+    /// The server's key changed. NEXUS refused to connect.
+    HostKeyChanged { key: HostKeyInfo, error: NexusError },
+    /// Ask for a password or key passphrase. `rejected` = the one tried was wrong.
+    NeedsSecret { what: String, rejected: bool },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestReport {
+    pub ok: bool,
+    pub steps: Vec<TestStep>,
+    pub outcome: Option<ConnectOutcome>,
+    pub error: Option<NexusError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionState {
+    #[serde(flatten)]
+    pub profile: ConnectionProfile,
+    pub provider_id: String,
+    pub connected: bool,
+    pub has_saved_secret: bool,
+}
+
+struct PendingKey {
+    info: HostKeyInfo,
+    openssh: String,
+}
+
+pub struct SftpManager {
+    store: Arc<Store>,
+    registry: Arc<ProviderRegistry>,
+    conns: Mutex<HashMap<i64, Arc<SftpConn>>>,
+    /// Keys presented by servers the user has not decided about yet, by "host:port".
+    pending: Mutex<HashMap<String, PendingKey>>,
+}
+
+fn secret_target(id: i64) -> String {
+    // Tests use their own namespace so they can never touch a real saved secret.
+    if cfg!(test) {
+        vault::target("test-sftp", &id.to_string())
+    } else {
+        vault::target("sftp", &id.to_string())
+    }
+}
+
+fn pending_key(host: &str, port: u16) -> String {
+    format!("{}:{port}", host.trim().to_ascii_lowercase())
+}
+
+pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
+    let bad = |m: &str| Err(NexusError::new(ErrorKind::InvalidPath, m.to_string()).op("save_connection"));
+    if p.protocol != "sftp" {
+        return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP connections are available so far.").op("save_connection"));
+    }
+    let host = p.host.trim();
+    if host.is_empty() {
+        return bad("Enter the server's address.");
+    }
+    if host.contains(char::is_whitespace) || host.contains('/') || host.contains('@') {
+        return bad("Enter only the server name or IP address, without \"sftp://\", a user name, or a path.");
+    }
+    if p.port == 0 {
+        return bad("Enter a port between 1 and 65535 (SSH normally uses 22).");
+    }
+    if p.username.trim().is_empty() {
+        return bad("Enter the user name you sign in to the server with.");
+    }
+    if p.auth == AuthMethod::PrivateKey && p.key_path.as_deref().unwrap_or("").trim().is_empty() {
+        return bad("Choose the private key file to sign in with.");
+    }
+    if let Some(sp) = p.start_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        provider::normalize(sp).map_err(|e| e.op("save_connection"))?;
+    }
+    Ok(())
+}
+
+impl SftpManager {
+    pub fn new(store: Arc<Store>, registry: Arc<ProviderRegistry>) -> Self {
+        Self { store, registry, conns: Mutex::new(HashMap::new()), pending: Mutex::new(HashMap::new()) }
+    }
+
+    fn live(&self, id: i64) -> Option<Arc<SftpConn>> {
+        let mut conns = self.conns.lock().unwrap();
+        match conns.get(&id) {
+            Some(c) if c.is_open() => Some(c.clone()),
+            Some(_) => {
+                // Dropped by the server or the network.
+                conns.remove(&id);
+                self.registry.remove(&provider::provider_id(id));
+                None
+            }
+            None => None,
+        }
+    }
+
+    pub fn list(&self) -> NexusResult<Vec<ConnectionState>> {
+        let profiles = self.store.list_connections()?;
+        Ok(profiles
+            .into_iter()
+            .map(|p| {
+                let connected = self.live(p.id).is_some();
+                let has_saved_secret = p.remember_secret && vault::load(&secret_target(p.id)).ok().flatten().is_some();
+                ConnectionState { provider_id: provider::provider_id(p.id), connected, has_saved_secret, profile: p }
+            })
+            .collect())
+    }
+
+    /// Save a profile. `secret` (if given) is stored in Credential Manager only when
+    /// `remember_secret` is on; turning it off removes any stored secret.
+    pub fn save(&self, mut p: ConnectionProfile, secret: Option<String>) -> NexusResult<ConnectionProfile> {
+        p.protocol = "sftp".into();
+        p.host = p.host.trim().to_string();
+        p.username = p.username.trim().to_string();
+        if p.name.trim().is_empty() {
+            p.name = format!("{}@{}", p.username, p.host);
+        }
+        p.start_path = p.start_path.filter(|s| !s.trim().is_empty()).map(|s| provider::normalize(&s)).transpose()?;
+        p.key_path = p.key_path.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string());
+        validate_profile(&p)?;
+        let saved = self.store.save_connection(&p)?;
+        let target = secret_target(saved.id);
+        if !saved.remember_secret {
+            vault::delete(&target)?;
+        } else if let Some(s) = secret.filter(|s| !s.is_empty()) {
+            vault::store(&target, &saved.username, &s)?;
+        }
+        Ok(saved)
+    }
+
+    pub fn delete(&self, id: i64) -> NexusResult<()> {
+        self.disconnect(id);
+        vault::delete(&secret_target(id))?;
+        self.store.delete_connection(id)
+    }
+
+    pub fn disconnect(&self, id: i64) {
+        let conn = self.conns.lock().unwrap().remove(&id);
+        self.registry.remove(&provider::provider_id(id));
+        if let Some(c) = conn {
+            let c2 = c.clone();
+            c.rt.spawn(async move {
+                let _ = c2.sftp.close().await;
+                let _ = c2.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+            });
+        }
+    }
+
+    fn record_pending(&self, d: &HostKeyCheck) {
+        if let HostKeyCheck::Unknown { info, openssh } = d {
+            self.pending.lock().unwrap().insert(pending_key(&info.host, info.port), PendingKey { info: info.clone(), openssh: openssh.clone() });
+        }
+    }
+
+    fn outcome_for(&self, e: OpenError) -> Result<ConnectOutcome, NexusError> {
+        match e {
+            OpenError::HostKey(d) => {
+                self.record_pending(&d);
+                match d {
+                    HostKeyCheck::Unknown { info, .. } => Ok(ConnectOutcome::HostKeyUnknown { key: info }),
+                    HostKeyCheck::Changed { info } => Ok(ConnectOutcome::HostKeyChanged { error: session::host_key_changed_error(&info), key: info }),
+                    other => Err(session::open_error_to_nexus(OpenError::HostKey(other))),
+                }
+            }
+            OpenError::NeedsSecret { what, rejected } => Ok(ConnectOutcome::NeedsSecret { what: what.into(), rejected }),
+            OpenError::Failed(e) => Err(e),
+        }
+    }
+
+    /// Connect a saved profile. `secret` overrides the stored one; when `remember`
+    /// is true and the connection succeeds, it is saved to Credential Manager.
+    pub async fn connect(&self, id: i64, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
+        let profile = self.store.get_connection(id)?;
+        let start = |home: &str| profile.start_path.clone().unwrap_or_else(|| home.to_string());
+        if let Some(c) = self.live(id) {
+            return Ok(ConnectOutcome::Connected { provider_id: c.provider_id(), start_path: start(&c.home), home: c.home.clone() });
+        }
+        let from_vault = secret.is_none();
+        let secret = match secret {
+            Some(s) => Some(s),
+            None if profile.remember_secret => vault::load(&secret_target(id))?,
+            None => None,
+        };
+        let known = self.store.known_hosts_for(&profile.host, profile.port)?;
+        let opened = match session::open(&profile, secret.as_deref(), known, None).await {
+            Ok(o) => o,
+            Err(OpenError::NeedsSecret { what, rejected }) => {
+                // A saved secret that the server rejects: ask again rather than fail.
+                return Ok(ConnectOutcome::NeedsSecret { what: what.into(), rejected: rejected || (from_vault && secret.is_some()) });
+            }
+            Err(e) => return self.outcome_for(e),
+        };
+        if remember {
+            if let Some(s) = secret.as_deref().filter(|_| !from_vault) {
+                vault::store(&secret_target(id), &profile.username, s)?;
+                if !profile.remember_secret {
+                    let mut p = profile.clone();
+                    p.remember_secret = true;
+                    self.store.save_connection(&p)?;
+                }
+            }
+        }
+        let conn = Arc::new(SftpConn {
+            id,
+            pid: provider::provider_id(id),
+            name: profile.name.clone(),
+            host: profile.host.clone(),
+            home: opened.home.clone(),
+            handle: opened.handle,
+            sftp: opened.sftp,
+            rt: tokio::runtime::Handle::current(),
+        });
+        self.registry.register(Arc::new(SftpProvider(conn.clone())));
+        self.conns.lock().unwrap().insert(id, conn.clone());
+        let _ = self.store.touch_connection(id);
+        Ok(ConnectOutcome::Connected { provider_id: conn.provider_id(), start_path: start(&opened.home), home: opened.home })
+    }
+
+    /// Try a profile (saved or not) without keeping the session.
+    pub async fn test(&self, profile: ConnectionProfile, secret: Option<String>) -> TestReport {
+        let mut steps = Vec::new();
+        if let Err(e) = validate_profile(&profile) {
+            return TestReport { ok: false, steps, outcome: None, error: Some(e) };
+        }
+        let secret = match secret {
+            Some(s) if !s.is_empty() => Some(s),
+            _ if profile.id > 0 && profile.remember_secret => vault::load(&secret_target(profile.id)).ok().flatten(),
+            _ => None,
+        };
+        let known = match self.store.known_hosts_for(&profile.host, profile.port) {
+            Ok(k) => k,
+            Err(e) => return TestReport { ok: false, steps, outcome: None, error: Some(e) },
+        };
+        match session::open(&profile, secret.as_deref(), known, Some(&mut steps)).await {
+            Ok(o) => {
+                let _ = o.sftp.close().await;
+                let _ = o.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+                TestReport { ok: true, steps, outcome: None, error: None }
+            }
+            Err(e) => match self.outcome_for(e) {
+                Ok(outcome) => TestReport { ok: false, steps, outcome: Some(outcome), error: None },
+                Err(err) => TestReport { ok: false, steps, outcome: None, error: Some(err) },
+            },
+        }
+    }
+
+    /// Trust the key a server just presented. The fingerprint must match what the
+    /// user was shown, so a different key can't slip in between prompt and click.
+    pub fn trust_host_key(&self, host: &str, port: u16, fingerprint: &str) -> NexusResult<()> {
+        let k = pending_key(host, port);
+        let pending = self.pending.lock().unwrap().remove(&k);
+        match pending {
+            Some(p) if p.info.fingerprint == fingerprint => {
+                self.store.trust_host_key(&p.info.host, p.info.port, &p.info.algorithm, &p.openssh, &p.info.fingerprint)
+            }
+            _ => Err(NexusError::new(ErrorKind::HostKeyRejected, "That server key is no longer waiting for a decision.")
+                .op("trust_host_key")
+                .hint("Connect again to see the server's current key.")),
+        }
+    }
+
+    pub fn forget_host_keys(&self, host: &str, port: u16) -> NexusResult<usize> {
+        self.store.forget_host_keys(host, port)
+    }
+
+    pub fn vfs(&self, provider_id: &str) -> NexusResult<Arc<dyn Vfs>> {
+        let id: i64 = provider_id.strip_prefix("sftp:").and_then(|s| s.parse().ok()).ok_or_else(|| {
+            NexusError::new(ErrorKind::UnknownProvider, format!("No storage provider named \"{provider_id}\" is available."))
+        })?;
+        match self.live(id) {
+            Some(c) => Ok(Arc::new(SftpFs(c))),
+            None => Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")
+                .provider(provider_id)
+                .hint("Connect to it from Remote & Cloud in the sidebar, then try again.")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

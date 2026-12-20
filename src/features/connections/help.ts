@@ -1,0 +1,92 @@
+// Help text for the connection form. Only general, protocol-level facts that
+// hold for any OpenSSH-compatible server; no vendor-specific menus.
+
+export const FIELD_HELP = {
+  quick: "Paste an address like user@server or sftp://user@server:2222/path to fill in the fields below.",
+  name: "Any name you like. It is shown in the sidebar. Leave empty to use user@host.",
+  host: "The server's name or IP address, for example files.example.com or 192.168.1.20. Do not include sftp:// or a folder.",
+  port: "SFTP uses the SSH port. That is 22 unless the server's administrator changed it.",
+  username: "The account you sign in to the server with. On most servers this is case-sensitive.",
+  auth: "A password, or an SSH private key file. Keys are more secure, and some servers accept only keys.",
+  password: "Your account password. NEXUS keeps it only in memory unless you choose to save it in Windows Credential Manager.",
+  keyPath: "The private half of your SSH key, in OpenSSH format, for example C:\\Users\\you\\.ssh\\id_ed25519. The matching .pub file must be listed in ~/.ssh/authorized_keys on the server.",
+  passphrase: "Only if the key file is protected with a passphrase. Leave empty otherwise.",
+  startPath: "The server folder to open after connecting, for example /var/www. Leave empty to open your home folder.",
+  remember: "Saves the password or passphrase in Windows Credential Manager under your Windows account. It is never stored in NEXUS's own settings file.",
+} as const;
+
+export const HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "What you need",
+    body: [
+      "The server's address, the SSH port (usually 22), and an account on the server.",
+      "SFTP runs over SSH. If you can sign in with an SSH client such as `ssh user@server`, NEXUS can usually connect the same way.",
+    ],
+  },
+  {
+    title: "Signing in with a key",
+    body: [
+      "Create a key on this PC with `ssh-keygen -t ed25519` (the OpenSSH client is included with Windows 10 and later). It saves the private key in C:\\Users\\you\\.ssh\\id_ed25519.",
+      "Add the contents of the matching id_ed25519.pub file to ~/.ssh/authorized_keys on the server.",
+      "PuTTY .ppk keys must first be exported to OpenSSH format (in PuTTYgen: Conversions → Export OpenSSH key).",
+    ],
+  },
+  {
+    title: "Checking the server's identity",
+    body: [
+      "The first time you connect, NEXUS shows the server's key fingerprint and asks you to confirm it. This protects you from connecting to an impostor.",
+      "Compare it with the fingerprint from the server's administrator, or run `ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub` on the server itself.",
+      "If a saved server's key ever changes, NEXUS refuses to connect until you check why.",
+    ],
+  },
+  {
+    title: "If it doesn't connect",
+    body: [
+      "Use Test connection: it shows which step failed — reaching the server, its identity, signing in, or starting SFTP.",
+      "“Refused” or “did not answer” usually means a wrong port, no SSH server running, or a firewall in the way.",
+      "“Signed in, but SFTP did not start” means the account may be limited to a shell, or SFTP is turned off on the server.",
+    ],
+  },
+];
+
+/** The host key file to compare against on a typical OpenSSH server, by key type. */
+export function hostKeyFileFor(algorithm: string): string {
+  if (algorithm.includes("ed25519")) return "/etc/ssh/ssh_host_ed25519_key.pub";
+  if (algorithm.startsWith("ecdsa")) return "/etc/ssh/ssh_host_ecdsa_key.pub";
+  if (algorithm.includes("rsa")) return "/etc/ssh/ssh_host_rsa_key.pub";
+  return "/etc/ssh/ssh_host_*_key.pub";
+}
+
+/** Parse "sftp://user@host:port/path" or "user@host:port". */
+export function parseQuickAddress(input: string): { host: string; port?: number; username?: string; startPath?: string } | null {
+  let s = input.trim();
+  if (!s) return null;
+  s = s.replace(/^sftp:\/\//i, "").replace(/^ssh:\/\//i, "");
+  let startPath: string | undefined;
+  const slash = s.indexOf("/");
+  if (slash >= 0) {
+    startPath = s.slice(slash) || undefined;
+    s = s.slice(0, slash);
+  }
+  let username: string | undefined;
+  const at = s.lastIndexOf("@");
+  if (at >= 0) {
+    username = decodeURIComponent(s.slice(0, at)) || undefined;
+    s = s.slice(at + 1);
+  }
+  let port: number | undefined;
+  const m = /^(.*):(\d{1,5})$/.exec(s);
+  if (m && !s.startsWith("[")) {
+    s = m[1]!;
+    port = Number(m[2]);
+  } else {
+    const v6 = /^\[(.+)\](?::(\d{1,5}))?$/.exec(s);
+    if (v6) {
+      s = v6[1]!;
+      port = v6[2] ? Number(v6[2]) : undefined;
+    }
+  }
+  if (!s || /\s/.test(s)) return null;
+  if (port !== undefined && (port < 1 || port > 65535)) return null;
+  return { host: s, port, username, startPath };
+}

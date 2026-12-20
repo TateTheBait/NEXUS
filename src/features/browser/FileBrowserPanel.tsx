@@ -5,11 +5,12 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { api } from "../../lib/ipc";
-import { baseName, parentOf } from "../../lib/paths";
+import { baseName, parentOf, samePath } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { isAvailable, isContainer, type Capability, type Entry, type NexusError } from "../../types/nexus";
-import { qk, useCapabilities, useListing } from "../queries";
+import { connectionIdOf, isAvailable, isContainer, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { connect } from "../connections/connect";
+import { qk, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
 import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer } from "./actions";
 import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
@@ -32,6 +33,8 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   const path = currentPath(pane);
   const providerId = pane?.providerId ?? props.params.providerId;
   const qc = useQueryClient();
+  const connections = useConnections();
+  const providerName = connections.data?.find((c) => c.providerId === providerId)?.name;
   const listing = useListing(providerId, path);
   const caps = useCapabilities(providerId, path);
   const clipboard = useUi((s) => s.clipboard);
@@ -47,10 +50,10 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   }, [id]);
 
   useEffect(() => {
-    if (path) props.api.setTitle(baseName(path));
+    if (path) props.api.setTitle(path === "/" && providerName ? providerName : baseName(path));
     // Keep panel params in sync so a saved layout restores to the current folder.
     if (path) props.api.updateParameters({ providerId, path });
-  }, [path, providerId, props.api]);
+  }, [path, providerId, providerName, props.api]);
 
   useEffect(() => setNotice(null), [path]);
 
@@ -98,16 +101,17 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
 
   const canDropInto = (target: string) => {
     const drag = getDrag();
-    if (!drag || drag.providerId !== providerId) return false;
-    const t = target.replace(/\\$/, "").toLowerCase();
-    if (drag.sourceFolder.replace(/\\$/, "").toLowerCase() === t) return false;
-    return !drag.paths.some((p) => p.toLowerCase() === t);
+    if (!drag) return false;
+    if (drag.providerId !== providerId) return true;
+    if (samePath(drag.sourceFolder, target)) return false;
+    return !drag.paths.some((p) => samePath(p, target));
   };
   const dropInto = (target: string, mods: { ctrl: boolean; shift: boolean }) => {
     const drag = getDrag();
     setDrag(null);
     if (!drag || !canDropInto(target)) return;
-    startTransfer(dropKind(drag.paths[0]!, target, mods), providerId, drag.paths, target);
+    const kind = dropKind({ providerId: drag.providerId, path: drag.paths[0]! }, { providerId, path: target }, mods);
+    startTransfer(kind, drag.providerId, drag.paths, providerId, target);
   };
 
   const paneKeys = (e: KeyboardEvent<HTMLDivElement>): boolean => {
@@ -244,7 +248,19 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
             <Loader2 size={14} className="animate-spin" aria-hidden /> Reading folder…
           </div>
         ) : listing.isError ? (
-          <ListingError error={listing.error} onRetry={refresh} onUp={parent ? up : undefined} onBack={pane.index > 0 ? () => ws.back(id) : undefined} />
+          <ListingError
+            error={listing.error}
+            onRetry={refresh}
+            onUp={parent ? up : undefined}
+            onBack={pane.index > 0 ? () => ws.back(id) : undefined}
+            onConnect={
+              connectionIdOf(providerId) != null && listing.error.kind === "not_connected"
+                ? async () => {
+                    if (await connect(connectionIdOf(providerId)!)) refresh();
+                  }
+                : undefined
+            }
+          />
         ) : (
           <>
             {visible.length === 0 ? (
@@ -313,9 +329,25 @@ const ERROR_TITLES: Partial<Record<NexusError["kind"], string>> = {
   unavailable: "Location unavailable",
   timeout: "Location not responding",
   invalid_path: "Not a valid folder",
+  not_connected: "Not connected",
+  connection_failed: "Couldn't reach the server",
+  authentication_failed: "Sign-in failed",
+  host_key_rejected: "Server identity not confirmed",
 };
 
-function ListingError({ error, onRetry, onUp, onBack }: { error: NexusError; onRetry: () => void; onUp?: () => void; onBack?: () => void }) {
+function ListingError({
+  error,
+  onRetry,
+  onUp,
+  onBack,
+  onConnect,
+}: {
+  error: NexusError;
+  onRetry: () => void;
+  onUp?: () => void;
+  onBack?: () => void;
+  onConnect?: () => void;
+}) {
   const [showDetail, setShowDetail] = useState(false);
   return (
     <div className="flex flex-1 items-center justify-center p-6" role="alert">
@@ -325,6 +357,7 @@ function ListingError({ error, onRetry, onUp, onBack }: { error: NexusError; onR
           {ERROR_TITLES[error.kind] ?? "Couldn't open this folder"}
         </div>
         <p className="text-[12px] text-fg-2">{error.message}</p>
+        {error.hint && <p className="mt-1 text-[12px] text-fg-3">{error.hint}</p>}
         {error.detail && (
           <button type="button" className="mt-2 text-[11px] text-fg-3 hover:text-fg-1" onClick={() => setShowDetail((v) => !v)}>
             {showDetail ? "Hide" : "Show"} technical details
@@ -332,9 +365,15 @@ function ListingError({ error, onRetry, onUp, onBack }: { error: NexusError; onR
         )}
         {showDetail && <pre className="mt-1 whitespace-pre-wrap break-all rounded-[3px] bg-bg-0 p-2 font-mono text-[11px] text-fg-3">{error.detail}</pre>}
         <div className="mt-3 flex gap-2">
-          <button type="button" className="rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110" onClick={onRetry}>
-            Try again
-          </button>
+          {onConnect ? (
+            <button type="button" className="rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110" onClick={onConnect}>
+              Connect
+            </button>
+          ) : (
+            <button type="button" className="rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110" onClick={onRetry}>
+              Try again
+            </button>
+          )}
           {onBack && (
             <button type="button" className="rounded-[3px] border border-line-strong px-3 py-1 text-[12px] text-fg-1 hover:bg-bg-3" onClick={onBack}>
               Go back

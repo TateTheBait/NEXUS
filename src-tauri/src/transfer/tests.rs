@@ -1,8 +1,20 @@
 use super::*;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn mgr() -> TransferManager {
-    TransferManager::new(Arc::new(|_| {}), 2)
+    TransferManager::new(
+        Arc::new(|_| {}),
+        2,
+        Arc::new(|id: &str| {
+            if id == "local" {
+                Ok(Arc::new(vfs::LocalFs) as Arc<dyn vfs::Vfs>)
+            } else {
+                Err(NexusError::new(ErrorKind::UnknownProvider, format!("No provider {id}")))
+            }
+        }),
+    )
 }
 
 async fn wait(m: &TransferManager, id: u64) -> JobSnapshot {
@@ -42,7 +54,7 @@ async fn copies_a_tree_and_verifies() {
     fs::create_dir(&dst).unwrap();
 
     let m = mgr();
-    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     let r = wait(&m, id).await;
     assert_eq!(r.status, JobStatus::Completed, "{r:?}");
     assert_eq!(r.total_files, 2);
@@ -76,7 +88,7 @@ async fn never_overwrites_without_a_decision() {
     let m = mgr();
 
     // Ask -> Skip
-    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     let c = wait_conflict(&m, id).await;
     assert_eq!(c.destination_size, Some(3));
     assert_eq!(m.get(id).unwrap().status, JobStatus::AwaitingConflict);
@@ -86,13 +98,13 @@ async fn never_overwrites_without_a_decision() {
     assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
 
     // Keep both
-    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::KeepBoth).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], "local", &s(&dst), ConflictPolicy::KeepBoth).unwrap();
     wait(&m, id).await;
     assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
     assert_eq!(fs::read_to_string(dst.join("f (2).txt")).unwrap(), "new");
 
     // Replace
-    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     wait_conflict(&m, id).await;
     m.resolve_conflict(id, ConflictAction::Replace, false).unwrap();
     assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
@@ -111,7 +123,7 @@ async fn apply_to_remaining_conflicts() {
         fs::write(dst.join("src").join(format!("{i}.txt")), "old").unwrap();
     }
     let m = mgr();
-    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     wait_conflict(&m, id).await;
     m.resolve_conflict(id, ConflictAction::Skip, true).unwrap();
     let r = wait(&m, id).await;
@@ -123,7 +135,7 @@ async fn copy_into_same_folder_makes_a_copy() {
     let d = tempfile::tempdir().unwrap();
     fs::write(d.path().join("doc.txt"), "x").unwrap();
     let m = mgr();
-    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("doc.txt"))], &s(d.path()), ConflictPolicy::Replace).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("doc.txt"))], "local", &s(d.path()), ConflictPolicy::Replace).unwrap();
     assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
     assert!(d.path().join("doc (2).txt").exists());
     assert_eq!(fs::read_to_string(d.path().join("doc.txt")).unwrap(), "x");
@@ -138,7 +150,7 @@ async fn move_same_volume_renames() {
     let dst = d.path().join("dst");
     fs::create_dir(&dst).unwrap();
     let m = mgr();
-    let id = m.start(TransferKind::Move, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Move, "local", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     let r = wait(&m, id).await;
     assert_eq!(r.status, JobStatus::Completed, "{r:?}");
     assert_eq!(r.done_files, 1);
@@ -157,7 +169,7 @@ async fn move_merging_into_existing_folder_keeps_skipped_sources() {
     fs::create_dir_all(dst.join("data")).unwrap();
     fs::write(dst.join("data/b.txt"), "b-old").unwrap();
     let m = mgr();
-    let id = m.start(TransferKind::Move, "local", vec![s(&src)], &s(&dst), ConflictPolicy::Skip).unwrap();
+    let id = m.start(TransferKind::Move, "local", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Skip).unwrap();
     let r = wait(&m, id).await;
     assert_eq!(r.status, JobStatus::Completed, "{r:?}");
     assert!(!src.join("a.txt").exists());
@@ -172,16 +184,16 @@ async fn rejects_copy_into_itself_and_other_providers() {
     let src = d.path().join("x");
     fs::create_dir_all(src.join("y")).unwrap();
     let m = mgr();
-    let e = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&src.join("y")), ConflictPolicy::Ask).unwrap_err();
+    let e = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&src.join("y")), ConflictPolicy::Ask).unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidPath);
-    let e = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&src), ConflictPolicy::Ask).unwrap_err();
+    let e = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&src), ConflictPolicy::Ask).unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidPath);
     // Sibling with a shared prefix is fine: x -> x2
     fs::create_dir(d.path().join("x2")).unwrap();
-    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], &s(&d.path().join("x2")), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&d.path().join("x2")), ConflictPolicy::Ask).unwrap();
     assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
-    let e = m.start(TransferKind::Copy, "sftp", vec![s(&src)], &s(d.path()), ConflictPolicy::Ask).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unsupported);
+    let e = m.start(TransferKind::Copy, "sftp:999", vec![s(&src)], "local", &s(d.path()), ConflictPolicy::Ask).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::UnknownProvider);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -192,7 +204,7 @@ async fn cancel_while_waiting_for_conflict_and_retry() {
     fs::create_dir(&dst).unwrap();
     fs::write(dst.join("f.txt"), "old").unwrap();
     let m = mgr();
-    let id = m.start(TransferKind::Move, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Move, "local", vec![s(&d.path().join("f.txt"))], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     wait_conflict(&m, id).await;
     m.cancel(id).unwrap();
     let r = wait(&m, id).await;
@@ -213,9 +225,10 @@ fn unique_names() {
     let d = tempfile::tempdir().unwrap();
     fs::write(d.path().join("a.tar.gz"), "").unwrap();
     fs::write(d.path().join("a.tar (2).gz"), "").unwrap();
-    assert_eq!(unique_destination(&d.path().join("a.tar.gz")), d.path().join("a.tar (3).gz"));
+    let lfs = vfs::LocalFs;
+    assert_eq!(unique_destination(&lfs, &s(&d.path().join("a.tar.gz"))), s(&d.path().join("a.tar (3).gz")));
     fs::create_dir(d.path().join("dir.v1")).unwrap();
-    assert_eq!(unique_destination(&d.path().join("dir.v1")), d.path().join("dir.v1 (2)"));
+    assert_eq!(unique_destination(&lfs, &s(&d.path().join("dir.v1"))), s(&d.path().join("dir.v1 (2)")));
 }
 
 /// Regression: Tauri runs synchronous commands on the main thread, outside any
@@ -227,7 +240,7 @@ fn start_works_outside_a_tokio_runtime() {
     let dst = d.path().join("dst");
     fs::create_dir(&dst).unwrap();
     let m = mgr();
-    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], &s(&dst), ConflictPolicy::Ask).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&d.path().join("f.txt"))], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
     for _ in 0..500 {
         if m.get(id).unwrap().status.is_finished() {
             break;

@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-20 · Phase 3 (local file operations + transfer engine core) in progress — see FEATURE_STATUS.md_
+_Last updated: 2026-12-20 · Phase 4 (connections + SFTP) in progress — see FEATURE_STATUS.md_
 
 ## Summary
 
@@ -9,10 +9,11 @@ Source of truth: the *NEXUS — Master Development Prompt* (phases 1–9, MVP pr
 *Master Prompt Addendum*. Phase mapping lives in DEVELOPMENT_ROADMAP.md.
 
 - **Committed (5bce667):** Phase 1–2 foundation — shell, provider contract, local provider, dual-pane browser.
-- **Uncommitted, working and verified in the app:** local file operations (new folder, rename,
-  Recycle Bin / permanent delete), the transfer engine (copy/move with conflicts, verification,
-  pause/resume/cancel/retry), Transfers panel, context menus and shortcuts, SQLite persistence for
-  bookmarks/settings, the Bookmarks sidebar (replaces Quick access), Inter typography, error boundaries.
+- **Committed (ebd8dd1):** Phase 3 — local file operations, transfer engine, Transfers panel, Bookmarks.
+- **Uncommitted, working and verified in the app:** Phase 4 — saved SFTP connections, connection
+  dialog (Quick connect, tooltips, help panel, Test connection), host-key verification, password and
+  private-key sign-in, Windows Credential Manager for remembered secrets, SFTP browsing and file
+  operations, and local↔SFTP transfers through the same verified engine.
 
 ## Environment
 
@@ -41,7 +42,26 @@ See ARCHITECTURE.md. Additions this phase:
   (event sync), `features/browser/{actions,menu,dnd,BrowserMenu}`, `features/transfers/*`,
   `features/sidebar/Bookmarks.tsx`, `components/{DialogHost,Toasts,ErrorBoundary}.tsx`.
 
-## Tests (2026-12-20)
+## Phase 4 additions
+
+- `src-tauri/src/sftp/` — `SftpManager` (profiles, pending host keys, live sessions → registry),
+  `session.rs` (russh 0.66 client, host-key decision, auth incl. keyboard-interactive password,
+  step diagnostics, friendly errors), `provider.rs` (`SftpProvider` + blocking `SftpFs` for transfers,
+  POSIX path rules), `test_server.rs` (real localhost SSH/SFTP server, tests + `dev_sftp_server` example only).
+- `src-tauri/src/vault.rs` — Windows Credential Manager (`CredWriteW/ReadW/DeleteW`).
+- `db.rs` schema v2: `connections`, `known_hosts`.
+- `transfer/` now runs on the `Vfs` trait with a provider resolver; `transfer_start` takes a destination provider.
+- Frontend: `features/connections/*`, POSIX-aware `lib/paths.ts`, cross-provider paste / drop / "to other pane".
+
+## Tests (2026-12-20, Phase 4)
+
+- Rust `cargo test --lib`: **42 passed**, 2 ignored (Recycle Bin; Credential Manager — the sandbox used
+  for development has no vault, `cmdkey` fails there with error 8). Includes 7 SFTP integration tests
+  against a real localhost server.
+- Frontend `vitest`: **22 passed**. `tsc` clean, `vite build` OK. Clippy: only `result_large_err`.
+- On-screen SFTP verification: see TESTING.md.
+
+## Tests (2026-12-20, Phase 3)
 
 - Rust `cargo test`: **33 passed**, 1 ignored (`recycles_to_recycle_bin`, which touches the real
   Recycle Bin; run manually once and passed).
@@ -61,6 +81,11 @@ See ARCHITECTURE.md. Additions this phase:
    restored focus. DialogFrame now returns focus explicitly.
 
 ## Known issues / risks
+
+- Phase 4: the password prompt and "remember in Credential Manager" were not exercised on screen;
+  SFTP has only been tested against NEXUS's own russh-based test server, not OpenSSH or a NAS yet.
+- Remote files can't be opened/previewed yet (would need a download first); permissions, links,
+  free space, SSH agent and two-factor prompts are not implemented.
 
 - **Drag-and-drop between panes and onto Bookmarks is not verified on screen.** Synthetic mouse input
   could not start WebView2's native drag loop; the code path is the same `startTransfer` used by the

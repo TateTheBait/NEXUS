@@ -201,6 +201,20 @@ impl StorageProvider for LocalProvider {
         let p = normalize_local_path(path)?;
         run_blocking(move || stat_blocking(p)).await
     }
+
+    async fn create_dir(&self, parent: &str, name: &str) -> NexusResult<Entry> {
+        let (parent, name) = (parent.to_string(), name.to_string());
+        run_blocking(move || crate::ops::create_folder(&parent, &name)).await
+    }
+
+    async fn rename(&self, path: &str, new_name: &str) -> NexusResult<Entry> {
+        let (path, new_name) = (path.to_string(), new_name.to_string());
+        run_blocking(move || crate::ops::rename(&path, &new_name)).await
+    }
+
+    async fn delete(&self, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
+        crate::ops::delete(paths, permanent).await
+    }
 }
 
 /// Run blocking filesystem work off the async runtime, with a timeout so an

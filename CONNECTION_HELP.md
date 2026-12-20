@@ -1,8 +1,51 @@
 # NEXUS — Connection Help
 
-Status: **not written yet.** Field guidance for SFTP, SMB/NAS (Synology, QNAP, TrueNAS, Unraid, Windows),
-FTP/FTPS/WebDAV and cloud/object storage will be written in Phase 4 from each vendor's official
-documentation, with links, and verified before shipping. Nothing here is invented ahead of that research.
+The in-app help (Help button in the connection dialog, and the ⓘ tooltip beside each field) comes
+from `src/features/connections/help.ts`. This page mirrors it. It contains only general,
+protocol-level facts that hold for any OpenSSH-compatible server. Vendor-specific instructions
+(Synology, QNAP, TrueNAS, Unraid, …) will be added only after they are checked against each vendor's
+official documentation.
 
-Help content will live in data files separate from the connection form components, so this document
-and the in-app help panel come from the same source.
+## SFTP
+
+**What you need:** the server's address, the SSH port (usually 22) and an account on the server.
+SFTP runs over SSH; if `ssh user@server` works from a terminal, NEXUS can usually connect the same way.
+
+| Field | Meaning |
+|---|---|
+| Quick connect | Paste `user@server`, `user@server:2222` or `sftp://user@server:2222/path` to fill the fields. |
+| Server address | Host name or IP address only — no `sftp://`, user name or folder. |
+| Port | The SSH port; 22 unless the administrator changed it. |
+| User name | The account to sign in with; usually case-sensitive. |
+| Sign in with | Password, or a private key file (OpenSSH format, e.g. `C:\Users\you\.ssh\id_ed25519`). |
+| Key passphrase | Only if the key file is protected. |
+| Remember … | Stores the password/passphrase in **Windows Credential Manager** (target `NEXUS:sftp:<id>`). It is never written to NEXUS's own database or logs. Unticked: asked each time you connect. |
+| Start folder | Server folder to open after connecting; empty = your home folder. |
+
+**Signing in with a key.** Create one with `ssh-keygen -t ed25519` (the OpenSSH client ships with
+Windows 10 and later). Put the contents of the `.pub` file in `~/.ssh/authorized_keys` on the server.
+PuTTY `.ppk` keys must be exported to OpenSSH format first (PuTTYgen → Conversions → Export OpenSSH key).
+
+**Checking the server's identity.** On the first connection NEXUS shows the server's key fingerprint
+(`SHA256:…`, the same format `ssh-keygen -l` prints) and asks you to confirm it. Compare it with the
+fingerprint from the server's administrator, or run on the server
+`ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub` (ECDSA/RSA keys use `ssh_host_ecdsa_key.pub` /
+`ssh_host_rsa_key.pub`). Keys you already trust in your own `~/.ssh/known_hosts` are accepted too.
+If a saved server's key changes, NEXUS refuses to connect and shows both fingerprints. Only
+"Forget saved server key" (with a confirmation) lets you trust a new key.
+
+**Test connection** reports each step — private key, connect, server identity, sign in, SFTP — with
+timing, so you can see where it stops:
+
+| Message | Usual cause |
+|---|---|
+| refused the connection | Wrong port, or no SSH server running. |
+| did not answer | Wrong address, computer off, or a firewall blocking the port. |
+| server name could not be found | Typo in the host name; try the IP address. |
+| rejected the login | Wrong user/password, or the key isn't in `authorized_keys`. The technical details list the methods the server accepts. |
+| additional verification (one-time code) | Two-factor prompts are not supported yet. |
+| Signed in, but SFTP did not start | The account is limited to a shell, or SFTP is disabled on the server. |
+
+## Not available yet
+SMB/NAS connections with credentials, FTP/FTPS (plain FTP will carry an unencrypted-connection
+warning), WebDAV, cloud and object storage. No help is shown for them until they exist.

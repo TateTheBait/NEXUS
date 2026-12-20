@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use capabilities::CapabilitySet;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -95,25 +95,60 @@ pub trait StorageProvider: Send + Sync {
     async fn list_dir(&self, path: &str) -> NexusResult<Listing>;
 
     async fn stat(&self, path: &str) -> NexusResult<Entry>;
+
+    /// Create the folder `name` inside `parent`. Never replaces anything.
+    async fn create_dir(&self, parent: &str, name: &str) -> NexusResult<Entry> {
+        let _ = (parent, name);
+        Err(self.unsupported("create_folder"))
+    }
+
+    /// Rename within the same folder. Never overwrites an existing item.
+    async fn rename(&self, path: &str, new_name: &str) -> NexusResult<Entry> {
+        let _ = (path, new_name);
+        Err(self.unsupported("rename"))
+    }
+
+    /// Delete items. `permanent == false` asks for a recoverable delete
+    /// (Recycle Bin); providers without one must refuse, never delete permanently instead.
+    async fn delete(&self, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
+        let _ = (paths, permanent);
+        Err(self.unsupported("delete"))
+    }
+
+    fn unsupported(&self, op: &str) -> NexusError {
+        NexusError::new(ErrorKind::Unsupported, "This operation is not available for this storage type yet.").op(op).provider(&self.info().id)
+    }
 }
 
+/// Providers are added and removed at runtime (a connection registers
+/// `sftp:<id>` while it is open).
 #[derive(Default)]
 pub struct ProviderRegistry {
-    providers: BTreeMap<String, Arc<dyn StorageProvider>>,
+    providers: RwLock<BTreeMap<String, Arc<dyn StorageProvider>>>,
 }
 
 impl ProviderRegistry {
-    pub fn register(&mut self, provider: Arc<dyn StorageProvider>) {
-        self.providers.insert(provider.info().id, provider);
+    pub fn register(&self, provider: Arc<dyn StorageProvider>) {
+        self.providers.write().unwrap().insert(provider.info().id, provider);
+    }
+
+    pub fn remove(&self, id: &str) {
+        self.providers.write().unwrap().remove(id);
     }
 
     pub fn get(&self, id: &str) -> NexusResult<Arc<dyn StorageProvider>> {
-        self.providers.get(id).cloned().ok_or_else(|| {
-            NexusError::new(ErrorKind::UnknownProvider, format!("No storage provider named \"{id}\" is available."))
-        })
+        if let Some(p) = self.providers.read().unwrap().get(id).cloned() {
+            return Ok(p);
+        }
+        if id.starts_with("sftp:") {
+            return Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")
+                .provider(id)
+                .hint("Connect to it from Remote & Cloud in the sidebar, or press Connect here."));
+        }
+        Err(NexusError::new(ErrorKind::UnknownProvider, format!("No storage provider named \"{id}\" is available.")))
     }
 
     pub fn list(&self) -> Vec<ProviderInfo> {
-        self.providers.values().map(|p| p.info()).collect()
+        self.providers.read().unwrap().values().map(|p| p.info()).collect()
     }
 }

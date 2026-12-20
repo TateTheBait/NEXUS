@@ -1,6 +1,6 @@
 import { api } from "../../lib/ipc";
 import { validateName } from "../../lib/names";
-import { parentOf } from "../../lib/paths";
+import { parentOf, samePath, volumeRoot } from "../../lib/paths";
 import { queryClient } from "../../lib/queryClient";
 import { confirmDialog, promptDialog, toast, toastError, useUi } from "../../stores/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
@@ -10,10 +10,13 @@ import { getDockApi } from "../workspace/dock";
 
 export function refreshFolder(providerId: string, path: string | null | undefined) {
   if (!path) return;
-  queryClient.invalidateQueries({ queryKey: ["listing", providerId] , predicate: (q) => {
-    const p = q.queryKey[2];
-    return typeof p === "string" && p.replace(/\\$/, "").toLowerCase() === path.replace(/\\$/, "").toLowerCase();
-  } });
+  queryClient.invalidateQueries({
+    queryKey: ["listing", providerId],
+    predicate: (q) => {
+      const p = q.queryKey[2];
+      return typeof p === "string" && samePath(p, path);
+    },
+  });
   queryClient.invalidateQueries({ queryKey: qk.volumes });
 }
 
@@ -102,10 +105,10 @@ export async function deleteEntries(providerId: string, entries: Entry[], opts: 
   }
 }
 
-export async function startTransfer(kind: TransferKind, providerId: string, paths: string[], destination: string) {
+export async function startTransfer(kind: TransferKind, providerId: string, paths: string[], destinationProviderId: string, destination: string) {
   if (paths.length === 0) return;
   try {
-    await api.transferStart(kind, providerId, paths, destination, "ask");
+    await api.transferStart(kind, providerId, paths, destinationProviderId, destination, "ask");
   } catch (err) {
     toastError(err, kind === "move" ? "Couldn't start the move" : "Couldn't start the copy");
   }
@@ -120,11 +123,7 @@ export function copyToClipboard(mode: "copy" | "cut", providerId: string, paths:
 export async function pasteInto(providerId: string, destination: string) {
   const clip = useUi.getState().clipboard;
   if (!clip) return;
-  if (clip.providerId !== providerId) {
-    toast({ tone: "warning", title: "Can't paste here yet", body: "Transfers between different storage types are not available yet." });
-    return;
-  }
-  await startTransfer(clip.mode === "cut" ? "move" : "copy", providerId, clip.paths, destination);
+  await startTransfer(clip.mode === "cut" ? "move" : "copy", clip.providerId, clip.paths, providerId, destination);
   if (clip.mode === "cut") useUi.getState().setClipboard(null);
 }
 
@@ -140,10 +139,16 @@ export async function addBookmark(providerId: string, path: string, suggested: s
   }
 }
 
-/** Explorer-style default for drag and drop: move within a drive, copy across drives. Ctrl forces copy, Shift forces move. */
-export function dropKind(src: string, dest: string, mods: { ctrl: boolean; shift: boolean }): TransferKind {
+/**
+ * Explorer-style default for drag and drop: move within a drive or server,
+ * copy anywhere else. Ctrl forces copy, Shift forces move.
+ */
+export function dropKind(
+  src: { providerId: string; path: string },
+  dest: { providerId: string; path: string },
+  mods: { ctrl: boolean; shift: boolean },
+): TransferKind {
   if (mods.ctrl) return "copy";
   if (mods.shift) return "move";
-  const root = (p: string) => (p.startsWith("\\\\") ? p.split("\\").slice(0, 4).join("\\") : p.slice(0, 2)).toLowerCase();
-  return root(src) === root(dest) ? "move" : "copy";
+  return src.providerId === dest.providerId && volumeRoot(src.path) === volumeRoot(dest.path) ? "move" : "copy";
 }

@@ -1,5 +1,5 @@
 import { api } from "../../lib/ipc";
-import { baseName } from "../../lib/paths";
+import { baseName, samePath } from "../../lib/paths";
 import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
 import { isContainer, type Capability, type Entry } from "../../types/nexus";
@@ -29,11 +29,12 @@ const why = (ok: boolean, reason: string) => (ok ? false : reason);
 export function buildMenu(c: MenuContext): MenuEntry[] {
   const other = otherPaneId(c.paneId);
   const target = panePath(other);
-  const sameProviderTarget = target && target.providerId === c.providerId ? target : null;
+  const sameFolder = !!target && target.providerId === c.providerId && samePath(target.path, c.path);
+  const transferTarget = target && !sameFolder ? target : null;
   const paths = c.selected.map((e) => e.path);
   const single = c.selected.length === 1 ? c.selected[0]! : null;
   const folder = single && isContainer(single) ? single : null;
-  const clip = c.clipboard && c.clipboard.providerId === c.providerId ? c.clipboard : null;
+  const clip = c.clipboard;
   const notHere = "Not supported at this location.";
 
   if (c.selected.length === 0) {
@@ -62,13 +63,13 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
     ...(folder && clip ? [{ label: "Paste into folder", onSelect: () => pasteInto(c.providerId, folder.path) } as MenuEntry] : []),
     {
       label: "Copy to other pane",
-      onSelect: () => sameProviderTarget && startTransfer("copy", c.providerId, paths, sameProviderTarget.path),
-      disabled: why(!!sameProviderTarget && c.can("copy"), other ? notHere : "Open a second pane first."),
+      onSelect: () => transferTarget && startTransfer("copy", c.providerId, paths, transferTarget.providerId, transferTarget.path),
+      disabled: why(!!transferTarget, !other ? "Open a second pane first." : sameFolder ? "The other pane shows this same folder." : notHere),
     },
     {
       label: "Move to other pane",
-      onSelect: () => sameProviderTarget && startTransfer("move", c.providerId, paths, sameProviderTarget.path),
-      disabled: why(!!sameProviderTarget && c.can("move"), other ? notHere : "Open a second pane first."),
+      onSelect: () => transferTarget && startTransfer("move", c.providerId, paths, transferTarget.providerId, transferTarget.path),
+      disabled: why(!!transferTarget && c.can("move"), !other ? "Open a second pane first." : sameFolder ? "The other pane shows this same folder." : notHere),
     },
     "sep",
     { label: "Rename", shortcut: "F2", onSelect: () => single && renameEntry(c.paneId, c.providerId, single), disabled: why(!!single && c.can("rename"), single ? notHere : "Select one item to rename.") },

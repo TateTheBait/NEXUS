@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breadcrumbs, baseName, parentOf } from "./paths";
+import { breadcrumbs, baseName, parentOf, samePath } from "./paths";
 import { formatBytes } from "./format";
 import { filterEntries, sortEntries } from "./sort";
 import { categoryOf } from "./fileCategory";
@@ -98,13 +98,42 @@ describe("validateName", () => {
 });
 
 import { dropKind } from "../features/browser/actions";
+const L = (path: string) => ({ providerId: "local", path });
+const S = (path: string) => ({ providerId: "sftp:1", path });
 describe("dropKind", () => {
+  it("copies between different storage, moves within one server", () => {
+    expect(dropKind(L("C:\\a\\f.txt"), S("/home"), { ctrl: false, shift: false })).toBe("copy");
+    expect(dropKind(S("/home/a"), L("C:\\b"), { ctrl: false, shift: false })).toBe("copy");
+    expect(dropKind(S("/home/a"), S("/srv"), { ctrl: false, shift: false })).toBe("move");
+    expect(dropKind(S("/home/a"), { providerId: "sftp:2", path: "/srv" }, { ctrl: false, shift: false })).toBe("copy");
+  });
   it("moves within a drive, copies across, modifiers override", () => {
-    expect(dropKind("C:\\a\\f.txt", "C:\\b", { ctrl: false, shift: false })).toBe("move");
-    expect(dropKind("C:\\a\\f.txt", "E:\\b", { ctrl: false, shift: false })).toBe("copy");
-    expect(dropKind("C:\\a\\f.txt", "C:\\b", { ctrl: true, shift: false })).toBe("copy");
-    expect(dropKind("C:\\a\\f.txt", "E:\\b", { ctrl: false, shift: true })).toBe("move");
-    expect(dropKind("\\\\nas\\a\\x", "\\\\nas\\a\\y", { ctrl: false, shift: false })).toBe("move");
-    expect(dropKind("\\\\nas\\a\\x", "\\\\nas\\b\\y", { ctrl: false, shift: false })).toBe("copy");
+    expect(dropKind(L("C:\\a\\f.txt"), L("C:\\b"), { ctrl: false, shift: false })).toBe("move");
+    expect(dropKind(L("C:\\a\\f.txt"), L("E:\\b"), { ctrl: false, shift: false })).toBe("copy");
+    expect(dropKind(L("C:\\a\\f.txt"), L("C:\\b"), { ctrl: true, shift: false })).toBe("copy");
+    expect(dropKind(L("C:\\a\\f.txt"), L("E:\\b"), { ctrl: false, shift: true })).toBe("move");
+    expect(dropKind(L("\\\\nas\\a\\x"), L("\\\\nas\\a\\y"), { ctrl: false, shift: false })).toBe("move");
+    expect(dropKind(L("\\\\nas\\a\\x"), L("\\\\nas\\b\\y"), { ctrl: false, shift: false })).toBe("copy");
+  });
+});
+
+describe("server (POSIX) paths", () => {
+  it("breaks into crumbs from the root", () => {
+    expect(breadcrumbs("/home/me/docs")).toEqual([
+      { label: "/", path: "/" },
+      { label: "home", path: "/home" },
+      { label: "me", path: "/home/me" },
+      { label: "docs", path: "/home/me/docs" },
+    ]);
+    expect(breadcrumbs("/")).toEqual([{ label: "/", path: "/" }]);
+    expect(parentOf("/home/me")).toBe("/home");
+    expect(parentOf("/home")).toBe("/");
+    expect(parentOf("/")).toBeNull();
+    expect(baseName("/home/me/a.txt")).toBe("a.txt");
+  });
+  it("compares case-sensitively, unlike Windows paths", () => {
+    expect(samePath("/home/Me", "/home/me")).toBe(false);
+    expect(samePath("/home/me/", "/home/me")).toBe(true);
+    expect(samePath("C:\\Users\\ME\\", "c:\\users\\me")).toBe(true);
   });
 });

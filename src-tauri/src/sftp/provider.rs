@@ -1,0 +1,520 @@
+//! An open SFTP connection, exposed two ways:
+//! - `SftpProvider`: the `StorageProvider` the browser lists and operates on.
+//! - `SftpFs`: the blocking `Vfs` the transfer engine copies through.
+//!
+//! Remote paths are POSIX: absolute, `/`-separated, case-sensitive.
+
+use super::session::Client;
+use crate::error::{ErrorKind, NexusError, NexusResult};
+use crate::ops::{DeleteFailure, DeleteReport};
+use crate::providers::capabilities::{Capability, CapabilitySet, Support};
+use crate::providers::{Entry, EntryKind, Listing, ProviderInfo, ProviderKind, StorageProvider};
+use crate::transfer::vfs::{VKind, VStat, VWrite, Vfs};
+use async_trait::async_trait;
+use russh::client::Handle;
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::fs::{File as RemoteFile, Metadata};
+use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::{FileAttributes, StatusCode};
+use std::io::{self, Read, Write};
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::runtime::Handle as Rt;
+
+pub struct SftpConn {
+    pub id: i64,
+    /// `sftp:<id>`
+    pub pid: String,
+    pub name: String,
+    pub host: String,
+    pub home: String,
+    pub handle: Handle<Client>,
+    pub sftp: SftpSession,
+    pub rt: Rt,
+}
+
+impl SftpConn {
+    pub fn provider_id(&self) -> String {
+        self.pid.clone()
+    }
+    pub fn is_open(&self) -> bool {
+        !self.handle.is_closed()
+    }
+}
+
+pub fn provider_id(conn_id: i64) -> String {
+    format!("sftp:{conn_id}")
+}
+
+// ---- Paths ------------------------------------------------------------------
+
+/// Normalize a remote path lexically: absolute, single slashes, no `.`/`..`.
+pub fn normalize(path: &str) -> NexusResult<String> {
+    if path.contains('\0') {
+        return Err(NexusError::new(ErrorKind::InvalidPath, "The path contains an invalid character."));
+    }
+    let p = path.trim();
+    if !p.starts_with('/') {
+        return Err(NexusError::new(ErrorKind::InvalidPath, format!("\"{p}\" is not a full server path. Server paths start with /.")));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in p.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+
+pub fn join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+pub fn parent(path: &str) -> Option<String> {
+    if path == "/" || path.is_empty() {
+        return None;
+    }
+    let t = path.trim_end_matches('/');
+    match t.rfind('/') {
+        Some(0) => Some("/".into()),
+        Some(i) => Some(t[..i].into()),
+        None => None,
+    }
+}
+
+pub fn base_name(path: &str) -> Option<String> {
+    let t = path.trim_end_matches('/');
+    if t.is_empty() {
+        return None;
+    }
+    t.rsplit('/').next().filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// Names on the server: no `/`, no NUL, not `.`/`..`, not empty.
+pub fn validate_name(name: &str) -> NexusResult<()> {
+    let n = name.trim();
+    let bad = n.is_empty() || n == "." || n == ".." || n.contains('/') || n.contains('\0');
+    if bad || n.len() > 255 {
+        return Err(NexusError::new(ErrorKind::InvalidPath, "That name can't be used on the server.")
+            .hint("Names can't be empty, \".\" or \"..\", or contain \"/\"."));
+    }
+    Ok(())
+}
+
+// ---- Errors -----------------------------------------------------------------
+
+fn to_io(e: SftpError) -> io::Error {
+    match e {
+        SftpError::Status(s) => {
+            let kind = match s.status_code {
+                StatusCode::NoSuchFile => io::ErrorKind::NotFound,
+                StatusCode::PermissionDenied => io::ErrorKind::PermissionDenied,
+                StatusCode::OpUnsupported => io::ErrorKind::Unsupported,
+                StatusCode::Eof => io::ErrorKind::UnexpectedEof,
+                StatusCode::NoConnection | StatusCode::ConnectionLost => io::ErrorKind::ConnectionAborted,
+                _ => io::ErrorKind::Other,
+            };
+            let msg = if s.error_message.is_empty() { s.status_code.to_string() } else { s.error_message };
+            io::Error::new(kind, msg)
+        }
+        SftpError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "The server did not answer in time."),
+        SftpError::IO(m) => io::Error::new(io::ErrorKind::ConnectionAborted, format!("Connection problem: {m}")),
+        other => io::Error::other(other.to_string()),
+    }
+}
+
+fn nexus(conn: &SftpConn, op: &str, path: &str, e: SftpError) -> NexusError {
+    let closed = !conn.is_open();
+    let io = to_io(e);
+    if closed || io.kind() == io::ErrorKind::ConnectionAborted {
+        return NexusError::new(ErrorKind::NotConnected, format!("The connection to {} was lost.", conn.name))
+            .with_detail(io.to_string())
+            .op(op)
+            .provider(&conn.pid)
+            .hint("Reconnect from Remote & Cloud in the sidebar.");
+    }
+    let mut err = NexusError::from_io(&io, path).op(op).provider(&conn.pid);
+    if err.detail.is_none() {
+        err = err.with_detail(io.to_string());
+    }
+    err
+}
+
+fn kind_of(md: &Metadata) -> EntryKind {
+    if md.is_symlink() {
+        EntryKind::Link
+    } else if md.is_dir() {
+        EntryKind::Directory
+    } else if md.is_regular() {
+        EntryKind::File
+    } else {
+        EntryKind::Other
+    }
+}
+
+fn entry(path: &str, name: &str, md: &Metadata) -> Entry {
+    let kind = kind_of(md);
+    let extension = if kind == EntryKind::File {
+        name.rfind('.').filter(|i| *i > 0).map(|i| name[i + 1..].to_lowercase())
+    } else {
+        None
+    };
+    Entry {
+        name: name.to_string(),
+        path: path.to_string(),
+        kind,
+        link_target_kind: None,
+        size: if kind == EntryKind::File { md.size } else { None },
+        modified: md.mtime.map(|t| t as i64 * 1000),
+        created: None,
+        extension,
+        hidden: name.starts_with('.'),
+        system: false,
+        readonly: md.permissions.map(|m| m & 0o222 == 0).unwrap_or(false),
+    }
+}
+
+pub fn capabilities() -> CapabilitySet {
+    CapabilitySet::from_fn(|c| match c {
+        Capability::ListDirectory | Capability::MetadataRetrieval | Capability::CreateDirectory | Capability::Rename => Support::Native,
+        Capability::Delete => Support::managed("Permanent: SFTP servers have no Recycle Bin. NEXUS deletes folders item by item and asks first."),
+        Capability::Copy => Support::managed("Through the NEXUS transfer queue: temporary file, size verification, then rename into place."),
+        Capability::Move => Support::managed("Rename on the same server; to other storage NEXUS copies, verifies, then deletes the source."),
+        Capability::Upload | Capability::Download => Support::managed("Copy or move between this server and other storage through the transfer queue."),
+        Capability::AtomicOperations => Support::managed("Replacing an existing file is atomic only if the server supports the posix-rename@openssh.com extension."),
+        Capability::ServerSideCopy => Support::unsupported("SFTP version 3 has no copy command, so copies within the server pass through this PC."),
+        Capability::FileWatching => Support::unsupported("SFTP cannot notify NEXUS about changes. Refresh with F5."),
+        Capability::VersionHistory => Support::unsupported("SFTP has no file versions."),
+        Capability::ReadFile | Capability::FilePreview => Support::planned("Previews of server files are not implemented yet."),
+        Capability::WriteFile => Support::planned("Editing server files in place is not implemented yet."),
+        Capability::Permissions => Support::planned("Viewing and changing Unix permissions is not implemented yet."),
+        Capability::SymbolicLinks => Support::planned("Links are listed but not followed or copied yet."),
+        Capability::Checksums => Support::planned("NEXUS will compute checksums by reading the file."),
+        Capability::QuotaInformation => Support::planned("Free-space reporting (statvfs@openssh.com) is not implemented yet."),
+        Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
+        Capability::MetadataModification => Support::planned("Editing timestamps and permissions is not implemented yet."),
+        Capability::ResumableTransfers => Support::planned("Interrupted transfers restart the file from the beginning for now."),
+    })
+}
+
+// ---- StorageProvider ------------------------------------------------------------
+
+pub struct SftpProvider(pub Arc<SftpConn>);
+
+impl SftpProvider {
+    async fn lstat(&self, path: &str) -> NexusResult<Option<Metadata>> {
+        match self.0.sftp.symlink_metadata(path).await {
+            Ok(m) => Ok(Some(m)),
+            Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(None),
+            Err(e) => Err(nexus(&self.0, "stat", path, e)),
+        }
+    }
+
+    /// The server may be case-insensitive (e.g. Windows): `stat("README.md")`
+    /// then finds `readme.md`. A listing tells whether the exact name exists.
+    async fn exact_name_exists(&self, dir: &str, name: &str) -> NexusResult<bool> {
+        let rd = self.0.sftp.read_dir(dir).await.map_err(|e| nexus(&self.0, "rename", dir, e))?;
+        Ok(rd.into_iter().any(|i| i.file_name() == name))
+    }
+
+    async fn delete_tree(&self, path: &str) -> Result<(), NexusError> {
+        let c = &self.0;
+        let md = self.lstat(path).await?.ok_or_else(|| NexusError::new(ErrorKind::NotFound, "It no longer exists.").op("delete"))?;
+        if md.is_dir() && !md.is_symlink() {
+            let rd = c.sftp.read_dir(path).await.map_err(|e| nexus(c, "delete", path, e))?;
+            for item in rd {
+                let name = item.file_name();
+                if name == "." || name == ".." {
+                    continue;
+                }
+                Box::pin(self.delete_tree(&join(path, &name))).await?;
+            }
+            c.sftp.remove_dir(path).await.map_err(|e| nexus(c, "delete", path, e))
+        } else {
+            // Removes a link itself, never its target.
+            c.sftp.remove_file(path).await.map_err(|e| nexus(c, "delete", path, e))
+        }
+    }
+}
+
+#[async_trait]
+impl StorageProvider for SftpProvider {
+    fn info(&self) -> ProviderInfo {
+        ProviderInfo { id: self.0.provider_id(), kind: ProviderKind::Sftp, display_name: self.0.name.clone() }
+    }
+
+    async fn capabilities(&self, _path: &str) -> NexusResult<CapabilitySet> {
+        Ok(capabilities())
+    }
+
+    async fn list_dir(&self, path: &str) -> NexusResult<Listing> {
+        let c = &self.0;
+        let path = normalize(path)?;
+        let rd = c.sftp.read_dir(path.clone()).await.map_err(|e| nexus(c, "list_directory", &path, e))?;
+        let mut entries = Vec::new();
+        for item in rd {
+            let name = item.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let md = item.metadata();
+            let mut e = entry(&join(&path, &name), &name, &md);
+            if e.kind == EntryKind::Link {
+                // Resolve only to know whether to show it as a folder; never followed for operations.
+                if let Ok(target) = c.sftp.metadata(e.path.clone()).await {
+                    e.link_target_kind = Some(kind_of(&target));
+                }
+            }
+            entries.push(e);
+        }
+        Ok(Listing { provider_id: c.provider_id(), parent: parent(&path), path, entries, skipped: 0 })
+    }
+
+    async fn stat(&self, path: &str) -> NexusResult<Entry> {
+        let path = normalize(path)?;
+        let md = self.lstat(&path).await?.ok_or_else(|| NexusError::new(ErrorKind::NotFound, format!("\"{path}\" was not found on the server.")).op("stat"))?;
+        let name = base_name(&path).unwrap_or_else(|| "/".into());
+        Ok(entry(&path, &name, &md))
+    }
+
+    async fn create_dir(&self, parent_dir: &str, name: &str) -> NexusResult<Entry> {
+        validate_name(name)?;
+        let parent_dir = normalize(parent_dir)?;
+        let path = join(&parent_dir, name.trim());
+        if self.lstat(&path).await?.is_some() {
+            return Err(NexusError::new(ErrorKind::AlreadyExists, format!("\"{}\" already exists here.", name.trim())).op("create_folder"));
+        }
+        self.0.sftp.create_dir(path.clone()).await.map_err(|e| nexus(&self.0, "create_folder", &path, e))?;
+        self.stat(&path).await
+    }
+
+    async fn rename(&self, path: &str, new_name: &str) -> NexusResult<Entry> {
+        validate_name(new_name)?;
+        let path = normalize(path)?;
+        let dir = parent(&path).ok_or_else(|| NexusError::new(ErrorKind::InvalidPath, "The server root can't be renamed.").op("rename"))?;
+        let target = join(&dir, new_name.trim());
+        if target == path {
+            return self.stat(&path).await;
+        }
+        // SFTP v3 rename semantics vary by server; never let it replace anything.
+        if self.lstat(&target).await?.is_some() && self.exact_name_exists(&dir, new_name.trim()).await? {
+            return Err(NexusError::new(ErrorKind::AlreadyExists, format!("\"{}\" already exists here.", new_name.trim())).op("rename"));
+        }
+        self.0.sftp.rename(path.clone(), target.clone()).await.map_err(|e| nexus(&self.0, "rename", &path, e))?;
+        self.stat(&target).await
+    }
+
+    async fn delete(&self, paths: Vec<String>, permanent: bool) -> NexusResult<DeleteReport> {
+        if !permanent {
+            return Err(NexusError::new(ErrorKind::Unsupported, "SFTP servers have no Recycle Bin, so items can only be deleted permanently.")
+                .op("delete")
+                .provider(&self.0.pid)
+                .hint("Confirm a permanent delete to continue."));
+        }
+        let mut report = DeleteReport { deleted: vec![], failed: vec![], recycled: false };
+        for p in paths {
+            let path = match normalize(&p) {
+                Ok(p) if p != "/" => p,
+                _ => {
+                    report.failed.push(DeleteFailure { path: p, message: "The server root can't be deleted.".into() });
+                    continue;
+                }
+            };
+            match self.delete_tree(&path).await {
+                Ok(()) => report.deleted.push(path),
+                Err(e) => report.failed.push(DeleteFailure { path, message: e.message }),
+            }
+        }
+        Ok(report)
+    }
+}
+
+// ---- Vfs (blocking, for the transfer engine) ----------------------------------------
+
+pub struct SftpFs(pub Arc<SftpConn>);
+
+impl SftpFs {
+    fn block<T>(&self, f: impl std::future::Future<Output = Result<T, SftpError>>) -> io::Result<T> {
+        self.0.rt.block_on(f).map_err(to_io)
+    }
+}
+
+fn vstat(md: &Metadata) -> VStat {
+    let kind = match kind_of(md) {
+        EntryKind::File => VKind::File,
+        EntryKind::Directory => VKind::Dir,
+        EntryKind::Link => VKind::Link,
+        EntryKind::Other => VKind::Other,
+    };
+    VStat { kind, size: if kind == VKind::File { md.size.unwrap_or(0) } else { 0 }, modified: md.mtime.map(|t| t as i64 * 1000) }
+}
+
+struct RemoteReader {
+    file: RemoteFile,
+    rt: Rt,
+}
+
+impl Read for RemoteReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let f = &mut self.file;
+        self.rt.block_on(f.read(buf))
+    }
+}
+
+struct RemoteWriter {
+    file: Option<RemoteFile>,
+    conn: Arc<SftpConn>,
+    path: String,
+}
+
+impl Write for RemoteWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let f = self.file.as_mut().ok_or_else(|| io::Error::other("file closed"))?;
+        self.conn.rt.block_on(f.write(buf))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        let f = self.file.as_mut().ok_or_else(|| io::Error::other("file closed"))?;
+        self.conn.rt.block_on(f.flush())
+    }
+}
+
+impl VWrite for RemoteWriter {
+    fn finish(mut self: Box<Self>, modified: Option<i64>) -> io::Result<()> {
+        let mut f = self.file.take().ok_or_else(|| io::Error::other("file closed"))?;
+        let conn = self.conn.clone();
+        conn.rt.block_on(async {
+            f.flush().await?;
+            f.shutdown().await
+        })?;
+        if let Some(ms) = modified.filter(|m| *m >= 0) {
+            let secs = (ms / 1000) as u32;
+            let attrs = FileAttributes { mtime: Some(secs), atime: Some(secs), ..Default::default() };
+            // Best effort: some servers refuse setting times.
+            let _ = conn.rt.block_on(conn.sftp.set_metadata(self.path.clone(), attrs));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RemoteWriter {
+    fn drop(&mut self) {
+        if let Some(mut f) = self.file.take() {
+            let _ = self.conn.rt.block_on(f.shutdown());
+        }
+    }
+}
+
+impl Vfs for SftpFs {
+    fn provider_id(&self) -> &str {
+        &self.0.pid
+    }
+
+    fn join(&self, dir: &str, name: &str) -> String {
+        join(dir, name)
+    }
+    fn file_name(&self, path: &str) -> Option<String> {
+        base_name(path)
+    }
+    fn parent(&self, path: &str) -> Option<String> {
+        parent(path)
+    }
+    fn same_path(&self, a: &str, b: &str) -> bool {
+        a.trim_end_matches('/') == b.trim_end_matches('/')
+    }
+    fn is_within(&self, path: &str, ancestor: &str) -> bool {
+        let a = ancestor.trim_end_matches('/');
+        path == ancestor || path.starts_with(&format!("{a}/"))
+    }
+    fn normalize(&self, path: &str) -> io::Result<String> {
+        normalize(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.message))
+    }
+    fn can_rename(&self, _from: &str, _to: &str) -> bool {
+        true
+    }
+
+    fn lstat(&self, path: &str) -> io::Result<Option<VStat>> {
+        match self.0.rt.block_on(self.0.sftp.symlink_metadata(path)) {
+            Ok(m) => Ok(Some(vstat(&m))),
+            Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(None),
+            Err(e) => Err(to_io(e)),
+        }
+    }
+
+    fn list(&self, path: &str) -> io::Result<Vec<(String, VStat)>> {
+        let rd = self.block(self.0.sftp.read_dir(path))?;
+        Ok(rd.filter(|i| i.file_name() != "." && i.file_name() != "..").map(|i| (i.file_name(), vstat(&i.metadata()))).collect())
+    }
+
+    fn mkdir_all(&self, path: &str) -> io::Result<()> {
+        let mut cur = String::new();
+        for seg in path.split('/').filter(|s| !s.is_empty()) {
+            cur = format!("{cur}/{seg}");
+            match self.lstat(&cur)? {
+                Some(st) if st.kind == VKind::Dir => continue,
+                Some(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("\"{cur}\" exists and is not a folder."))),
+                None => self.block(self.0.sftp.create_dir(cur.clone()))?,
+            }
+        }
+        Ok(())
+    }
+
+    fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()> {
+        if replace && self.lstat(to)?.is_some() {
+            // Atomic where the server supports posix-rename; otherwise remove then rename
+            // (the verified copy is already complete at this point).
+            if self.block(self.0.sftp.posix_rename(from, to))? {
+                return Ok(());
+            }
+            self.block(self.0.sftp.remove_file(to))?;
+        }
+        self.block(self.0.sftp.rename(from, to))
+    }
+
+    fn remove_file(&self, path: &str) -> io::Result<()> {
+        self.block(self.0.sftp.remove_file(path))
+    }
+    fn remove_dir(&self, path: &str) -> io::Result<()> {
+        self.block(self.0.sftp.remove_dir(path))
+    }
+
+    fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>> {
+        let file = self.block(self.0.sftp.open(path))?;
+        Ok(Box::new(RemoteReader { file, rt: self.0.rt.clone() }))
+    }
+
+    fn create(&self, path: &str) -> io::Result<Box<dyn VWrite>> {
+        let file = self.block(self.0.sftp.create(path))?;
+        Ok(Box::new(RemoteWriter { file: Some(file), conn: self.0.clone(), path: path.to_string() }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn posix_paths() {
+        assert_eq!(normalize("/home//me/./docs/../x/").unwrap(), "/home/me/x");
+        assert_eq!(normalize("/..").unwrap(), "/");
+        assert!(normalize("relative/path").is_err());
+        assert!(normalize("/a\0b").is_err());
+        assert_eq!(join("/", "etc"), "/etc");
+        assert_eq!(join("/home/me", "a.txt"), "/home/me/a.txt");
+        assert_eq!(parent("/home/me"), Some("/home".into()));
+        assert_eq!(parent("/home"), Some("/".into()));
+        assert_eq!(parent("/"), None);
+        assert_eq!(base_name("/home/me/a.txt"), Some("a.txt".into()));
+        assert_eq!(base_name("/"), None);
+        assert!(validate_name("ok:name on linux").is_ok());
+        assert!(validate_name("a/b").is_err());
+        assert!(validate_name("..").is_err());
+    }
+}

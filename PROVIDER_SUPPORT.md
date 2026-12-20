@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Local drives (NTFS, exFAT, FAT32, ReFS) | ✅ Browsing, file operations, copy/move | n/a | Capabilities vary per filesystem (exFAT/FAT: no links or permissions; FAT32: 4 GB file limit). Recycle Bin only on fixed drives; elsewhere delete is permanent and says so. Copy/move go through the verified transfer engine. |
 | Mapped network drives / UNC paths | 🟡 | Windows session | Browsable through the local provider when Windows already has access. Not tested against a real share yet. Authenticated SMB connections are planned (Phase 4). |
-| SFTP | ⬜ Planned (Phase 4) | Password, private key + passphrase | Host-key verification mandatory. |
+| SFTP | ✅ Browse, new folder, rename, permanent delete, upload/download/copy/move via the transfer queue | Password (incl. keyboard-interactive password prompts), OpenSSH private key + optional passphrase | Host keys verified (NEXUS trusted list + read-only `~/.ssh/known_hosts`); unknown keys need confirmation, changed keys are refused. No Recycle Bin: delete is permanent and says so. Replacing a file is atomic only with `posix-rename@openssh.com`. Not yet: previews, permissions, links (listed, not followed/copied), free space, resume, SSH agent, two-factor prompts, host certificates. Tested against a real russh-based SFTP server on localhost — not yet against OpenSSH or a NAS. |
 | ZIP | ⬜ Planned (Phase 7) | n/a | Extraction will go through `safe_join`. |
 | FTP / FTPS / WebDAV | ⬜ Planned | | Plain FTP will carry an unencrypted warning. |
 | Google Drive, OneDrive, SharePoint, Dropbox, Box, MEGA, pCloud | ⬜ Planned | OAuth | |

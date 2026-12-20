@@ -1,4 +1,3 @@
-import { Cloud, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { DriveIcon } from "../../components/icons";
 import { Tip, UsageBar } from "../../components/ui";
@@ -7,6 +6,7 @@ import { currentPath, useWorkspace } from "../../stores/workspace";
 import type { Volume } from "../../types/nexus";
 import { useVolumes } from "../queries";
 import { BookmarksSection } from "./Bookmarks";
+import { ConnectionsSection } from "../connections/ConnectionsSection";
 import { openLocation } from "../workspace/dock";
 
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
@@ -140,23 +140,7 @@ export function Sidebar() {
         )}
       </Section>
 
-      <Section
-        title="Remote & cloud"
-        action={
-          <Tip label="Adding SFTP, NAS and cloud connections is not available yet." side="right">
-            <span>
-              <button type="button" disabled aria-label="Add connection (not available yet)" className="rounded-[3px] p-0.5 text-fg-3 opacity-50">
-                <Plus size={13} />
-              </button>
-            </span>
-          </Tip>
-        }
-      >
-        <li className="flex items-start gap-2 px-3 py-1 text-[11.5px] leading-snug text-fg-3">
-          <Cloud size={14} className="mt-px shrink-0" aria-hidden />
-          <span>Saved connections will appear here. SFTP and NAS connections are the next major milestone.</span>
-        </li>
-      </Section>
+      <ConnectionsSection />
 
       <div className="mt-auto px-3 pt-2 text-[10.5px] leading-snug text-fg-3">Ctrl+click or middle-click opens in a new tab. Right-click a bookmark to rename, reorder or remove it.</div>
     </aside>

@@ -9,8 +9,8 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 |---|---|---|---|
 | 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks) done. Layouts/history in SQLite outstanding. |
 | 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts, accent colors, settings UI outstanding. |
-| 3 | Local file manager | 🟡 **← current** | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
-| 4 | Connections | ⬜ | Connection manager, Quick/Guided Connect, tooltips, help panel, SMB, real SFTP, Credential Manager, testing. |
+| 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
+| 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager and real SFTP with host-key verification done. SMB outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
 | 6 | Storage analyzer | ⬜ | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
 | 7 | Archives | ⬜ | ZIP browse/extract/create via `safe_join`. |
@@ -31,8 +31,9 @@ Status: 1–5 implemented; all verified on screen except drag-and-drop. F6 "to o
 not implemented (the context menu covers it).
 
 ## Next
-- Real-mouse check of drag-and-drop; then commit Phase 3.
+- Phase 4 remainder: verify password prompt and Credential Manager by hand; test against a real
+  OpenSSH server / NAS; SSH agent; then authenticated SMB (#6).
+- Real-mouse check of drag-and-drop (local and across providers).
 - Phase 1 remainder: layouts and transfer history in SQLite.
 - Phase 3 remainder: previews (image/text/markdown/JSON/PDF), list & grid views, checksums.
-- Phase 4: connections + real SFTP (MVP #4–5), then SMB (#6).
 - Phase 6 analyzer (#8), Phase 7 ZIP (#9).

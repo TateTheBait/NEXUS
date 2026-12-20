@@ -44,7 +44,7 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Stored in SQLite; default folders seeded once | ✅ | |
 | Remove a bookmark (including defaults); restore defaults | ✅ | Verified: removed Music, restore re-added only Music. |
 | Add current folder (+ button, Ctrl+D, background context menu), add folder (row menu) | ✅ | Duplicate refused with a clear message. |
-| Any provider (stored as provider + path; remote bookmarks get a network icon) | 🟡 | Only local providers exist so far. |
+| Any provider (stored as provider + path; remote bookmarks get a network/server icon) | 🟡 | SFTP bookmarks supported (Ctrl+D on a server folder); not verified on screen. |
 | Rename, move up/down (context menu); drag to reorder; drag folders onto Bookmarks | 🟡 | Implemented; not verified on screen. |
 | Ctrl/middle-click opens in new tab | 🟡 | Not verified on screen. |
 
@@ -53,11 +53,27 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Feature | Status |
 |---|---|
 | SQLite for layouts/workspaces/history (store exists; settings + bookmarks use it) | 🟡 |
-| Quick Connect / Guided Connect, Test Connection, diagnostics, help panels | ⬜ |
-| Windows Credential Manager storage | ⬜ |
-| SFTP (host-key verification) | ⬜ |
 | SMB authenticated connections | ⬜ |
 | Storage analyzer with treemap | ⬜ |
 | ZIP browsing / safe extraction | ⬜ |
 | Previews, grid view, search | ⬜ |
 | Packaging (NSIS/MSI) | ⬜ |
+
+## Connections and SFTP (Phase 4)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Saved connections in SQLite (no secrets) | ✅ | Integration-tested. |
+| Sidebar "Remote & cloud": list, status dot, connect on click, context menu (connect/disconnect/edit/forget key/delete) | ✅ | Verified on screen (connect, disconnect). Edit/delete not clicked on screen. |
+| Connection dialog: Quick connect parser, field tooltips, help panel | ✅ | Verified on screen; parser unit-tested. |
+| Test connection with step diagnostics | ✅ | Verified on screen; integration-tested (incl. unreachable port, wrong password). |
+| Host-key verification: confirm unknown, refuse changed, explicit forget | ✅ | Verified on screen and integration-tested. Fingerprint must match the one shown. |
+| Password sign-in, password prompt, "wrong password" retry | 🟡 | Integration-tested. The prompt dialog was not exercised on screen (automation can't type into password fields). |
+| Private key sign-in | ✅ | Verified on screen with an unencrypted ed25519 key. Encrypted keys: passphrase path implemented, not tested. |
+| Windows Credential Manager storage ("remember") | 🟡 | Implemented; its test is `#[ignore]` because the development sandbox has no credential vault (`cmdkey` fails there too). Run `cargo test -- --ignored vault` in a normal terminal. Not verified on screen. |
+| Browse server folders, hidden dot-files, links shown | ✅ | Verified on screen. |
+| New folder, rename (never overwrites), permanent delete (Recycle-Bin delete refused) | ✅ | Integration-tested; delete menu wording verified on screen. |
+| Upload / download / server-to-server copy and move through the transfer queue | ✅ | Upload (47.7 MB) and folder download verified on screen, bytes identical, no temp files left. Moves integration-tested. |
+| Cut/paste and drag-and-drop across providers | 🟡 | Implemented; not verified on screen. |
+| "Not connected" screen with Connect button | ✅ | Verified on screen. |
+| SSH agent, two-factor, host certificates, resume, previews, permissions | ⬜ | |
