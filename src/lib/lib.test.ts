@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { breadcrumbs, baseName, parentOf } from "./paths";
+import { formatBytes } from "./format";
+import { filterEntries, sortEntries } from "./sort";
+import { categoryOf } from "./fileCategory";
+import { toNexusError } from "./ipc";
+import type { Entry } from "../types/nexus";
+
+const e = (name: string, kind: Entry["kind"], extra: Partial<Entry> = {}): Entry => ({
+  name,
+  path: `C:\\x\\${name}`,
+  kind,
+  size: kind === "file" ? 10 : null,
+  modified: 0,
+  created: 0,
+  extension: kind === "file" ? (name.split(".").pop() ?? null) : null,
+  hidden: false,
+  system: false,
+  readonly: false,
+  ...extra,
+});
+
+describe("breadcrumbs", () => {
+  it("splits drive paths", () => {
+    expect(breadcrumbs("C:\\Users\\me")).toEqual([
+      { label: "C:", path: "C:\\" },
+      { label: "Users", path: "C:\\Users" },
+      { label: "me", path: "C:\\Users\\me" },
+    ]);
+    expect(breadcrumbs("D:\\")).toEqual([{ label: "D:", path: "D:\\" }]);
+  });
+  it("treats server\\share as the UNC root", () => {
+    expect(breadcrumbs("\\\\nas\\media\\films")).toEqual([
+      { label: "\\\\nas\\media", path: "\\\\nas\\media\\" },
+      { label: "films", path: "\\\\nas\\media\\films" },
+    ]);
+  });
+  it("gives a base name", () => {
+    expect(baseName("C:\\Users\\me")).toBe("me");
+    expect(baseName("C:\\")).toBe("C:");
+    expect(parentOf("C:\\Users\\me")).toBe("C:\\Users");
+    expect(parentOf("C:\\Users")).toBe("C:\\");
+    expect(parentOf("C:\\")).toBeNull();
+    expect(parentOf("\\\\nas\\media\\")).toBeNull();
+  });
+});
+
+describe("formatBytes", () => {
+  it("uses binary units", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1024)).toBe("1.0 KB");
+    expect(formatBytes(1536 * 1024 * 1024)).toBe("1.5 GB");
+    expect(formatBytes(null)).toBe("—");
+  });
+});
+
+describe("sortEntries", () => {
+  const items = [e("b.txt", "file", { size: 5 }), e("Zeta", "directory"), e("a10.txt", "file", { size: 50 }), e("a2.txt", "file", { size: 1 }), e("alpha", "directory")];
+  it("puts folders first and sorts naturally", () => {
+    expect(sortEntries(items, { key: "name", dir: "asc" }).map((x) => x.name)).toEqual(["alpha", "Zeta", "a2.txt", "a10.txt", "b.txt"]);
+  });
+  it("keeps folders first when descending", () => {
+    expect(sortEntries(items, { key: "size", dir: "desc" }).map((x) => x.name)).toEqual(["alpha", "Zeta", "a10.txt", "b.txt", "a2.txt"]);
+  });
+  it("filters hidden and by name", () => {
+    const withHidden = [...items, e("secret", "file", { hidden: true })];
+    expect(filterEntries(withHidden, "", false)).toHaveLength(5);
+    expect(filterEntries(withHidden, "", true)).toHaveLength(6);
+    expect(filterEntries(withHidden, "A1", false).map((x) => x.name)).toEqual(["a10.txt"]);
+  });
+});
+
+describe("categoryOf", () => {
+  it("classifies by extension", () => {
+    expect(categoryOf("JPG", false)).toBe("image");
+    expect(categoryOf("zip", false)).toBe("archive");
+    expect(categoryOf(null, true)).toBe("folder");
+    expect(categoryOf("weird", false)).toBe("other");
+  });
+});
+
+describe("toNexusError", () => {
+  it("passes typed errors through and wraps unknown ones", () => {
+    expect(toNexusError({ kind: "not_found", message: "gone" }).kind).toBe("not_found");
+    const wrapped = toNexusError("boom");
+    expect(wrapped.kind).toBe("internal");
+    expect(wrapped.detail).toBe("boom");
+  });
+});

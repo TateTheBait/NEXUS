@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capabilities for the main NEXUS window. Filesystem access goes through NEXUS commands, not the generic fs plugin.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

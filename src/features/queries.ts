@@ -1,0 +1,39 @@
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../lib/ipc";
+import type { NexusError } from "../types/nexus";
+
+export const qk = {
+  volumes: ["volumes"] as const,
+  knownFolders: ["knownFolders"] as const,
+  listing: (providerId: string, path: string) => ["listing", providerId, path] as const,
+  capabilities: (providerId: string, path: string) => ["capabilities", providerId, path] as const,
+};
+
+export function useVolumes() {
+  // Poll so drives that are plugged in or removed appear without a manual refresh.
+  return useQuery({ queryKey: qk.volumes, queryFn: api.listVolumes, refetchInterval: 5000 });
+}
+
+export function useKnownFolders() {
+  return useQuery({ queryKey: qk.knownFolders, queryFn: api.knownFolders, staleTime: Infinity });
+}
+
+export function useListing(providerId: string, path: string | undefined) {
+  return useQuery<Awaited<ReturnType<typeof api.listDirectory>>, NexusError>({
+    queryKey: qk.listing(providerId, path ?? ""),
+    queryFn: () => api.listDirectory(providerId, path!),
+    enabled: !!path,
+    staleTime: 2000,
+    retry: false,
+  });
+}
+
+export function useCapabilities(providerId: string, path: string | undefined) {
+  return useQuery<Awaited<ReturnType<typeof api.getCapabilities>>, NexusError>({
+    queryKey: qk.capabilities(providerId, path ?? ""),
+    queryFn: () => api.getCapabilities(providerId, path!),
+    enabled: !!path,
+    staleTime: 30_000,
+    retry: false,
+  });
+}

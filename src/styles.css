@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@import "dockview-react/dist/styles/dockview.css";
+
+/* ------------------------------------------------------------------
+   NEXUS design tokens — see DESIGN_SYSTEM.md
+   Status colors (semantic) and file-category colors are separate families.
+   ------------------------------------------------------------------ */
+:root,
+.dark {
+  color-scheme: dark;
+  --bg-0: #0d0f12; /* window chrome */
+  --bg-1: #13161a; /* panels */
+  --bg-2: #191c21; /* raised: toolbars, headers */
+  --bg-3: #22262d; /* hover */
+  --bg-4: #2b3038; /* pressed */
+  --border: #262a31;
+  --border-strong: #353b44;
+  --text-1: #e4e7eb;
+  --text-2: #a2a9b3;
+  --text-3: #6c737e;
+
+  --accent: #4c8dff;          /* blue: navigation, selection, focus, primary */
+  --accent-soft: rgb(76 141 255 / 0.16);
+  --success: #3fb950;         /* green */
+  --warning: #d29922;         /* amber */
+  --danger: #f05a50;          /* red */
+  --network: #34c3d3;         /* cyan */
+  --analysis: #a274f2;        /* purple */
+  --neutral: #8b929c;         /* gray */
+
+  --cat-folder: #c9cdd3;
+  --cat-image: #e0a04a;
+  --cat-video: #e06a8c;
+  --cat-audio: #4fc1a6;
+  --cat-document: #7fa7e8;
+  --cat-spreadsheet: #6cbf6c;
+  --cat-archive: #b58a63;
+  --cat-code: #c58ae0;
+  --cat-executable: #d97a5b;
+  --cat-other: #8b929c;
+
+  --row-h: 26px;
+  --font-size: 13px;
+}
+
+.light {
+  color-scheme: light;
+  --bg-0: #e9ebee;
+  --bg-1: #f6f7f9;
+  --bg-2: #eef0f3;
+  --bg-3: #e2e5e9;
+  --bg-4: #d5d9df;
+  --border: #d7dbe0;
+  --border-strong: #c3c8cf;
+  --text-1: #1b1f24;
+  --text-2: #4c535d;
+  --text-3: #7a818b;
+  --accent: #2f6fe0;
+  --accent-soft: rgb(47 111 224 / 0.14);
+  --success: #23863a;
+  --warning: #a86d00;
+  --danger: #cf2e24;
+  --network: #0f8a99;
+  --analysis: #7a4ad0;
+  --neutral: #6c737e;
+  --cat-folder: #5b6470;
+  --cat-image: #b9741c;
+  --cat-video: #b83e62;
+  --cat-audio: #1f8a70;
+  --cat-document: #3d6fc2;
+  --cat-spreadsheet: #3c8a3c;
+  --cat-archive: #8a6240;
+  --cat-code: #8e4fb0;
+  --cat-executable: #b0502f;
+  --cat-other: #6c737e;
+}
+
+.density-compact { --row-h: 22px; --font-size: 12px; }
+.density-comfortable { --row-h: 30px; --font-size: 13px; }
+
+@theme inline {
+  --color-bg-0: var(--bg-0);
+  --color-bg-1: var(--bg-1);
+  --color-bg-2: var(--bg-2);
+  --color-bg-3: var(--bg-3);
+  --color-bg-4: var(--bg-4);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-fg-1: var(--text-1);
+  --color-fg-2: var(--text-2);
+  --color-fg-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-network: var(--network);
+  --color-analysis: var(--analysis);
+  --color-neutral: var(--neutral);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--bg-0);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-size: var(--font-size);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+input, textarea { user-select: text; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--bg-4); border: 2px solid var(--bg-1); border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* Dockview theme mapped to NEXUS tokens */
+.dockview-theme-nexus {
+  --dv-background-color: var(--bg-0);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-tabs-and-actions-container-background-color: var(--bg-2);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-1);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg-2);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-1);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg-2);
+  --dv-activegroup-visiblepanel-tab-color: var(--text-1);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-2);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-2);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-3);
+  --dv-tab-divider-color: var(--border);
+  --dv-separator-border: var(--border);
+  --dv-sash-color: transparent;
+  --dv-border-radius: 3px;
+  --dv-scrollbar-background-color: var(--bg-4);
+  --dv-paneview-active-outline-color: var(--accent);
+  --dv-group-view-background-color: var(--bg-1);
+  --dv-drag-over-background-color: var(--accent-soft);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-tabs-container-scrollbar-color: var(--bg-4);
+  --dv-icon-hover-background-color: var(--bg-3);
+  --dv-floating-box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  --dv-active-sash-color: var(--accent);
+  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-font-size: 12px;
+}
+.dockview-theme-nexus .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--accent);
+}

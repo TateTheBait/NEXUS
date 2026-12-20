@@ -1,0 +1,78 @@
+import type { DockviewApi } from "dockview-react";
+import { useWorkspace } from "../../stores/workspace";
+import type { BrowserParams } from "../browser/FileBrowserPanel";
+
+let dockApi: DockviewApi | null = null;
+export const setDockApi = (api: DockviewApi | null) => {
+  dockApi = api;
+};
+export const getDockApi = () => dockApi;
+
+let counter = 0;
+const newPaneId = () => `browser-${Date.now().toString(36)}-${(counter++).toString(36)}`;
+
+export function addBrowserPane(params: BrowserParams, opts: { direction?: "right" | "below" | "within"; reference?: string } = {}) {
+  if (!dockApi) return;
+  const ref = opts.reference ?? useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
+  const position = ref && dockApi.getPanel(ref) ? { referencePanel: ref, direction: opts.direction ?? "within" } : undefined;
+  const panel = dockApi.addPanel({ id: newPaneId(), component: "browser", title: params.path, params, position });
+  panel.api.setActive();
+}
+
+/** Open a location in the active pane, or in a new pane if requested or none exists. */
+export function openLocation(providerId: string, path: string, newPane = false) {
+  const ws = useWorkspace.getState();
+  const active = ws.activePaneId && ws.panes[ws.activePaneId] ? ws.activePaneId : Object.keys(ws.panes).find((id) => dockApi?.getPanel(id));
+  if (!newPane && active && dockApi?.getPanel(active)) {
+    ws.navigate(active, path, providerId);
+    dockApi.getPanel(active)?.api.setActive();
+  } else {
+    addBrowserPane({ providerId, path });
+  }
+}
+
+export type LayoutPreset = "single" | "dual";
+
+/** Rebuild the workspace with a preset arrangement, keeping the folders currently open. */
+export function applyPreset(preset: LayoutPreset, fallbackPaths: string[]) {
+  if (!dockApi) return;
+  const ws = useWorkspace.getState();
+  const open = dockApi.panels
+    .filter((p) => p.id.startsWith("browser-"))
+    .map((p) => ws.panes[p.id])
+    .filter((p): p is NonNullable<typeof p> => !!p)
+    .map((p) => ({ providerId: p.providerId, path: p.history[p.index]! }));
+  const activeFirst = ws.activePaneId && ws.panes[ws.activePaneId] ? [{ providerId: ws.panes[ws.activePaneId]!.providerId, path: ws.panes[ws.activePaneId]!.history[ws.panes[ws.activePaneId]!.index]! }] : [];
+  const locations = [...activeFirst, ...open, ...fallbackPaths.map((path) => ({ providerId: "local", path }))];
+  const unique = locations.filter((l, i) => locations.findIndex((x) => x.path === l.path) === i);
+  const hadProps = !!dockApi.getPanel("properties");
+  dockApi.clear();
+  buildLayout(preset, unique, hadProps);
+}
+
+export function buildLayout(preset: LayoutPreset, locations: BrowserParams[], withProperties = true) {
+  if (!dockApi) return;
+  const first = locations[0] ?? { providerId: "local", path: "C:\\" };
+  const left = dockApi.addPanel({ id: newPaneId(), component: "browser", title: first.path, params: first });
+  if (preset === "dual") {
+    const second = locations[1] ?? first;
+    dockApi.addPanel({ id: newPaneId(), component: "browser", title: second.path, params: second, position: { referencePanel: left.id, direction: "right" } });
+  }
+  if (withProperties) {
+    dockApi.addPanel({
+      id: "properties",
+      component: "properties",
+      title: "Properties",
+      position: { direction: "right" },
+      initialWidth: 290,
+    });
+  }
+  left.api.setActive();
+}
+
+export function toggleProperties() {
+  if (!dockApi) return;
+  const p = dockApi.getPanel("properties");
+  if (p) dockApi.removePanel(p);
+  else dockApi.addPanel({ id: "properties", component: "properties", title: "Properties", position: { direction: "right" }, initialWidth: 290 });
+}
