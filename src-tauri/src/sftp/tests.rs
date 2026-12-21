@@ -456,3 +456,26 @@ async fn connection_status_explains_failures() {
     assert!(e.mgr.connect(saved.id, Some(PASS.into()), false).await.is_err());
     assert_eq!(e.mgr.status_of(saved.id).0, ConnStatus::Unavailable);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unix_permissions_can_be_read_and_changed() {
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    fs::write(e.root.join("script.sh"), b"#!/bin/sh").unwrap();
+    let p = e.registry.get(&pid).unwrap();
+    let before = p.unix_permissions("/script.sh").await.unwrap().expect("the server reports permissions");
+    let after = p.set_unix_mode("/script.sh", 0o750).await.unwrap();
+    assert_eq!(after.mode, 0o750);
+    assert_eq!(p.unix_permissions("/script.sh").await.unwrap().unwrap().mode, 0o750);
+    assert_ne!(before.mode, 0o750);
+    // Out of range is refused before anything is sent.
+    assert!(p.set_unix_mode("/script.sh", 0o17777).await.is_err());
+    // A server that accepts chmod but ignores it is reported, not trusted.
+    test_server::IGNORE_CHMOD.store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = p.set_unix_mode("/script.sh", 0o700).await.unwrap_err();
+    test_server::IGNORE_CHMOD.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(err.message.contains("kept the permissions at 0750"), "{}", err.message);
+    // This server doesn't offer statvfs@openssh.com: no free space, and no error.
+    assert_eq!(p.space("/").await.unwrap(), None);
+    assert!(p.set_unix_mode("/missing", 0o644).await.is_err());
+}

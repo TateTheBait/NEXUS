@@ -162,23 +162,24 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::Move => Support::managed("Instant rename on the same drive; across drives NEXUS copies, verifies, then deletes the source."),
             Capability::AtomicOperations => Support::Native,
             Capability::ReadFile => Support::managed("Read for previews: up to 256 KB of text, or an image of up to 20 MB."),
-            Capability::WriteFile => Support::planned("Creating and editing file contents is not implemented yet."),
+            Capability::WriteFile => Support::managed("Open a file in an editor of your choice (Open with / Edit with); it saves straight to the drive."),
             Capability::Upload | Capability::Download => {
                 Support::unsupported("Files here are opened directly, like a drive. Use Copy or Move instead.")
             }
             Capability::ServerSideCopy => Support::unsupported("Not applicable: local copies are performed by Windows directly."),
             Capability::ResumableTransfers => Support::managed("A copy that fails part-way keeps what it wrote; Retry continues from there after checking the end of it against the source."),
-            Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
+            Capability::Search => Support::managed("Search by name, or by text inside text and Office files, in a folder and every folder inside it (F3)."),
+            Capability::RecursiveScan => Support::managed("Analyze storage: sizes of every folder and file type, largest files, with progress."),
             Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text) and images. PDF and media previews are not implemented yet."),
             Capability::FileWatching => Support::Native,
-            Capability::Checksums => Support::planned("NEXUS will compute checksums by reading file contents."),
-            Capability::MetadataModification => Support::planned("Editing timestamps and attributes is not implemented yet."),
+            Capability::Checksums => Support::managed("SHA-256, SHA-512, SHA-1 and MD5 in Properties, computed by reading the file; paste a published hash to compare."),
+            Capability::MetadataModification => Support::planned("Changing timestamps and attributes from NEXUS is not implemented yet; use Windows Explorer's Properties."),
             Capability::VersionHistory => Support::unsupported("Local drives don't keep file versions that NEXUS can read."),
             Capability::Permissions => {
                 if fat {
                     Support::unsupported(format!("{fs_label} has no file permissions."))
                 } else {
-                    Support::planned("Viewing Windows ACLs is not implemented yet.")
+                    Support::planned("Viewing Windows permissions (ACLs) in NEXUS is not implemented yet; use Windows Explorer's Properties → Security.")
                 }
             }
             Capability::SymbolicLinks => {

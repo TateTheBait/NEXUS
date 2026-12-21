@@ -18,6 +18,10 @@ use tokio::net::TcpListener;
 
 /// Make new sessions advertise posix-rename@openssh.com and then fail it, like
 /// some non-OpenSSH servers do (tests only).
+/// Permission bits set through setstat, per real path (Windows can't store them).
+pub static MODES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Accept chmod but don't apply it, as some hosting panels do.
+pub static IGNORE_CHMOD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static BROKEN_POSIX_RENAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub struct TestServer {
@@ -166,7 +170,11 @@ impl FsHandler {
 
     fn attrs(p: &Path, follow: bool) -> Result<FileAttributes, StatusCode> {
         let md = if follow { fs::metadata(p) } else { fs::symlink_metadata(p) }.map_err(io_status)?;
-        Ok(FileAttributes::from(&md))
+        let mut a = FileAttributes::from(&md);
+        if let Some(m) = MODES.lock().unwrap().get(p) {
+            a.permissions = Some((a.permissions.unwrap_or(0) & !0o7777) | m);
+        }
+        Ok(a)
     }
 }
 
@@ -210,6 +218,12 @@ impl russh_sftp::server::Handler for FsHandler {
     }
 
     async fn setstat(&mut self, id: u32, path: String, attrs: FileAttributes) -> Result<Status, Self::Error> {
+        // Windows has no Unix permissions: remember them, as a real server would apply them.
+        if let Some(m) = attrs.permissions {
+            if !IGNORE_CHMOD.load(std::sync::atomic::Ordering::SeqCst) {
+                MODES.lock().unwrap().insert(self.real(&path), m & 0o7777);
+            }
+        }
         if let Some(m) = attrs.mtime {
             let f = fs::OpenOptions::new().write(true).open(self.real(&path)).map_err(io_status)?;
             f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(m as u64)).map_err(io_status)?;

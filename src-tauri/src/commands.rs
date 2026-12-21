@@ -725,6 +725,23 @@ pub fn checksum_cancel(jobs: State<'_, Arc<crate::checksum::Checksums>>, token: 
     jobs.cancel(&token);
 }
 
+// ---- Space and permissions -----------------------------------------------------
+
+#[tauri::command]
+pub async fn provider_space(state: State<'_, AppState>, provider_id: String, path: String) -> NexusResult<Option<crate::providers::Space>> {
+    state.registry.get(&provider_id)?.space(&path).await
+}
+
+#[tauri::command]
+pub async fn unix_permissions(state: State<'_, AppState>, provider_id: String, path: String) -> NexusResult<Option<crate::providers::UnixPermissions>> {
+    state.registry.get(&provider_id)?.unix_permissions(&path).await
+}
+
+#[tauri::command]
+pub async fn set_unix_mode(state: State<'_, AppState>, provider_id: String, path: String, mode: u32) -> NexusResult<crate::providers::UnixPermissions> {
+    state.registry.get(&provider_id)?.set_unix_mode(&path, mode).await
+}
+
 // ---- Folder monitoring -------------------------------------------------------
 
 #[derive(serde::Serialize)]

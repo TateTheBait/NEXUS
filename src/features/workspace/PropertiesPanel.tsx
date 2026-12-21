@@ -6,10 +6,13 @@ import { formatBytes, formatDate } from "../../lib/format";
 import { baseName } from "../../lib/paths";
 import { typeLabel } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { isAvailable, type Capability, type Entry, type Support } from "../../types/nexus";
+import { isAvailable, usesWindowsPaths, type Capability, type Entry, type Support } from "../../types/nexus";
 import { useCapabilities, useListing, useVolumes } from "../queries";
 import { FilePreview } from "./FilePreview";
 import { ChecksumSection } from "../checksum/ChecksumSection";
+import { PermissionsSection } from "../permissions/PermissionsSection";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../lib/ipc";
 
 const CAP_LABEL: Record<Capability, string> = {
   list_directory: "Browse folders",
@@ -100,6 +103,14 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
   const listing = useListing(providerId, path);
   const caps = useCapabilities(providerId, path);
   const volumes = useVolumes();
+  // Servers report free space themselves (drives and mapped shares come from the volume list).
+  const space = useQuery({
+    queryKey: ["space", providerId, path ?? ""],
+    queryFn: () => api.providerSpace(providerId, path!),
+    enabled: !!path && !usesWindowsPaths(providerId) && !!caps.data && isAvailable(caps.data.quota_information),
+    staleTime: 30_000,
+    retry: false,
+  });
 
   if (!pane || !path) {
     return <div className="p-4 text-[12px] text-fg-3">Select a file pane to see its details.</div>;
@@ -120,6 +131,7 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
             </div>
             <EntryDetails e={selected[0]!} />
             {selected[0]!.kind === "file" && caps.data && isAvailable(caps.data.file_preview) && <div className="mt-3"><FilePreview providerId={providerId} entry={selected[0]!} /></div>}
+            {caps.data && isAvailable(caps.data.permissions) && !usesWindowsPaths(providerId) && <PermissionsSection providerId={providerId} entry={selected[0]!} />}
             {selected[0]!.kind === "file" && <ChecksumSection providerId={providerId} entry={selected[0]!} />}
           </>
         ) : selected.length > 1 ? (
@@ -136,6 +148,8 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
             <dl>
               <Row k="Location" v={<span className="font-mono text-[11px]">{path}</span>} />
               {listing.data && <Row k="Contents" v={`${listing.data.entries.length.toLocaleString()} items`} />}
+              {space.data && <Row k="Free" v={`${formatBytes(space.data.freeBytes)} of ${formatBytes(space.data.totalBytes)}`} />}
+              {space.isSuccess && space.data === null && <Row k="Free" v={<span className="text-fg-3">This server doesn't report free space.</span>} />}
             </dl>
           </>
         )}

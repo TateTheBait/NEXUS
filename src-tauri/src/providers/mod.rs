@@ -87,6 +87,25 @@ pub struct ProviderInfo {
     pub display_name: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Space {
+    pub total_bytes: u64,
+    /// Free for this account (not counting space reserved for the administrator).
+    pub free_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnixPermissions {
+    /// Permission bits only (0o7777).
+    pub mode: u32,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub user: Option<String>,
+    pub group: Option<String>,
+}
+
 #[async_trait]
 pub trait StorageProvider: Send + Sync {
     fn info(&self) -> ProviderInfo;
@@ -116,6 +135,24 @@ pub trait StorageProvider: Send + Sync {
     async fn delete(&self, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
         let _ = (paths, permanent);
         Err(self.unsupported("delete"))
+    }
+
+    /// Space on the storage holding `path`, if the storage reports it.
+    async fn space(&self, path: &str) -> NexusResult<Option<Space>> {
+        let _ = path;
+        Ok(None)
+    }
+
+    /// Unix permissions and owner of one item (servers only).
+    async fn unix_permissions(&self, path: &str) -> NexusResult<Option<UnixPermissions>> {
+        let _ = path;
+        Ok(None)
+    }
+
+    /// Change the permission bits (0o7777) of one item.
+    async fn set_unix_mode(&self, path: &str, mode: u32) -> NexusResult<UnixPermissions> {
+        let _ = (path, mode);
+        Err(self.unsupported("permissions"))
     }
 
     fn unsupported(&self, op: &str) -> NexusError {

@@ -195,13 +195,14 @@ pub fn capabilities() -> CapabilitySet {
         Capability::FileWatching => Support::managed("SFTP has no change notifications, so NEXUS re-reads an open folder every 5 seconds and refreshes it when something changed."),
         Capability::VersionHistory => Support::unsupported("SFTP has no file versions."),
         Capability::ReadFile | Capability::FilePreview => Support::managed("Previews read up to 256 KB of text, or an image of up to 20 MB, from the server."),
-        Capability::WriteFile => Support::planned("Editing server files in place is not implemented yet."),
-        Capability::Permissions => Support::planned("Viewing and changing Unix permissions is not implemented yet."),
-        Capability::SymbolicLinks => Support::planned("Links are listed but not followed or copied yet."),
-        Capability::Checksums => Support::planned("NEXUS will compute checksums by reading the file."),
-        Capability::QuotaInformation => Support::planned("Free-space reporting (statvfs@openssh.com) is not implemented yet."),
-        Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
-        Capability::MetadataModification => Support::planned("Editing timestamps and permissions is not implemented yet."),
+        Capability::WriteFile => Support::managed("Edit with an editor of your choice: NEXUS downloads the file, watches it, and uploads every save (atomically when the server allows), with a warning if the server copy changed meanwhile."),
+        Capability::Permissions => Support::managed("Properties shows the owner and Unix permissions of the selected item and can change them (chmod), if the server allows."),
+        Capability::SymbolicLinks => Support::managed("Links are listed and marked, but never followed or copied: copying a folder skips the links in it and reports them."),
+        Capability::Checksums => Support::managed("SHA-256, SHA-512, SHA-1 and MD5 in Properties, computed by reading the file from the server."),
+        Capability::QuotaInformation => Support::managed("Free space is shown in Properties when the server offers the statvfs@openssh.com extension (OpenSSH does; some others don't)."),
+        Capability::Search => Support::managed("Search by name or by text inside files, in a folder and every folder inside it; every file searched for text is read over the connection."),
+        Capability::RecursiveScan => Support::planned("Storage analysis of SFTP folders is not implemented yet; it works on this PC and SMB shares."),
+        Capability::MetadataModification => Support::managed("Unix permissions can be changed in Properties. Changing timestamps is not offered."),
         Capability::ResumableTransfers => Support::managed("An upload or download that fails part-way (e.g. the connection drops) keeps what arrived; Retry continues from there after checking it against the source."),
     })
 }
@@ -246,8 +247,54 @@ impl SftpProvider {
     }
 }
 
+fn unix_perms(md: &Metadata) -> crate::providers::UnixPermissions {
+    crate::providers::UnixPermissions { mode: md.permissions.unwrap_or(0) & 0o7777, uid: md.uid, gid: md.gid, user: md.user.clone(), group: md.group.clone() }
+}
+
 #[async_trait]
 impl StorageProvider for SftpProvider {
+    async fn space(&self, path: &str) -> NexusResult<Option<crate::providers::Space>> {
+        let path = normalize(path)?;
+        match self.0.sftp.fs_info(path.clone()).await {
+            Ok(Some(v)) => {
+                let unit = if v.fragment_size > 0 { v.fragment_size } else { v.block_size };
+                Ok(Some(crate::providers::Space { total_bytes: v.blocks.saturating_mul(unit), free_bytes: v.blocks_avail.saturating_mul(unit) }))
+            }
+            // The server doesn't offer statvfs@openssh.com.
+            Ok(None) => Ok(None),
+            Err(e) => Err(nexus(&self.0, "space", &path, e)),
+        }
+    }
+
+    async fn unix_permissions(&self, path: &str) -> NexusResult<Option<crate::providers::UnixPermissions>> {
+        let path = normalize(path)?;
+        let md = self.lstat(&path).await?.ok_or_else(|| NexusError::new(ErrorKind::NotFound, format!("\"{path}\" was not found on the server.")).op("permissions"))?;
+        Ok(md.permissions.map(|_| unix_perms(&md)))
+    }
+
+    async fn set_unix_mode(&self, path: &str, mode: u32) -> NexusResult<crate::providers::UnixPermissions> {
+        if mode > 0o7777 {
+            return Err(NexusError::new(ErrorKind::InvalidPath, "Permissions are four octal digits at most, e.g. 644 or 0755.").op("permissions"));
+        }
+        let path = normalize(path)?;
+        let md = self.lstat(&path).await?.ok_or_else(|| NexusError::new(ErrorKind::NotFound, format!("\"{path}\" was not found on the server.")).op("permissions"))?;
+        if md.is_symlink() {
+            // setstat follows links: it would change the link's target instead.
+            return Err(NexusError::new(ErrorKind::Unsupported, "This is a link; change the permissions of the item it points to instead.").op("permissions"));
+        }
+        // Keep the file-type bits; only the permission bits change. Nothing else is sent.
+        let attrs = FileAttributes { permissions: Some((md.permissions.unwrap_or(0) & !0o7777) | mode), ..FileAttributes::empty() };
+        self.0.sftp.set_metadata(path.clone(), attrs).await.map_err(|e| nexus(&self.0, "permissions", &path, e))?;
+        let after = self.lstat(&path).await?.ok_or_else(|| NexusError::new(ErrorKind::NotFound, "The item disappeared while its permissions were changed.").op("permissions"))?;
+        let p = unix_perms(&after);
+        if p.mode != mode {
+            return Err(NexusError::new(ErrorKind::Io, format!("The server kept the permissions at {:04o} instead of {:04o}.", p.mode, mode))
+                .op("permissions")
+                .hint("Some servers (for example game or hosting panels) don't allow changing permissions."));
+        }
+        Ok(p)
+    }
+
     fn info(&self) -> ProviderInfo {
         ProviderInfo { id: self.0.provider_id(), kind: ProviderKind::Sftp, display_name: self.0.name.clone() }
     }

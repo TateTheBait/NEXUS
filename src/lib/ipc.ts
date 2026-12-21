@@ -8,6 +8,7 @@ import type {
   ChecksumAlgo,
   ChecksumResult,
   CompareUpdate,
+  UnixPermissions,
   SavedSearch,
   EditorList,
   EditSession,
@@ -89,6 +90,9 @@ export const api = {
   savedSearches: () => call<SavedSearch[]>("saved_searches_list"),
   savedSearchAdd: (search: Omit<SavedSearch, "id">) => call<SavedSearch>("saved_search_add", { search }),
   savedSearchDelete: (id: number) => call<void>("saved_search_delete", { id }),
+  providerSpace: (providerId: string, path: string) => call<{ totalBytes: number; freeBytes: number } | null>("provider_space", { providerId, path }),
+  unixPermissions: (providerId: string, path: string) => call<UnixPermissions | null>("unix_permissions", { providerId, path }),
+  setUnixMode: (providerId: string, path: string, mode: number) => call<UnixPermissions>("set_unix_mode", { providerId, path, mode }),
   watchStart: (providerId: string, path: string) => call<{ id: number; mode: "notify" | "poll" | "none" }>("watch_start", { providerId, path }),
   watchStop: (id: number) => call<void>("watch_stop", { id }),
   compareStart: (leftProvider: string, leftPath: string, rightProvider: string, rightPath: string, options: { content: boolean }) =>

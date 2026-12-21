@@ -1096,7 +1096,8 @@ pub fn capabilities(format: Format) -> CapabilitySet {
         Capability::CreateDirectory | Capability::Rename | Capability::Delete | Capability::Move | Capability::WriteFile | Capability::Upload | Capability::MetadataModification => Support::unsupported(ro),
         Capability::SymbolicLinks => Support::unsupported("Link entries are never extracted."),
         Capability::ReadFile | Capability::FilePreview => Support::managed("Previews of text and images inside the archive (non-ZIP archives are unpacked to the temporary folder first)."),
-        Capability::Search | Capability::RecursiveScan => Support::planned("Search inside archives is not implemented yet."),
+        Capability::Search => Support::managed("Search by name or by text inside the archive's files (F3); files are decoded as they are searched."),
+        Capability::RecursiveScan => Support::planned("Storage analysis inside archives is not implemented yet; the archive's file list already shows every size."),
         _ => Support::unsupported("Not applicable to archives."),
     })
 }

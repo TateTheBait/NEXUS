@@ -557,3 +557,12 @@ export interface CompareUpdate {
   total: number;
   rows: CompareRow[];
 }
+
+export interface UnixPermissions {
+  /** Permission bits (0o7777). */
+  mode: number;
+  uid: number | null;
+  gid: number | null;
+  user: string | null;
+  group: string | null;
+}
