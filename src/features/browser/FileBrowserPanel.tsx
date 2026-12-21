@@ -15,7 +15,7 @@ import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
-import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer } from "./actions";
+import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane } from "./actions";
 import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
 import { useUi } from "../../stores/ui";
 import { FileList } from "./FileList";
@@ -175,6 +175,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       ws.forward(id);
     } else if (e.key === "F5") {
       refresh();
+    } else if (e.key === "F6" && selectedEntries.length > 0 && (e.shiftKey || can("move"))) {
+      // As in two-pane file managers: F6 moves to the other pane, Shift+F6 copies.
+      toOtherPane(e.shiftKey ? "copy" : "move", id, providerId, path, selectedEntries.map((x) => x.path));
     } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
       setPathFocus((n) => n + 1);
     } else if (e.ctrlKey && e.key.toLowerCase() === "f") {

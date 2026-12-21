@@ -82,11 +82,13 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
     ...(folder && clip ? [{ label: "Paste into folder", onSelect: () => pasteInto(c.providerId, folder.path) } as MenuEntry] : []),
     {
       label: "Copy to other pane",
+      shortcut: "Shift+F6",
       onSelect: () => transferTarget && startTransfer("copy", c.providerId, paths, transferTarget.providerId, transferTarget.path),
       disabled: why(!!transferTarget, !other ? "Open a second pane first." : sameFolder ? "The other pane shows this same folder." : notHere),
     },
     {
       label: "Move to other pane",
+      shortcut: "F6",
       onSelect: () => transferTarget && startTransfer("move", c.providerId, paths, transferTarget.providerId, transferTarget.path),
       disabled: why(!!transferTarget && c.can("move"), !other ? "Open a second pane first." : sameFolder ? "The other pane shows this same folder." : notHere),
     },

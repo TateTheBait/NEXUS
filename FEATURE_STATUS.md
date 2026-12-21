@@ -29,7 +29,7 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Delete to Recycle Bin (Del) | ✅ | Verified: file appears in Recycle Bin with original location. |
 | Permanent delete (Shift+Del), confirmation with Cancel focused | ✅ | |
 | Refuse non-permanent delete where no Recycle Bin exists | 🟡 | Unit-tested; no Recycle-Bin-less volume used on screen. |
-| Copy/move via context menu (to other pane) and Ctrl+C/X/V | ✅ | Bytes verified identical; no partial files left. |
+| Copy/move via context menu (to other pane), F6 (move) / Shift+F6 (copy) to the other pane, and Ctrl+C/X/V | ✅ | F6 keys not yet pressed on screen. Bytes verified identical; no partial files left. |
 | Conflict dialog: skip / replace / keep both / cancel, apply to remaining | ✅ | "Keep both" verified (`notes (2).txt`). |
 | Same-volume move (rename) | ✅ | |
 | Cross-volume move: copy → verify → delete source | 🟡 | Unit-tested only. |

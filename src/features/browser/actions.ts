@@ -36,6 +36,18 @@ export function panePath(paneId: string | null): { providerId: string; path: str
   return p && path ? { providerId: p.providerId, path } : null;
 }
 
+/** Copy or move the selection into the folder shown in the other pane (F6 / Shift+F6). */
+export function toOtherPane(kind: TransferKind, paneId: string, providerId: string, path: string, paths: string[]) {
+  const target = panePath(otherPaneId(paneId));
+  if (!target) {
+    toast({ tone: "info", title: "Open a second pane first", body: "Dual pane (title bar) or a new tab gives this pane a target." });
+  } else if (target.providerId === providerId && samePath(target.path, path)) {
+    toast({ tone: "info", title: "The other pane shows this same folder" });
+  } else if (paths.length > 0) {
+    startTransfer(kind, providerId, paths, target.providerId, target.path);
+  }
+}
+
 export async function newFolder(paneId: string, providerId: string, parent: string) {
   const name = await promptDialog({ title: "New folder", label: "Folder name", initial: "New folder", confirmLabel: "Create", validate: validateName });
   if (name == null) return;

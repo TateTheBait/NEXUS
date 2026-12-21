@@ -27,8 +27,8 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
    confirm dialogs, conflict dialog, transfer queue panel, drag & drop between panes.
 5. Bookmarks sidebar replacing Quick access (SQLite, removable defaults, any provider).
 
-Status: 1–5 implemented; all verified on screen except drag-and-drop. F6 "to other pane" is
-not implemented (the context menu covers it).
+Status: 1–5 implemented; all verified on screen except drag-and-drop. F5 stays Refresh (as in
+Explorer); F6 moves the selection to the other pane and Shift+F6 copies it.
 
 ## Next
 - Phase 4 remainder: verify password prompt and Credential Manager by hand; test against a real
