@@ -1,3 +1,4 @@
+import { LayoutsMenu } from "./features/workspace/LayoutsMenu";
 import { QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Square, Sun, Shapes } from "lucide-react";
@@ -78,6 +79,7 @@ function TopBar() {
           <PanelRight size={14} />
         </IconButton>
         <TransfersButton />
+        <LayoutsMenu />
       </div>
       <div data-tauri-drag-region className="h-full flex-1" />
       <div className="flex items-center gap-0.5" role="toolbar" aria-label="View">

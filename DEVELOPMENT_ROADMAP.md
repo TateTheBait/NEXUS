@@ -7,8 +7,8 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 
 | # | Phase (master §20) | Status | Notes |
 |---|---|---|---|
-| 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks) done. Layouts/history in SQLite outstanding. |
-| 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts, accent colors, settings UI outstanding. |
+| 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks, connections, transfer history, named layouts) done. |
+| 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts done. Accent colors, settings UI outstanding. |
 | 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews (text, code, JSON, images), grid view with thumbnails and Windows icons done. PDF, video and audio previews done (on-screen check pending). |
 | 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
@@ -34,7 +34,6 @@ not implemented (the context menu covers it).
 - Phase 4 remainder: verify password prompt and Credential Manager by hand; test against a real
   OpenSSH server / NAS; SSH agent; SMB against a NAS or second PC.
 - Real-mouse check of drag-and-drop (local and across providers).
-- Phase 1 remainder: layouts and transfer history in SQLite.
 - Phase 3 remainder: previews (image/text/markdown/JSON/PDF), list & grid views, checksums.
 - Phase 7 remainder: encrypted archives (password prompt, never stored in plain text); multi-part RAR.
 - Real-mouse check of tab drag-out / drag-back between windows.

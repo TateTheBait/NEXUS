@@ -2,6 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  HistoryEntry,
+  SavedLayout,
   SearchKind,
   SearchUpdate,
   FilePreviewData,
@@ -53,6 +55,12 @@ export const api = {
   systemIcon: (providerId: string, path: string, isDir: boolean, size: number) => call<ArrayBuffer>("system_icon", { providerId, path, isDir, size }),
   /** Raw bytes of an image file, for thumbnails. */
   readImage: (providerId: string, path: string) => call<ArrayBuffer>("read_image", { providerId, path }),
+  transferHistory: (limit?: number) => call<HistoryEntry[]>("transfer_history", { limit }),
+  transferHistoryClear: (id?: number) => call<number>("transfer_history_clear", { id }),
+  layoutsList: () => call<SavedLayout[]>("layouts_list"),
+  layoutGet: (name: string) => call<string>("layout_get", { name }),
+  layoutSave: (name: string, data: string) => call<SavedLayout>("layout_save", { name, data }),
+  layoutDelete: (name: string) => call<void>("layout_delete", { name }),
   searchStart: (providerId: string, path: string, options: { query: string; matchCase: boolean; kind: SearchKind; limit?: number }) =>
     call<number>("search_start", { providerId, path, options }),
   searchUpdate: (id: number, from: number) => call<SearchUpdate>("search_update", { id, from }),

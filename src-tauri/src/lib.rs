@@ -62,7 +62,15 @@ pub fn run() {
             app.manage(sftp.clone());
 
             let handle = app.handle().clone();
+            // Finished jobs go to the transfer history. Job ids restart each run, so the key includes the run.
+            let history = app.state::<Arc<db::Store>>().inner().clone();
+            let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
             let emitter: transfer::Emitter = Arc::new(move |snap| {
+                if snap.status.is_finished() {
+                    if let Err(e) = history.record_transfer(&format!("{run}-{}", snap.id), snap) {
+                        eprintln!("NEXUS: transfer history not saved: {}", e.message);
+                    }
+                }
                 let _ = handle.emit("transfer://update", snap);
             });
             let resolver: transfer::Resolver = Arc::new(move |id: &str| -> error::NexusResult<Arc<dyn transfer::vfs::Vfs>> {
@@ -129,6 +137,12 @@ pub fn run() {
             commands::transfer_retry,
             commands::transfer_clear_finished,
             commands::bookmarks_list,
+            commands::transfer_history,
+            commands::transfer_history_clear,
+            commands::layouts_list,
+            commands::layout_get,
+            commands::layout_save,
+            commands::layout_delete,
             commands::bookmark_add,
             commands::bookmark_remove,
             commands::bookmark_rename,

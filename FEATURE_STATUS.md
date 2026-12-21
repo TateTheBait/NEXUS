@@ -35,7 +35,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Transfers toolbar button with active count; completion toasts; listing refresh | ✅ | |
 | Drag-and-drop between panes (Explorer rules; Ctrl = copy, Shift = move) | 🟡 | Not verified (automation couldn't drive native drag). |
 | Context menus (rows and background), capability-gated with reasons | ✅ | |
-| Resumable transfers, checksums, persistent transfer history | ⬜ | Planned. |
+| Transfer history kept across restarts (newest 500, in SQLite): what, where, result, files/bytes, size-checked count, first 20 problems; open destination, remove one, clear all (confirmed) | ✅ | Unit-tested (update by job, pruning, clearing). History tab seen on screen (empty state). |
+| Resumable transfers, checksums | ⬜ | Planned. |
 
 ## Bookmarks (replaces Quick access)
 
@@ -76,7 +77,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 
 | Feature | Status |
 |---|---|
-| SQLite for layouts/workspaces/history (store exists; settings + bookmarks use it) | 🟡 |
+| SQLite for settings, bookmarks, connections, known hosts, transfer history and named layouts | ✅ | The working layout itself is still autosaved in the webview store for instant start-up. |
+| Named layouts: save the current tabs and panes under a name, open or delete them from the title bar | 🟡 | Unit-tested storage; menu seen on screen. Saving from the menu not yet confirmed on screen. |
 | Storage analyzer (scan, treemap, largest files, file types, duplicates) | ✅ | Unit-tested (7 Rust tests incl. junction loop, true duplicates, delete/rename upkeep). Verified on screen: map, largest files and types on a 926k-file scan; duplicate search on a test folder. Scans survive moving the tab to another window and are freed when the tab closes; restored tabs only attach to a scan of their own folder. |
 | Acting on analysis results: right-click any item in the map, the list beside it, Largest files or Duplicates → open in new tab / current pane / analyze sub-folder / open file / Explorer / copy path / rename / Recycle Bin / delete permanently; hover buttons (new tab, Explorer, delete); F2 and Del on a focused row; clicking a file type lists its largest files. Deletes and renames update the analysis (totals, map, lists, duplicate sets) without a rescan. | ✅ | Verified on screen: menus on list rows and treemap cells, open in new tab, Recycle Bin from the menu and from a duplicate row, with totals and duplicate sets updating. Rename from the analyzer is unit-tested (backend) but not yet seen on screen. |
 | File previews in Properties (text, code, JSON pretty-printed, Markdown as text, images incl. SVG) for this PC, shares, SFTP and inside archives; bounded reads (256 KB text, 20 MB images), binary files detected | 🟡 | Code preview verified on screen; images and other providers unit-tested / not yet seen. Office previews not implemented. |

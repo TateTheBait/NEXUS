@@ -157,6 +157,39 @@ pub fn transfer_clear_finished(transfers: State<'_, TransferManager>) {
 
 use crate::db::{Bookmark, Store};
 
+type StoreState<'a> = State<'a, std::sync::Arc<Store>>;
+
+#[tauri::command]
+pub fn transfer_history(store: StoreState<'_>, limit: Option<u32>) -> NexusResult<Vec<crate::db::HistoryEntry>> {
+    store.transfer_history(limit.unwrap_or(200).min(500))
+}
+
+/// Remove one history entry, or all of them when `id` is missing.
+#[tauri::command]
+pub fn transfer_history_clear(store: StoreState<'_>, id: Option<i64>) -> NexusResult<usize> {
+    store.clear_transfer_history(id)
+}
+
+#[tauri::command]
+pub fn layouts_list(store: StoreState<'_>) -> NexusResult<Vec<crate::db::SavedLayout>> {
+    store.list_layouts()
+}
+
+#[tauri::command]
+pub fn layout_get(store: StoreState<'_>, name: String) -> NexusResult<String> {
+    store.get_layout(&name)
+}
+
+#[tauri::command]
+pub fn layout_save(store: StoreState<'_>, name: String, data: String) -> NexusResult<crate::db::SavedLayout> {
+    store.save_layout(&name, &data)
+}
+
+#[tauri::command]
+pub fn layout_delete(store: StoreState<'_>, name: String) -> NexusResult<()> {
+    store.delete_layout(&name)
+}
+
 /// Built-in default bookmarks: (default id, label, path). Only folders that exist.
 pub fn default_bookmarks() -> Vec<(String, String, String)> {
     known_folders().into_iter().map(|f| (f.id.to_string(), f.label.to_string(), f.path)).collect()

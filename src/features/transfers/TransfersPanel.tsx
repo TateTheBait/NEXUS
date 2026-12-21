@@ -1,6 +1,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Copy, FileArchive, Loader2, Pause, Play, RotateCcw, ShieldCheck, X, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
+import { TransferHistory } from "./TransferHistory";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { api } from "../../lib/ipc";
@@ -9,7 +10,7 @@ import { useTransfers } from "../../stores/transfers";
 import { toastError } from "../../stores/ui";
 import { isFinished, type JobStatus, type TransferJob } from "../../types/nexus";
 
-const STATUS: Record<JobStatus, { label: string; cls: string; Icon: typeof Clock }> = {
+export const STATUS: Record<JobStatus, { label: string; cls: string; Icon: typeof Clock }> = {
   queued: { label: "Queued", cls: "text-fg-3", Icon: Clock },
   planning: { label: "Preparing", cls: "text-network", Icon: Loader2 },
   running: { label: "Transferring", cls: "text-network", Icon: Loader2 },
@@ -134,9 +135,30 @@ export function TransfersPanel(_: IDockviewPanelProps) {
   const jobMap = useTransfers((s) => s.jobs);
   const jobs = useMemo(() => Object.values(jobMap).sort((a, b) => b.id - a.id), [jobMap]);
   const anyFinished = jobs.some((j) => isFinished(j.status));
+  const finishedCount = jobs.filter((j) => isFinished(j.status)).length;
+  const [tab, setTab] = useState<"now" | "history">("now");
+  const tabBtn = (t: "now" | "history", label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === t}
+      className={`h-full border-b-2 px-1 ${tab === t ? "border-accent text-fg-1" : "border-transparent hover:text-fg-1"}`}
+      onClick={() => setTab(t)}
+    >
+      {label}
+    </button>
+  );
   return (
     <div className="flex h-full flex-col bg-bg-1 text-[12px]">
-      <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-bg-2 px-3 text-[11px] text-fg-3">
+      <div role="tablist" className="flex h-7 shrink-0 items-center gap-3 border-b border-line bg-bg-2 px-3 text-[11px] text-fg-3">
+        {tabBtn("now", "This session")}
+        {tabBtn("history", "History")}
+      </div>
+      {tab === "history" ? (
+        <TransferHistory refreshKey={finishedCount} />
+      ) : (
+      <>
+      <div className="flex h-7 shrink-0 items-center justify-between border-b border-line px-3 text-[11px] text-fg-3">
         <span>
           {jobs.filter((j) => !isFinished(j.status)).length} active · {jobs.length} total (this session)
         </span>
@@ -162,6 +184,8 @@ export function TransfersPanel(_: IDockviewPanelProps) {
             <JobRow key={j.id} j={j} />
           ))}
         </ul>
+      )}
+      </>
       )}
     </div>
   );

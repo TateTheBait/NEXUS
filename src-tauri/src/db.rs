@@ -8,7 +8,11 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
+/// Transfer history keeps this many most recent jobs.
+const HISTORY_KEEP: i64 = 500;
+/// Per-file problems stored with each history entry (the rest are counted).
+const HISTORY_ISSUES: usize = 20;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -27,6 +31,46 @@ pub struct Bookmark {
     pub position: i64,
     /// Identifier of the built-in default this came from (e.g. "downloads"), if any.
     pub default_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryIssue {
+    pub path: String,
+    pub message: String,
+    pub warning: bool,
+}
+
+/// A finished transfer as kept in history.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub id: i64,
+    pub kind: String,
+    pub provider_id: String,
+    pub sources: Vec<String>,
+    pub destination_provider_id: String,
+    pub destination: String,
+    pub status: String,
+    pub total_bytes: i64,
+    pub done_bytes: i64,
+    pub total_files: i64,
+    pub done_files: i64,
+    pub verified_files: i64,
+    pub skipped_files: i64,
+    pub error_count: i64,
+    /// The first few per-file errors and warnings.
+    pub issues: Vec<HistoryIssue>,
+    pub message: Option<String>,
+    pub created_at: i64,
+    pub finished_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLayout {
+    pub name: String,
+    pub updated_at: i64,
 }
 
 fn db_err(e: rusqlite::Error) -> NexusError {
@@ -107,8 +151,176 @@ impl Store {
             )
             .map_err(db_err)?;
         }
+        if version < 3 {
+            // Paths and provider ids only; never credentials.
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS transfer_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_key TEXT NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    sources TEXT NOT NULL,
+                    destination_provider_id TEXT NOT NULL,
+                    destination TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    total_bytes INTEGER NOT NULL,
+                    done_bytes INTEGER NOT NULL,
+                    total_files INTEGER NOT NULL,
+                    done_files INTEGER NOT NULL,
+                    verified_files INTEGER NOT NULL,
+                    skipped_files INTEGER NOT NULL,
+                    error_count INTEGER NOT NULL,
+                    issues TEXT NOT NULL,
+                    message TEXT,
+                    created_at INTEGER NOT NULL,
+                    finished_at INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS transfer_history_finished ON transfer_history (finished_at);
+                 CREATE TABLE IF NOT EXISTS layouts (
+                    name TEXT PRIMARY KEY COLLATE NOCASE,
+                    data TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                 );",
+            )
+            .map_err(db_err)?;
+        }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(db_err)?;
         Ok(Self { conn: Mutex::new(conn), persistent })
+    }
+
+    /// Record a finished transfer. Called again for the same job (same run key), it updates the entry.
+    pub fn record_transfer(&self, run_key: &str, j: &crate::transfer::JobSnapshot) -> NexusResult<()> {
+        let issues: Vec<HistoryIssue> = j
+            .errors
+            .iter()
+            .map(|i| HistoryIssue { path: i.path.clone(), message: i.message.clone(), warning: false })
+            .chain(j.warnings.iter().map(|i| HistoryIssue { path: i.path.clone(), message: i.message.clone(), warning: true }))
+            .take(HISTORY_ISSUES)
+            .collect();
+        let enum_str = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO transfer_history (run_key, kind, provider_id, sources, destination_provider_id, destination, status, total_bytes, done_bytes,
+                total_files, done_files, verified_files, skipped_files, error_count, issues, message, created_at, finished_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+             ON CONFLICT(run_key) DO UPDATE SET status = excluded.status, done_bytes = excluded.done_bytes, done_files = excluded.done_files,
+                verified_files = excluded.verified_files, skipped_files = excluded.skipped_files, error_count = excluded.error_count,
+                issues = excluded.issues, message = excluded.message, finished_at = excluded.finished_at",
+            params![
+                run_key,
+                enum_str(serde_json::to_value(j.kind).unwrap_or_default()),
+                j.provider_id,
+                serde_json::to_string(&j.sources).unwrap_or_default(),
+                j.destination_provider_id,
+                j.destination,
+                enum_str(serde_json::to_value(j.status).unwrap_or_default()),
+                j.total_bytes as i64,
+                j.done_bytes as i64,
+                j.total_files as i64,
+                j.done_files as i64,
+                j.verified_files as i64,
+                j.skipped_files as i64,
+                j.errors.len() as i64,
+                serde_json::to_string(&issues).unwrap_or_default(),
+                j.message,
+                j.created_at,
+                j.finished_at.unwrap_or_else(now_ms),
+            ],
+        )
+        .map_err(db_err)?;
+        c.execute(
+            "DELETE FROM transfer_history WHERE id NOT IN (SELECT id FROM transfer_history ORDER BY finished_at DESC, id DESC LIMIT ?1)",
+            params![HISTORY_KEEP],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Finished transfers, newest first.
+    pub fn transfer_history(&self, limit: u32) -> NexusResult<Vec<HistoryEntry>> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare(
+                "SELECT id, kind, provider_id, sources, destination_provider_id, destination, status, total_bytes, done_bytes, total_files, done_files,
+                    verified_files, skipped_files, error_count, issues, message, created_at, finished_at
+                 FROM transfer_history ORDER BY finished_at DESC, id DESC LIMIT ?1",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![limit], |r| {
+                Ok(HistoryEntry {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    provider_id: r.get(2)?,
+                    sources: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                    destination_provider_id: r.get(4)?,
+                    destination: r.get(5)?,
+                    status: r.get(6)?,
+                    total_bytes: r.get(7)?,
+                    done_bytes: r.get(8)?,
+                    total_files: r.get(9)?,
+                    done_files: r.get(10)?,
+                    verified_files: r.get(11)?,
+                    skipped_files: r.get(12)?,
+                    error_count: r.get(13)?,
+                    issues: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
+                    message: r.get(15)?,
+                    created_at: r.get(16)?,
+                    finished_at: r.get(17)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Remove history entries; `None` clears it all. Returns how many were removed.
+    pub fn clear_transfer_history(&self, id: Option<i64>) -> NexusResult<usize> {
+        let c = self.conn.lock().unwrap();
+        match id {
+            Some(id) => c.execute("DELETE FROM transfer_history WHERE id = ?1", params![id]),
+            None => c.execute("DELETE FROM transfer_history", []),
+        }
+        .map_err(db_err)
+    }
+
+    pub fn list_layouts(&self) -> NexusResult<Vec<SavedLayout>> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c.prepare("SELECT name, updated_at FROM layouts ORDER BY name COLLATE NOCASE").map_err(db_err)?;
+        let rows = stmt.query_map([], |r| Ok(SavedLayout { name: r.get(0)?, updated_at: r.get(1)? })).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub fn get_layout(&self, name: &str) -> NexusResult<String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT data FROM layouts WHERE name = ?1", params![name], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?
+            .ok_or_else(|| NexusError::new(ErrorKind::NotFound, format!("There is no saved layout called \"{name}\".")).op("layout"))
+    }
+
+    /// Save (or replace) a named layout. `data` is the view's own JSON description.
+    pub fn save_layout(&self, name: &str, data: &str) -> NexusResult<SavedLayout> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 60 {
+            return Err(NexusError::new(ErrorKind::InvalidPath, "A layout needs a name of up to 60 characters.").op("layout"));
+        }
+        if data.len() > 2_000_000 || serde_json::from_str::<serde_json::Value>(data).is_err() {
+            return Err(NexusError::new(ErrorKind::InvalidPath, "This layout couldn't be saved.").op("layout"));
+        }
+        let at = now_ms();
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO layouts (name, data, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(name) DO UPDATE SET name = excluded.name, data = excluded.data, updated_at = excluded.updated_at",
+            params![name, data, at],
+        )
+        .map_err(db_err)?;
+        Ok(SavedLayout { name: name.into(), updated_at: at })
+    }
+
+    pub fn delete_layout(&self, name: &str) -> NexusResult<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM layouts WHERE name = ?1", params![name]).map_err(db_err)?;
+        Ok(())
     }
 
     pub fn get_setting(&self, key: &str) -> NexusResult<Option<String>> {
@@ -470,5 +682,62 @@ mod tests {
 
         st.delete_connection(p.id).unwrap();
         assert!(st.get_connection(p.id).is_err());
+    }
+
+    #[test]
+    fn transfer_history_and_layouts() {
+        use crate::transfer::{ConflictPolicy, ItemIssue, JobSnapshot, JobStatus, TransferKind};
+        let st = Store::in_memory();
+        let mut j = JobSnapshot {
+            id: 1,
+            kind: TransferKind::Move,
+            provider_id: "local".into(),
+            sources: vec!["C:\\a.txt".into()],
+            destination_provider_id: "sftp:2".into(),
+            destination: "/home/me".into(),
+            policy: ConflictPolicy::Ask,
+            status: JobStatus::Running,
+            total_bytes: 10,
+            done_bytes: 4,
+            total_files: 1,
+            done_files: 0,
+            verified_files: 0,
+            skipped_files: 0,
+            current: None,
+            bytes_per_sec: 0.0,
+            errors: (0..30).map(|i| ItemIssue { path: format!("f{i}"), message: "Access denied".into() }).collect(),
+            warnings: vec![],
+            conflict: None,
+            message: None,
+            created_at: 1000,
+            finished_at: Some(2000),
+        };
+        st.record_transfer("run-1", &j).unwrap();
+        j.status = JobStatus::CompletedWithErrors;
+        st.record_transfer("run-1", &j).unwrap();
+        let h = st.transfer_history(50).unwrap();
+        assert_eq!(h.len(), 1, "same job updates its entry");
+        assert_eq!(h[0].status, "completed_with_errors");
+        assert_eq!(h[0].kind, "move");
+        assert_eq!(h[0].error_count, 30);
+        assert_eq!(h[0].issues.len(), HISTORY_ISSUES);
+        assert_eq!(h[0].sources, vec!["C:\\a.txt".to_string()]);
+        for k in 0..(HISTORY_KEEP + 5) {
+            j.finished_at = Some(3000 + k);
+            st.record_transfer(&format!("run-x{k}"), &j).unwrap();
+        }
+        assert_eq!(st.transfer_history(10_000).unwrap().len() as i64, HISTORY_KEEP, "old entries are pruned");
+        let newest = st.transfer_history(1).unwrap()[0].id;
+        assert_eq!(st.clear_transfer_history(Some(newest)).unwrap(), 1);
+        assert_eq!(st.clear_transfer_history(None).unwrap() as i64, HISTORY_KEEP - 1);
+
+        assert!(st.save_layout("  ", "{}").is_err());
+        assert!(st.save_layout("Work", "not json").is_err());
+        st.save_layout("Work", r#"{"a":1}"#).unwrap();
+        st.save_layout("work", r#"{"a":2}"#).unwrap();
+        assert_eq!(st.list_layouts().unwrap().len(), 1, "names are case-insensitive");
+        assert_eq!(st.get_layout("WORK").unwrap(), r#"{"a":2}"#);
+        st.delete_layout("Work").unwrap();
+        assert!(st.get_layout("Work").is_err());
     }
 }

@@ -384,3 +384,31 @@ export interface SearchUpdate {
   /** New results since the requested index. */
   hits: SearchHit[];
 }
+
+// ---- Transfer history and saved layouts ----
+
+export interface HistoryEntry {
+  id: number;
+  kind: "copy" | "move" | "compress";
+  providerId: string;
+  sources: string[];
+  destinationProviderId: string;
+  destination: string;
+  status: JobStatus;
+  totalBytes: number;
+  doneBytes: number;
+  totalFiles: number;
+  doneFiles: number;
+  verifiedFiles: number;
+  skippedFiles: number;
+  errorCount: number;
+  issues: { path: string; message: string; warning: boolean }[];
+  message: string | null;
+  createdAt: number;
+  finishedAt: number;
+}
+
+export interface SavedLayout {
+  name: string;
+  updatedAt: number;
+}

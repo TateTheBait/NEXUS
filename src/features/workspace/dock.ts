@@ -230,3 +230,33 @@ export function receiveTab(payload: TabPayload) {
   if (payload.component === "analyzer") openAnalyzer(payload.params.providerId, payload.params.path, payload.params.scanId);
   else addBrowserPane({ providerId: payload.params.providerId, path: payload.params.path });
 }
+
+/** The current arrangement as JSON for a named layout. Scan ids are dropped: they only live for one run. */
+export function snapshotLayout(): string | null {
+  if (!dockApi) return null;
+  const json = dockApi.toJSON() as unknown as { panels: Record<string, { params?: Record<string, unknown> }> };
+  for (const p of Object.values(json.panels ?? {})) {
+    if (p.params && "scanId" in p.params) delete p.params.scanId;
+  }
+  return JSON.stringify(json);
+}
+
+/** Replace the workspace with a saved arrangement. Returns false if it couldn't be applied (the old one is kept). */
+export function restoreLayout(data: string): boolean {
+  if (!dockApi) return false;
+  const before = dockApi.toJSON();
+  try {
+    const parsed = JSON.parse(data);
+    dockApi.clear();
+    const ws = useWorkspace.getState();
+    Object.keys(ws.panes).forEach((id) => ws.removePane(id));
+    dockApi.fromJSON(parsed);
+    if (dockApi.panels.length === 0) throw new Error("empty layout");
+    return true;
+  } catch (err) {
+    console.warn("Saved layout could not be applied.", err);
+    dockApi.clear();
+    dockApi.fromJSON(before);
+    return false;
+  }
+}
