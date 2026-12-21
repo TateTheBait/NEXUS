@@ -11,6 +11,7 @@
 //! The engine runs on the `Vfs` interface (see vfs.rs), so the same rules
 //! apply to every pair of providers (local, SFTP, ...).
 
+mod compress;
 pub mod vfs;
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
@@ -27,6 +28,8 @@ use tokio::sync::Semaphore;
 pub enum TransferKind {
     Copy,
     Move,
+    /// Make a ZIP archive: `destination` is the archive's full path.
+    Compress,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -215,9 +218,26 @@ impl TransferManager {
         destination: &str,
         policy: ConflictPolicy,
     ) -> NexusResult<u64> {
-        let verb = if kind == TransferKind::Move { "moved" } else { "copied" };
+        let verb = match kind {
+            TransferKind::Move => "moved",
+            TransferKind::Copy => "copied",
+            TransferKind::Compress => "compressed",
+        };
         if sources.is_empty() {
             return Err(NexusError::new(ErrorKind::InvalidPath, "Nothing was selected to transfer.").op("transfer"));
+        }
+        if kind == TransferKind::Compress {
+            if !(dst_provider == "local" || dst_provider.starts_with("smb:")) {
+                return Err(NexusError::new(ErrorKind::Unsupported, "ZIP archives can be made on this PC or an SMB share.")
+                    .op("compress")
+                    .hint("Make the archive here first, then copy it to the server."));
+            }
+            if !destination.to_ascii_lowercase().ends_with(".zip") {
+                return Err(NexusError::new(ErrorKind::InvalidPath, "The archive name must end in .zip.").op("compress"));
+            }
+            if let Some(name) = destination.rsplit(['\\', '/']).next() {
+                crate::path_safety::validate_entry_name(name).map_err(|e| e.op("compress"))?;
+            }
         }
         let src_fs = (self.inner.resolve)(src_provider).map_err(|e| e.op("transfer"))?;
         let dst_fs = (self.inner.resolve)(dst_provider).map_err(|e| e.op("transfer"))?;
@@ -476,6 +496,9 @@ impl Runner {
     }
 
     fn run(mut self) {
+        if self.kind == TransferKind::Compress {
+            return self.run_compress();
+        }
         self.mgr.update(self.id, true, |s| s.status = JobStatus::Planning);
         let steps = self.plan();
         if self.cancelled() {

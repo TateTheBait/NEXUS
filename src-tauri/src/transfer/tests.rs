@@ -250,3 +250,59 @@ fn start_works_outside_a_tokio_runtime() {
     assert_eq!(m.get(id).unwrap().status, JobStatus::Completed);
     assert!(dst.join("f.txt").exists());
 }
+
+// ---- Compress to ZIP ---------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compresses_verifies_and_never_overwrites() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("project");
+    fs::create_dir_all(src.join("sub/empty")).unwrap();
+    let data: Vec<u8> = (0..400_000u32).map(|i| (i % 251) as u8).collect();
+    fs::write(src.join("sub/data.bin"), &data).unwrap();
+    fs::write(src.join("readme.txt"), b"hi").unwrap();
+    fs::write(d.path().join("loose.txt"), b"loose").unwrap();
+    let m = mgr();
+    let zip_path = d.path().join("out.zip");
+    let id = m.start(TransferKind::Compress, "local", vec![s(&src), s(&d.path().join("loose.txt"))], "local", &s(&zip_path), ConflictPolicy::Ask).unwrap();
+    let snap = wait(&m, id).await;
+    assert_eq!(snap.status, JobStatus::Completed, "{snap:?}");
+    assert_eq!((snap.total_files, snap.done_files, snap.verified_files), (3, 3, 3));
+    assert!(!d.path().join("out.zip.nexus-partial").exists());
+    let mut z = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+    let mut got = vec![];
+    std::io::Read::read_to_end(&mut z.by_name("project/sub/data.bin").unwrap(), &mut got).unwrap();
+    assert_eq!(got, data);
+    assert!(z.by_name("project/sub/empty/").unwrap().is_dir());
+    assert!(z.by_name("loose.txt").is_ok());
+
+    // Same name again: Ask raises a conflict on the archive; Skip leaves it untouched.
+    let before = fs::read(&zip_path).unwrap();
+    let id = m.start(TransferKind::Compress, "local", vec![s(&d.path().join("loose.txt"))], "local", &s(&zip_path), ConflictPolicy::Ask).unwrap();
+    let c = wait_conflict(&m, id).await;
+    assert_eq!(c.destination, s(&zip_path));
+    m.resolve_conflict(id, ConflictAction::Skip, false).unwrap();
+    wait(&m, id).await;
+    assert_eq!(fs::read(&zip_path).unwrap(), before);
+
+    // Keep both makes "out (2).zip".
+    let id = m.start(TransferKind::Compress, "local", vec![s(&d.path().join("loose.txt"))], "local", &s(&zip_path), ConflictPolicy::KeepBoth).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    assert!(d.path().join("out (2).zip").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compress_refuses_bad_targets() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.txt"), b"a").unwrap();
+    let m = mgr();
+    let a = s(&d.path().join("a.txt"));
+    assert!(m.start(TransferKind::Compress, "local", vec![a.clone()], "local", &s(&d.path().join("a.7z")), ConflictPolicy::Ask).is_err());
+    assert!(m.start(TransferKind::Compress, "local", vec![a.clone()], "sftp:1", "/x.zip", ConflictPolicy::Ask).is_err());
+    // A folder can't be compressed into an archive inside itself.
+    assert!(m.start(TransferKind::Compress, "local", vec![s(d.path())], "local", &s(&d.path().join("self.zip")), ConflictPolicy::Ask).is_err());
+    // An unreadable source fails the job and leaves no archive.
+    let id = m.start(TransferKind::Compress, "local", vec![s(&d.path().join("missing.txt"))], "local", &s(&d.path().join("m.zip")), ConflictPolicy::Ask).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Failed);
+    assert!(!d.path().join("m.zip").exists() && !d.path().join("m.zip.nexus-partial").exists());
+}

@@ -69,7 +69,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Size check on every extracted file (stops "archive bombs"); ZIP CRC-32 check; RAR/7z/gzip/xz/zstd checksums verified by their decoders | ✅ | Unit-tested (damaged ZIP entry, inflation past declared size). |
 | Non-ZIP formats unpack once to `%TEMP%\NEXUS-archives\<process id>` after a free-space check; removed when the archive is replaced or NEXUS restarts | ✅ | Unit-tested; folders of NEXUS processes still running are never removed. |
 | Up from an archive's top folder returns to the folder that holds it | ✅ | Verified on screen. |
-| Encrypted archives, multi-part RAR, creating/editing archives, previews and search inside archives | ⬜ | Reported as unsupported with a reason. |
+| Compress to ZIP (selection menu): a transfer job with progress, pause/cancel/retry; written to `.nexus-partial`, read back and every entry's CRC-32 verified, then renamed into place; never overwrites without a decision | ✅ | Verified on screen (zipdemo → zipdemo.zip, 3/3 verified). 2 Rust tests (content, empty folders, conflict Skip / Keep both, refusing non-.zip names, SFTP destinations, archives inside the folder being compressed, unreadable sources). |
+| Encrypted archives, multi-part RAR, editing archives, previews and search inside archives | ⬜ | Reported as unsupported with a reason. |
 
 ## Later phases (not started)
 

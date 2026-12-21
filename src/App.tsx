@@ -7,7 +7,7 @@ import { Toasts } from "./components/Toasts";
 import { refreshFolder } from "./features/browser/actions";
 import { ConflictDialog } from "./features/transfers/ConflictDialog";
 import { ConnectionDialogs } from "./features/connections/ConnectionDialogs";
-import { parentOf } from "./lib/paths";
+import { baseName, parentOf } from "./lib/paths";
 import { queryClient } from "./lib/queryClient";
 import { startTransferSync, useTransfers } from "./stores/transfers";
 import { toast } from "./stores/ui";
@@ -40,8 +40,15 @@ function TransfersButton() {
 }
 
 function onTransferFinished(j: TransferJob) {
-  refreshFolder(j.destinationProviderId ?? j.providerId, j.destination);
+  refreshFolder(j.destinationProviderId ?? j.providerId, j.kind === "compress" ? (parentOf(j.destination) ?? j.destination) : j.destination);
   new Set(j.sources.map(parentOf)).forEach((p) => refreshFolder(j.providerId, p));
+  if (j.kind === "compress") {
+    const name = baseName(j.destination);
+    if (j.status === "completed") toast({ tone: "success", title: j.message ? "Nothing compressed" : `Created ${name}`, body: j.message ?? `${j.doneFiles.toLocaleString()} file${j.doneFiles === 1 ? "" : "s"}, verified.` });
+    else if (j.status === "completed_with_errors") toast({ tone: "warning", title: `Created ${name}`, body: `${j.warnings.length} item(s) were skipped. See the Transfers panel.` });
+    else if (j.status === "failed") toast({ tone: "error", title: "Compressing failed", body: j.message ?? j.errors[0]?.message ?? undefined });
+    return;
+  }
   const verb = j.kind === "move" ? "Moved" : "Copied";
   const files = `${j.doneFiles.toLocaleString()} file${j.doneFiles === 1 ? "" : "s"}`;
   if (j.status === "completed") toast({ tone: "success", title: `${verb} ${files}`, body: j.skippedFiles ? `${j.skippedFiles} skipped.` : undefined });

@@ -80,6 +80,16 @@ See ARCHITECTURE.md. Additions this phase:
   scans are now kept in the tab's parameters and freed only when the tab closes.
 - Tests: `cargo test --lib` **63 passed**, 5 ignored; vitest 25 passed; `tsc` clean; `vite build` OK.
 
+## Compress to ZIP, analyzer and history fixes (2026-12-20)
+
+- New transfer kind `compress` (`src-tauri/src/transfer/compress.rs`); destinations on this PC or SMB only
+  (the ZIP writer needs a seekable file).
+- Fixed: a tab's Back/Forward history now remembers the source (this PC, share, server, archive) of
+  each entry; before, going Back after switching sources paired a path with the wrong source (seen as a
+  restored pane showing "Not connected").
+- Fixed: analyzer queries (map, largest files, types, duplicates) ran on the main thread and froze the
+  window for seconds on a 926k-file scan in the dev build; they now run on a worker thread.
+
 ## Tests (2026-12-20, Phase 4)
 
 - Rust `cargo test --lib`: **42 passed**, 2 ignored (Recycle Bin; Credential Manager — the sandbox used

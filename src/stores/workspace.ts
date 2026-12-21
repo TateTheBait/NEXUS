@@ -7,6 +7,8 @@ import type { SortSpec } from "../lib/sort";
 export interface PaneState {
   providerId: string;
   history: string[];
+  /** Provider of each history entry (a tab can move between this PC, shares, servers and archives). */
+  providers?: string[];
   index: number;
   sort: SortSpec;
   filter: string;
@@ -50,6 +52,19 @@ interface WorkspaceStore {
 
 const MAX_HISTORY = 100;
 
+/** Per-entry providers; older saved panes have none, so every entry uses the pane's provider. */
+const providersOf = (p: PaneState) => (p.providers?.length === p.history.length ? p.providers : p.history.map(() => p.providerId));
+
+const goTo = (p: PaneState, index: number): PaneState => ({
+  ...p,
+  index,
+  providerId: providersOf(p)[index] ?? p.providerId,
+  selection: [],
+  anchor: null,
+  cursor: null,
+  filter: "",
+});
+
 export const currentPath = (p: PaneState | undefined): string | undefined => (p ? p.history[p.index] : undefined);
 
 export const useWorkspace = create<WorkspaceStore>()(
@@ -75,7 +90,7 @@ export const useWorkspace = create<WorkspaceStore>()(
               : {
                   panes: {
                     ...s.panes,
-                    [id]: { providerId, history: [path], index: 0, sort: { key: "name", dir: "asc" }, filter: "", selection: [], anchor: null, cursor: null },
+                    [id]: { providerId, history: [path], providers: [providerId], index: 0, sort: { key: "name", dir: "asc" }, filter: "", selection: [], anchor: null, cursor: null },
                   },
                 },
           ),
@@ -88,12 +103,13 @@ export const useWorkspace = create<WorkspaceStore>()(
         navigate: (id, path, providerId) =>
           update(id, (p) => {
             if (p.history[p.index] === path && (!providerId || providerId === p.providerId)) return p;
+            const pid = providerId ?? p.providerId;
             const history = [...p.history.slice(0, p.index + 1), path].slice(-MAX_HISTORY);
-            return { ...p, providerId: providerId ?? p.providerId, history, index: history.length - 1, selection: [], anchor: null, cursor: null, filter: "" };
+            const providers = [...providersOf(p).slice(0, p.index + 1), pid].slice(-MAX_HISTORY);
+            return { ...p, providerId: pid, history, providers, index: history.length - 1, selection: [], anchor: null, cursor: null, filter: "" };
           }),
-        back: (id) => update(id, (p) => (p.index > 0 ? { ...p, index: p.index - 1, selection: [], anchor: null, cursor: null, filter: "" } : p)),
-        forward: (id) =>
-          update(id, (p) => (p.index < p.history.length - 1 ? { ...p, index: p.index + 1, selection: [], anchor: null, cursor: null, filter: "" } : p)),
+        back: (id) => update(id, (p) => (p.index > 0 ? goTo(p, p.index - 1) : p)),
+        forward: (id) => update(id, (p) => (p.index < p.history.length - 1 ? goTo(p, p.index + 1) : p)),
         setSort: (id, sort) => update(id, (p) => ({ ...p, sort })),
         setFilter: (id, filter) => update(id, (p) => ({ ...p, filter })),
         setSelection: (id, sel) => update(id, (p) => ({ ...p, ...sel })),
@@ -115,7 +131,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         showHidden: s.showHidden,
         activePaneId: s.activePaneId,
         panes: Object.fromEntries(
-          Object.entries(s.panes).map(([k, p]) => [k, { ...p, selection: [], anchor: null, cursor: null, filter: "", history: [p.history[p.index]!], index: 0 }]),
+          Object.entries(s.panes).map(([k, p]) => [k, { ...p, selection: [], anchor: null, cursor: null, filter: "", history: [p.history[p.index]!], providers: [p.providerId], index: 0 }]),
         ),
       }),
     },

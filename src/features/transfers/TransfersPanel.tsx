@@ -1,5 +1,5 @@
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Copy, Loader2, Pause, Play, RotateCcw, ShieldCheck, X, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Copy, FileArchive, Loader2, Pause, Play, RotateCcw, ShieldCheck, X, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -41,7 +41,13 @@ function JobRow({ j }: { j: TransferJob }) {
   return (
     <li className="border-b border-line px-3 py-2">
       <div className="flex items-center gap-2">
-        {j.kind === "move" ? <ArrowRightLeft size={13} className="shrink-0 text-fg-2" aria-label="Move" /> : <Copy size={13} className="shrink-0 text-fg-2" aria-label="Copy" />}
+        {j.kind === "move" ? (
+          <ArrowRightLeft size={13} className="shrink-0 text-fg-2" aria-label="Move" />
+        ) : j.kind === "compress" ? (
+          <FileArchive size={13} className="shrink-0 text-fg-2" aria-label="Compress" />
+        ) : (
+          <Copy size={13} className="shrink-0 text-fg-2" aria-label="Copy" />
+        )}
         <div className="min-w-0 flex-1">
           <div className="truncate text-fg-1" title={j.sources.join("\n")}>
             {title} <span className="text-fg-3">→</span> <span className="text-fg-2">{baseName(j.destination)}</span>

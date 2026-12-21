@@ -128,7 +128,7 @@ export interface DeleteReport {
   recycled: boolean;
 }
 
-export type TransferKind = "copy" | "move";
+export type TransferKind = "copy" | "move" | "compress";
 export type ConflictPolicy = "ask" | "skip" | "replace" | "keep_both";
 export type ConflictAction = "skip" | "replace" | "keep_both" | "cancel";
 export type JobStatus =

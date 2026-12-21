@@ -75,6 +75,13 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
   Properties listed write operations as unsupported with the reason; Up returned to the containing folder. ✅
 - Not checked on screen: RAR/7z/TAR (covered by unit tests, including a real WinRAR-made RAR fixture).
 
+## Manual verification log — compress, analyzer (2026-12-20)
+- Right-click a folder → Compress to ZIP… → default name accepted → `zipdemo.zip` appeared; Transfers shows
+  Completed, 3 / 3 files, 3 size-verified; toast "Created zipdemo.zip". ✅
+- Analyzer on C:\Users\maver: 181 GB, 926,719 files. Treemap and size list rendered; File types table
+  (Other, Programs and data, Archives, Code, Images…) with counts, sizes and shares. ✅
+- Largest files and Duplicates: see FEATURE_STATUS.md for their latest on-screen state.
+
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md
 without a real integration test or on-screen verification.

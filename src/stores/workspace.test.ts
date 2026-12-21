@@ -33,6 +33,19 @@ describe("workspace pane navigation", () => {
     expect(s().panes.p!.selection).toEqual([]);
   });
 
+  it("back and forward return to the provider each entry was on", () => {
+    s().ensurePane("p", "smb:1", "\\\\nas\\share");
+    s().navigate("p", "C:\\data", "local");
+    s().navigate("p", "/", "archive:3");
+    s().back("p");
+    expect([s().panes.p!.providerId, currentPath(s().panes.p)]).toEqual(["local", "C:\\data"]);
+    s().back("p");
+    expect([s().panes.p!.providerId, currentPath(s().panes.p)]).toEqual(["smb:1", "\\\\nas\\share"]);
+    s().forward("p");
+    s().forward("p");
+    expect([s().panes.p!.providerId, currentPath(s().panes.p)]).toEqual(["archive:3", "/"]);
+  });
+
   it("does not overwrite an existing pane", () => {
     s().ensurePane("p", "local", "C:\\");
     s().navigate("p", "C:\\x");

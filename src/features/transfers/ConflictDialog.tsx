@@ -43,7 +43,7 @@ export function ConflictDialog() {
         {c.destination}
       </p>
       <div className="mb-3 grid grid-cols-2 gap-2 text-[12px]">
-        <Side label={job.kind === "move" ? "Moving" : "Copying"} size={c.sourceSize} mod={c.sourceModified} newer={cmp === 1} />
+        <Side label={job.kind === "move" ? "Moving" : job.kind === "compress" ? "New archive" : "Copying"} size={c.sourceSize} mod={c.sourceModified} newer={cmp === 1} />
         <Side label="Already there" size={c.destinationSize} mod={c.destinationModified} newer={cmp === -1} />
       </div>
       {c.sourceSize === c.destinationSize && cmp === 0 && <p className="mb-2 text-[11.5px] text-fg-2">Same size and date: these are probably the same file.</p>}

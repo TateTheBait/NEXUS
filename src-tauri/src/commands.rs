@@ -263,6 +263,14 @@ pub fn host_key_forget(sftp: State<'_, Arc<SftpManager>>, host: String, port: u1
 use crate::analyzer::{Analyzer, Category, CategoryTotal, DuplicateReport, FileItem, ScanProgress, TreeNode};
 type AnalyzerState<'a> = State<'a, std::sync::Arc<Analyzer>>;
 
+/// Work over a whole analysis (up to millions of entries) runs off the main
+/// thread, so the window stays responsive.
+async fn off_main<T: Send + 'static>(f: impl FnOnce() -> NexusResult<T> + Send + 'static) -> NexusResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| NexusError::new(ErrorKind::Internal, "The analysis query stopped unexpectedly.").with_detail(e.to_string()))?
+}
+
 /// Scan a folder. Local drives and connected SMB shares only: their paths are
 /// read directly. SMB paths are checked against the share first.
 #[tauri::command]
@@ -296,18 +304,21 @@ pub fn analyzer_close(analyzer: AnalyzerState<'_>, id: u64) {
 }
 
 #[tauri::command]
-pub fn analyzer_tree(analyzer: AnalyzerState<'_>, id: u64, node: u32, depth: u32, max_children: usize) -> NexusResult<TreeNode> {
-    analyzer.tree(id, node, depth, max_children)
+pub async fn analyzer_tree(analyzer: AnalyzerState<'_>, id: u64, node: u32, depth: u32, max_children: usize) -> NexusResult<TreeNode> {
+    let a = analyzer.inner().clone();
+    off_main(move || a.tree(id, node, depth, max_children)).await
 }
 
 #[tauri::command]
-pub fn analyzer_largest(analyzer: AnalyzerState<'_>, id: u64, limit: usize, category: Option<Category>) -> NexusResult<Vec<FileItem>> {
-    analyzer.largest_files(id, limit, category)
+pub async fn analyzer_largest(analyzer: AnalyzerState<'_>, id: u64, limit: usize, category: Option<Category>) -> NexusResult<Vec<FileItem>> {
+    let a = analyzer.inner().clone();
+    off_main(move || a.largest_files(id, limit, category)).await
 }
 
 #[tauri::command]
-pub fn analyzer_categories(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<Vec<CategoryTotal>> {
-    analyzer.categories(id)
+pub async fn analyzer_categories(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<Vec<CategoryTotal>> {
+    let a = analyzer.inner().clone();
+    off_main(move || a.categories(id)).await
 }
 
 #[tauri::command]
@@ -321,8 +332,9 @@ pub fn analyzer_duplicates_cancel(analyzer: AnalyzerState<'_>, id: u64) -> Nexus
 }
 
 #[tauri::command]
-pub fn analyzer_duplicates(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<DuplicateReport> {
-    analyzer.duplicates(id)
+pub async fn analyzer_duplicates(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<DuplicateReport> {
+    let a = analyzer.inner().clone();
+    off_main(move || a.duplicates(id)).await
 }
 
 // ---- ZIP archives ----------------------------------------------------------

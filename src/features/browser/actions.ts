@@ -1,6 +1,6 @@
 import { api } from "../../lib/ipc";
 import { validateName } from "../../lib/names";
-import { parentOf, samePath, volumeRoot } from "../../lib/paths";
+import { baseName, parentOf, samePath, volumeRoot } from "../../lib/paths";
 import { queryClient } from "../../lib/queryClient";
 import { confirmDialog, promptDialog, toast, toastError, useUi } from "../../stores/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
@@ -110,8 +110,25 @@ export async function startTransfer(kind: TransferKind, providerId: string, path
   try {
     await api.transferStart(kind, providerId, paths, destinationProviderId, destination, "ask");
   } catch (err) {
-    toastError(err, kind === "move" ? "Couldn't start the move" : "Couldn't start the copy");
+    toastError(err, kind === "move" ? "Couldn't start the move" : kind === "compress" ? "Couldn't start compressing" : "Couldn't start the copy");
   }
+}
+
+/** Ask for an archive name, then compress the items into that ZIP in `folder` (a transfer job). */
+export async function compressToZip(providerId: string, folder: string, paths: string[]) {
+  if (paths.length === 0) return;
+  const stem = paths.length === 1 ? baseName(paths[0]!).replace(/\.[^.]+$/, "") || baseName(paths[0]!) : baseName(folder) || "Archive";
+  const name = await promptDialog({
+    title: "Compress to ZIP",
+    label: "Archive name",
+    initial: `${stem}.zip`,
+    confirmLabel: "Compress",
+    selectStem: true,
+    validate: (v) => validateName(v) ?? (/\.zip$/i.test(v.trim()) ? null : "The name must end in .zip."),
+  });
+  if (name == null) return;
+  const sep = folder.endsWith("\\") ? "" : "\\";
+  await startTransfer("compress", providerId, paths, providerId, `${folder}${sep}${name.trim()}`);
 }
 
 export function copyToClipboard(mode: "copy" | "cut", providerId: string, paths: string[]) {

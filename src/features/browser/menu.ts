@@ -6,7 +6,7 @@ import { isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type
 import { addBrowserPane, openAnalyzer } from "../workspace/dock";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
-import { addBookmark, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer } from "./actions";
+import { addBookmark, compressToZip, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer } from "./actions";
 
 export interface MenuContext {
   paneId: string;
@@ -63,6 +63,11 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
     "sep",
     { label: `Cut${plural}`, shortcut: "Ctrl+X", onSelect: () => copyToClipboard("cut", c.providerId, paths), disabled: why(c.can("move"), notHere) },
     { label: `Copy${plural}`, shortcut: "Ctrl+C", onSelect: () => copyToClipboard("copy", c.providerId, paths) },
+    {
+      label: `Compress${plural} to ZIP…`,
+      onSelect: () => compressToZip(c.providerId, c.path, paths),
+      disabled: why(usesWindowsPaths(c.providerId), "ZIP archives can be made on this PC or an SMB share. Copy the items here first."),
+    },
     ...(folder && clip ? [{ label: "Paste into folder", onSelect: () => pasteInto(c.providerId, folder.path) } as MenuEntry] : []),
     {
       label: "Copy to other pane",
