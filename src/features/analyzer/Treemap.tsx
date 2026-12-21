@@ -96,11 +96,14 @@ export function Treemap({
     c.setOption(
       {
         tooltip: {
+          confine: true, // the pane clips anything outside the chart
           backgroundColor: cssColor("--bg-2"),
           borderColor: cssColor("--border-strong"),
           textStyle: { color: text, fontSize: 12 },
           formatter: (p: { data: Datum }) => {
             const d = p.data;
+            // The gaps between boxes belong to ECharts' own root, which carries none of our data.
+            if (d?.nodeId == null) return "";
             const share = root.size ? ((d.value / root.size) * 100).toFixed(1) : "0";
             const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
             return `<b>${esc(d.name)}</b><br/>${formatBytes(d.value)} · ${share}% of this folder${d.isDir ? `<br/>${d.files.toLocaleString()} files · click to open` : ""}<br/><span style="opacity:.7">Right-click for actions</span>`;

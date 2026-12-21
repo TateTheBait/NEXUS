@@ -98,3 +98,12 @@ with NEXUS's own window controls.
 - `features/connections/store`: stacked connection dialogs (editor, host key, password).
 - Server data (listings, volumes, bookmarks, capabilities) is TanStack Query.
 - Error boundaries around the workspace and dialogs contain render failures.
+
+## Browser demo (`src/demo/`)
+
+`demo.html` + `vite.demo.config.ts` build a static site that runs the unmodified interface against
+`src/demo/backend.ts`, which answers the same commands as the Rust backend (through Tauri's `mockIPC`)
+from in-memory sample files. The desktop build never includes it. Rules: a permanent bar says the data is
+simulated; real hosts are never contacted or shown as connected; typed passwords are discarded; what needs
+a PC (editors, Explorer, tab windows) is refused with a reason. A new command in `src/lib/ipc.ts` needs an
+answer there too: `backend.test.ts` fails otherwise.

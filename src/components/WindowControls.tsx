@@ -33,5 +33,5 @@ export function WindowControls() {
 
 /** The NEXUS mark (the same artwork as the app icon). */
 export function Logo({ size = 18 }: { size?: number }) {
-  return <img src="/nexus.svg" width={size} height={size} alt="" draggable={false} className="shrink-0 select-none" />;
+  return <img src={`${import.meta.env.BASE_URL}nexus.svg`} width={size} height={size} alt="" draggable={false} className="shrink-0 select-none" />;
 }

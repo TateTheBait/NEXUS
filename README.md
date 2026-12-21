@@ -43,6 +43,9 @@ npm run tauri dev
 ```
 Tests: see [TESTING.md](TESTING.md).
 
+Browser demo: the real interface on simulated sample files, with no access to your files or to real servers.
+`npm run demo` opens it; `npm run demo:build` writes a static site to `dist-demo/` that any web host can serve.
+
 Installer (NSIS, written to `src-tauri/target/release/bundle/nsis/`):
 ```powershell
 npm run tauri build -- --bundles nsis

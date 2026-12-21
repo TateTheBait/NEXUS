@@ -170,7 +170,7 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::ResumableTransfers => Support::managed("A copy that fails part-way keeps what it wrote; Retry continues from there after checking the end of it against the source."),
             Capability::Search => Support::managed("Search by name, or by text inside text and Office files, in a folder and every folder inside it (F3)."),
             Capability::RecursiveScan => Support::managed("Analyze storage: sizes of every folder and file type, largest files, with progress."),
-            Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text) and images. PDF and media previews are not implemented yet."),
+            Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text), Office files, images, PDF, video and audio."),
             Capability::FileWatching => Support::Native,
             Capability::Checksums => Support::managed("SHA-256, SHA-512, SHA-1 and MD5 in Properties, computed by reading the file; paste a published hash to compare."),
             Capability::MetadataModification => Support::managed("Read-only and hidden can be changed in Properties. Timestamps are not offered."),

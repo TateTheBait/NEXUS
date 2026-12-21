@@ -208,10 +208,10 @@ export function ComparePanel(props: IDockviewPanelProps<CompareParams>) {
           checked={allShown}
           onChange={() => setSelected(allShown ? new Set() : new Set(shown.map((r) => r.rel)))}
         />
-        <span className="flex-1">Item</span>
-        <span className="w-44 text-right">Left</span>
-        <span className="w-24 text-center">Status</span>
-        <span className="w-44">Right</span>
+        <span className="min-w-36 flex-1">Item</span>
+        <span className="w-44 min-w-0 text-right">Left</span>
+        <span className="w-24 shrink-0 text-center">Status</span>
+        <span className="w-44 min-w-0">Right</span>
       </div>
       <div ref={scrollRef} role="list" aria-label="Comparison" className="relative min-h-0 flex-1 overflow-auto">
         <div style={{ height: virt.getTotalSize(), position: "relative" }}>
@@ -227,7 +227,7 @@ export function ComparePanel(props: IDockviewPanelProps<CompareParams>) {
                 title={r.note ?? undefined}
               >
                 <input type="checkbox" aria-label={`Select ${r.rel}`} className="accent-[var(--accent)]" checked={selected.has(r.rel)} onChange={() => toggle(r.rel)} />
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-1">
+                <span className="min-w-36 flex-1 truncate font-mono text-[12px] text-fg-1" title={r.rel}>
                   {r.rel}
                   {isDir ? "/" : ""}
                 </span>
@@ -266,10 +266,11 @@ function SideLabel({ side }: { side: CompareParams["left"] }) {
 }
 
 function SideCell({ s, align, onOpen }: { s: CompareSide | null; align: "left" | "right"; onOpen: () => void }) {
-  if (!s) return <span className={`w-44 shrink-0 text-fg-3 ${align === "right" ? "text-right" : ""}`}>—</span>;
+  if (!s) return <span className={`w-44 min-w-0 text-fg-3 ${align === "right" ? "text-right" : ""}`}>—</span>;
+  const text = s.isDir ? "folder" : `${s.size != null ? formatBytes(s.size) : ""} · ${formatDate(s.modified)}`;
   return (
-    <button type="button" onDoubleClick={onOpen} title="Double-click to open its folder" className={`w-44 shrink-0 truncate text-[11.5px] text-fg-2 ${align === "right" ? "text-right" : "text-left"}`}>
-      {s.isDir ? "folder" : `${s.size != null ? formatBytes(s.size) : ""} · ${formatDate(s.modified)}`}
+    <button type="button" onDoubleClick={onOpen} title={`${text}\nDouble-click to open its folder`} className={`w-44 min-w-0 truncate text-[11.5px] text-fg-2 ${align === "right" ? "text-right" : "text-left"}`}>
+      {text}
     </button>
   );
 }

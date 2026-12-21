@@ -106,7 +106,7 @@ See ARCHITECTURE.md. Additions this phase:
 - Rust `cargo test --offline --lib`: **124 passed**, 5 ignored (same five as below). New since: folder
   comparison, monitoring, scheduled sync, SFTP permissions/free space/analysis, Windows attributes and
   access lists, 7z/TAR compression read back, SFTP two-factor questions, SSH host certificates.
-- Frontend `vitest`: **55 passed**. `tsc --noEmit` clean. Clippy: no errors; MSRV set to 1.95.
+- Frontend `vitest`: **65 passed** (10 for the browser demo). `tsc --noEmit` clean. Clippy: no errors; MSRV set to 1.95.
 
 ## Tests (2026-12-21, earlier)
 

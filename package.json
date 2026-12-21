@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit -p . && vite build",
     "preview": "vite preview",
+    "demo": "vite --config vite.demo.config.ts --open /demo.html",
+    "demo:build": "tsc --noEmit -p . && vite build --config vite.demo.config.ts",
+    "demo:preview": "vite preview --config vite.demo.config.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "tauri": "tauri"

@@ -1,0 +1,156 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { AutomationRule, CompareUpdate, ConnectionState, ConnectOutcome, DuplicateReport, Listing, SearchUpdate, TransferJob } from "../types/nexus";
+import { createBackend } from "./backend";
+import { md5 } from "./media";
+
+const HOME = "C:\\Users\\Demo";
+function setup() {
+  const events: { event: string; payload: any }[] = [];
+  const b = createBackend((event, payload) => events.push({ event, payload }), 0);
+  const call = <T = any>(cmd: string, args: object = {}) => b.invoke(cmd, args) as Promise<T>;
+  const names = async (path: string, providerId = "local") => (await call<Listing>("list_directory", { providerId, path })).entries.map((e) => e.name);
+  const job = async (id: number) => (await call<TransferJob[]>("transfer_list")).find((j) => j.id === id)!;
+  const until = async (id: number, ok: (j: TransferJob) => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      const j = await job(id);
+      if (ok(j)) return j;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error(`transfer stuck: ${JSON.stringify(await job(id))}`);
+  };
+  const done = (id: number) => until(id, (j) => j.finishedAt != null);
+  const web = async () => {
+    await call("host_key_trust", { host: "web.example", port: 22 });
+    await call("connection_connect", { id: 1 });
+  };
+  const start = (kind: string, sources: string[], destination: string, policy = "ask", to = "local", from = "local") =>
+    call<number>("transfer_start", { kind, providerId: from, sources, destinationProviderId: to, destination, policy });
+  return { b, call, names, events, job, until, done, web, start };
+}
+
+describe("browser demo backend", () => {
+  it("answers every command the interface can send", () => {
+    const { b } = setup();
+    const src = ["src/lib/ipc.ts", "src/features/workspace/dock.ts", "src/features/workspace/Workspace.tsx"].map((f) => readFileSync(f, "utf8")).join("\n");
+    const used = [...src.matchAll(/(?:call(?:<[^\n]*?>)?|invoke)\(\s*"([a-z_]+)"/g)].map((m) => m[1]!);
+    expect(used.length).toBeGreaterThan(80);
+    expect(used.filter((c) => !b.commands.includes(c))).toEqual([]);
+  });
+
+  it("copies a folder, asks about conflicts and keeps both", async () => {
+    const { names, done, until, start, call } = setup();
+    const j = await done(await start("copy", [`${HOME}\\Documents\\Invoices`], "D:\\"));
+    expect(j).toMatchObject({ status: "completed", doneFiles: 3, verifiedFiles: 3 });
+    expect(await names("D:\\Invoices")).toHaveLength(3);
+    const id = await start("copy", [`${HOME}\\Documents\\Invoices\\Invoice 1040.docx`], "D:\\Invoices");
+    await until(id, (x) => x.status === "awaiting_conflict");
+    await call("transfer_resolve_conflict", { id, action: "keep_both", applyToRemaining: false });
+    expect((await done(id)).status).toBe("completed");
+    expect(await names("D:\\Invoices")).toContain("Invoice 1040 (2).docx");
+  });
+
+  it("moves, renames, deletes, and refuses unsafe requests", async () => {
+    const { names, done, start, call } = setup();
+    await done(await start("move", ["D:\\Footage\\Exports"], "E:\\"));
+    expect(await names("D:\\Footage")).toEqual(["Harbour shoot"]);
+    expect(await names("E:\\Exports")).toHaveLength(3);
+    await expect(start("move", ["D:\\Footage"], "D:\\Footage\\Harbour shoot")).rejects.toMatchObject({ kind: "invalid_path" });
+    await expect(call("list_directory", { providerId: "local", path: "C:\\Users\\..\\Windows" })).rejects.toMatchObject({ kind: "path_traversal" });
+    await expect(call("rename_entry", { providerId: "local", path: "D:\\Footage", newName: "projects" })).rejects.toMatchObject({ kind: "already_exists" });
+    await call("rename_entry", { providerId: "local", path: "D:\\Footage", newName: "footage" });
+    expect(await names("D:\\")).toContain("footage");
+    await expect(call("delete_entries", { providerId: "local", paths: ["E:\\Exports"], permanent: false })).rejects.toMatchObject({ kind: "unsupported" });
+    await call("delete_entries", { providerId: "local", paths: ["E:\\Exports"], permanent: true });
+    expect(await names("E:\\")).not.toContain("Exports");
+  });
+
+  it("only ever connects to the sample servers", async () => {
+    const { call, web, names, events } = setup();
+    expect((await call<ConnectOutcome>("connection_connect", { id: 1 })).status).toBe("host_key_unknown");
+    await expect(names("/", "sftp:1")).rejects.toMatchObject({ kind: "not_connected" });
+    await web();
+    expect(await names("/var/www/site", "sftp:1")).toContain("index.html");
+    const real = { id: 0, protocol: "sftp", name: "Mine", host: "files.test", port: 22, username: "me", auth: "password", keyPath: null, startPath: null, rememberSecret: true };
+    const saved = await call<{ id: number }>("connection_save", { profile: real, secret: "typed-by-user" });
+    await expect(call("connection_connect", { id: saved.id, secret: "typed-by-user" })).rejects.toMatchObject({ kind: "connection_failed" });
+    expect((await call("connection_test", { profile: { ...real, id: 1 }, secret: null })).ok).toBe(false);
+    expect((await call<ConnectionState[]>("connections_list")).find((c) => c.id === saved.id)).toMatchObject({ connected: false, hasSavedSecret: false });
+    expect(JSON.stringify([events, await call("connections_list")])).not.toContain("typed-by-user");
+  });
+
+  it("asks the two-factor question", async () => {
+    const { call, events } = setup();
+    await call("host_key_trust", { host: "vault.example", port: 22 });
+    const attempt = async (answers: string[] | null) => {
+      const p = call<ConnectOutcome>("connection_connect", { id: 3 });
+      const q = events.filter((e) => e.event === "connections://prompt").at(-1)!;
+      await call("connection_prompt_answer", { requestId: q.payload.requestId, answers });
+      return p;
+    };
+    await expect(attempt(["000000"])).rejects.toMatchObject({ kind: "authentication_failed" });
+    await expect(attempt(null)).rejects.toMatchObject({ kind: "cancelled" });
+    expect((await attempt(["123456"])).status).toBe("connected");
+  });
+
+  it("compares the website with the server, then syncs it", async () => {
+    const { call, web, done } = setup();
+    await web();
+    const diffs = async () => {
+      const id = await call<number>("compare_start", { leftProvider: "local", leftPath: "D:\\Projects\\Website", rightProvider: "sftp:1", rightPath: "/var/www/site", options: { content: false } });
+      return Object.fromEntries((await call<CompareUpdate>("compare_update", { id, from: 0 })).rows.map((r) => [r.rel, r.diff]));
+    };
+    expect(await diffs()).toMatchObject({ "index.html": "left_newer", "about.html": "same", "robots.txt": "right_only", "images/hero.jpg": "left_only", "notes-not-uploaded.txt": "left_only" });
+    const rule = { id: 0, name: "Publish", enabled: true, sourceProvider: "local", sourcePath: "D:\\Projects\\Website", pattern: "", matchCase: false, minAgeMinutes: 0, action: "sync", destProvider: "sftp:1", destPath: "/var/www/site", conflict: "replace_older", intervalMinutes: 0 };
+    const saved = await call<AutomationRule>("automation_save", { rule });
+    expect(await call("automation_run", { id: saved.id })).toMatchObject({ files: 3 });
+    for (const j of await call<TransferJob[]>("transfer_list")) expect((await done(j.id)).status).toBe("completed");
+    const after = await diffs();
+    expect(Object.values(after).filter((d) => d !== "same")).toEqual(["right_only"]);
+  });
+
+  it("opens archives, needs the password, and opens what it compressed", async () => {
+    const { call, names, done, start } = setup();
+    const z = await call("archive_open", { providerId: "local", path: `${HOME}\\Downloads\\Protected files.zip` });
+    const read = () => call("preview_file", { providerId: z.providerId, path: "/budget.csv" });
+    await expect(read()).rejects.toMatchObject({ kind: "password_required" });
+    expect((await done(await start("copy", ["/budget.csv"], "D:\\", "ask", "local", z.providerId))).status).toBe("failed");
+    await expect(call("archive_unlock", { providerId: z.providerId, password: "x" })).rejects.toMatchObject({ kind: "password_required" });
+    await call("archive_unlock", { providerId: z.providerId, password: "nexus" });
+    expect((await read()).text).toContain("Camera");
+    await expect(call("delete_entries", { providerId: z.providerId, paths: ["/budget.csv"], permanent: true })).rejects.toMatchObject({ kind: "unsupported" });
+    expect((await done(await start("compress", ["D:\\Projects\\Website"], "D:\\site.7z"))).status).toBe("completed");
+    const made = await call("archive_open", { providerId: "local", path: "D:\\site.7z" });
+    expect(await names("/Website", made.providerId)).toContain("index.html");
+  });
+
+  it("searches by name and content", async () => {
+    const { call } = setup();
+    const run = async (options: object) => call<SearchUpdate>("search_update", { id: await call("search_start", { providerId: "local", path: HOME, options }), from: 0 });
+    expect((await run({ query: "*.docx", matchCase: false, kind: "all" })).total).toBe(3);
+    const c = await run({ query: "", content: "invoice", matchCase: false, kind: "all" });
+    expect(c.hits.map((h) => h.name)).toContain("todo.md");
+    expect(c.hits.every((h) => /invoice/i.test(h.snippet!))).toBe(true);
+  });
+
+  it("analyzes sizes and finds duplicates", async () => {
+    const { call } = setup();
+    const id = await call<number>("analyzer_start", { providerId: "local", path: "D:\\" });
+    const total = (await call("analyzer_tree", { id, node: 0, depth: 2, maxChildren: 60 })).size;
+    await call("analyzer_duplicates_start", { id, minSize: 1024 * 1024 });
+    const d = await call<DuplicateReport>("analyzer_duplicates", { id });
+    expect(d.groups[0]!.paths).toEqual(["D:\\Footage\\Harbour shoot\\A001.mov", "D:\\Footage\\Exports\\A001 copy.mov"]);
+    await call("analyzer_forget", { id, paths: ["D:\\Footage\\Exports"] });
+    const after = (await call("analyzer_tree", { id, node: 0, depth: 2, maxChildren: 60 })).size;
+    expect(after).toBeLessThan(total);
+    expect((await call<{ bytes: number }[]>("analyzer_categories", { id })).reduce((a, c) => a + c.bytes, 0)).toBe(after);
+    expect((await call<DuplicateReport>("analyzer_duplicates", { id })).groups.some((g) => g.paths.some((p) => p.includes("A001")))).toBe(false);
+  });
+
+  it("hashes real contents only", async () => {
+    expect(md5(new TextEncoder().encode("abc"))).toBe("900150983cd24fb0d6963f7d28e17f72");
+    expect(md5(new TextEncoder().encode("a".repeat(119)))).toBe("8a7bd0732ed6a28ce75f6dabc90e1613");
+    const { call } = setup();
+    await expect(call("checksum_file", { providerId: "local", path: "D:\\Virtual machines\\lab.vhdx", algos: ["sha256"] })).rejects.toMatchObject({ kind: "unsupported" });
+  });
+});

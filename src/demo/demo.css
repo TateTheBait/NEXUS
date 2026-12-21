@@ -1,0 +1,4 @@
+/* A web page has no window to minimize, maximize or close. */
+header [role="group"][aria-label="Window"] {
+  display: none;
+}
