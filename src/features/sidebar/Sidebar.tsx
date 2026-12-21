@@ -7,6 +7,7 @@ import type { Volume } from "../../types/nexus";
 import { useVolumes } from "../queries";
 import { BookmarksSection } from "./Bookmarks";
 import { SavedSearchesSection } from "./SavedSearches";
+import { TipsBar } from "./TipsBar";
 import { ConnectionsSection } from "../connections/ConnectionsSection";
 import { openLocation } from "../workspace/dock";
 
@@ -144,7 +145,7 @@ export function Sidebar() {
 
       <ConnectionsSection />
 
-      <div className="mt-auto px-3 pt-2 text-[10.5px] leading-snug text-fg-3">Ctrl+click or middle-click opens in a new tab. Right-click a bookmark to rename, reorder or remove it.</div>
+      <TipsBar />
     </aside>
   );
 }
