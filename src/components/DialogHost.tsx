@@ -64,12 +64,15 @@ function PromptBody({ d, close }: { d: Extract<DialogSpec, { kind: "prompt" }>; 
         submit();
       }}
     >
+      {d.note && <p className="mb-2 text-fg-2">{d.note}</p>}
       <label className="mb-1 block text-fg-2" htmlFor="nexus-prompt">
         {d.label}
       </label>
       <input
         id="nexus-prompt"
         ref={ref}
+        type={d.secret ? "password" : "text"}
+        autoComplete={d.secret ? "off" : undefined}
         spellCheck={false}
         aria-invalid={!!(touched && error)}
         aria-describedby="nexus-prompt-error"

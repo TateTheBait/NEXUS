@@ -55,7 +55,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export const api = {
-  archiveOpen: (providerId: string, path: string) => call<ArchiveInfo>("archive_open", { providerId, path }),
+  archiveOpen: (providerId: string, path: string, password?: string) => call<ArchiveInfo>("archive_open", { providerId, path, password }),
+  archiveUnlock: (providerId: string, password: string) => call<ArchiveInfo>("archive_unlock", { providerId, password }),
+  archiveLock: (providerId: string) => call<ArchiveInfo>("archive_lock", { providerId }),
   archivesList: () => call<ArchiveInfo[]>("archives_list"),
   previewFile: (providerId: string, path: string, sheet?: string) => call<FilePreviewData>("preview_file", { providerId, path, sheet }),
   /** PNG bytes of the Windows icon (empty when there is none). */

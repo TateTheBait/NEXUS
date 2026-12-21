@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { lockArchive, openProtectedArchive, unlockArchive } from "./archivePassword";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, FolderSearch, LayoutGrid, List, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, FolderSearch, LayoutGrid, List, Loader2, Lock, LockOpen, PieChart, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -8,7 +9,7 @@ import { api } from "../../lib/ipc";
 import { baseName, parentOf, samePath } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, usesWindowsPaths, type ArchiveInfo, type Capability, type Entry, type NexusError } from "../../types/nexus";
 import { openAnalyzer, openSearch } from "../workspace/dock";
 import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
@@ -93,7 +94,15 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
     if (isOpenableArchive(providerId, e)) {
       setOpening(true);
       try {
-        const info = await api.archiveOpen(providerId, e.path);
+        let info: ArchiveInfo | null;
+        try {
+          info = await api.archiveOpen(providerId, e.path);
+        } catch (first) {
+          if ((first as NexusError).kind !== "password_required") throw first;
+          setOpening(false);
+          info = await openProtectedArchive(providerId, e.path, e.name, first as NexusError);
+          if (!info) return;
+        }
         await qc.invalidateQueries({ queryKey: qk.archives });
         // Reopening shows the archive's current contents.
         qc.removeQueries({ queryKey: ["listing", info.providerId] });
@@ -265,6 +274,16 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
             {archive.compressedSize != null && ` (${formatBytes(archive.compressedSize)} compressed)`}. Copy or drag items out to extract them
             {archive.unpacksToTemp ? "; the first extraction unpacks the archive to a temporary folder." : "; each file is checked against the archive's CRC-32."}
           </span>
+          {archive.encryptedFiles > 0 &&
+            (archive.passwordSet ? (
+              <button type="button" className="flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-fg-2 hover:bg-bg-3 hover:text-fg-1" title="Forget the password; protected files can't be read until it's entered again" onClick={() => lockArchive(archive)}>
+                <LockOpen size={12} aria-hidden /> Unlocked · Forget password
+              </button>
+            ) : (
+              <button type="button" className="flex shrink-0 items-center gap-1 rounded-[3px] border border-line-strong px-1.5 py-0.5 text-fg-1 hover:bg-bg-3" onClick={() => unlockArchive(archive)}>
+                <Lock size={12} aria-hidden /> {archive.encryptedFiles.toLocaleString()} protected · Enter password
+              </button>
+            ))}
           {archive.skippedCount > 0 && (
             <span className="shrink-0 text-warning" title={archive.skipped.join("\n")}>
               {archive.skippedCount} unsafe {archive.skippedCount === 1 ? "entry" : "entries"} hidden

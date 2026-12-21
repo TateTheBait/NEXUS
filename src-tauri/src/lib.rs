@@ -170,6 +170,8 @@ pub fn run() {
             commands::edit_resolve,
             commands::edit_close,
             commands::transfer_history_clear,
+            commands::archive_unlock,
+            commands::archive_lock,
             commands::checksum_file,
             commands::checksum_cancel,
             commands::app_info,

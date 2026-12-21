@@ -28,6 +28,10 @@ export interface PromptSpec {
   confirmLabel: string;
   /** Select the name without its extension, like Explorer. */
   selectStem?: boolean;
+  /** A password: shown masked, never autofilled or spell-checked. */
+  secret?: boolean;
+  /** A line above the field (e.g. why it's asked again). */
+  note?: string;
   validate?: (v: string) => string | null;
   resolve: (v: string | null) => void;
 }

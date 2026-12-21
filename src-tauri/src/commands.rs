@@ -554,8 +554,22 @@ pub async fn analyzer_duplicates(analyzer: AnalyzerState<'_>, id: u64) -> NexusR
 // ---- ZIP archives ----------------------------------------------------------
 
 #[tauri::command]
-pub async fn archive_open(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>, provider_id: String, path: String) -> NexusResult<crate::archive::ArchiveInfo> {
-    archives.open(&provider_id, &path).await
+pub async fn archive_open(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>, provider_id: String, path: String, password: Option<String>) -> NexusResult<crate::archive::ArchiveInfo> {
+    archives.open(&provider_id, &path, password.filter(|p| !p.is_empty()).map(zeroize::Zeroizing::new)).await
+}
+
+/// Enter the password of an open archive. It's checked against one of its
+/// encrypted files and kept in memory until the archive closes.
+#[tauri::command]
+pub async fn archive_unlock(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>, provider_id: String, password: String) -> NexusResult<crate::archive::ArchiveInfo> {
+    let a = archives.inner().clone();
+    let password = zeroize::Zeroizing::new(password);
+    off_main(move || a.unlock(&provider_id, password)).await
+}
+
+#[tauri::command]
+pub fn archive_lock(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>, provider_id: String) -> NexusResult<crate::archive::ArchiveInfo> {
+    archives.lock(&provider_id)
 }
 
 #[tauri::command]

@@ -37,7 +37,7 @@ async fn browse_listing_and_metadata() {
     let z = d.path().join("photos.zip");
     make_zip(&z, &[("top.txt", b"hello", false), ("a/b/deep.bin", &big(), true), ("empty/", b"", false)]);
     let (m, reg) = manager();
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     assert_eq!(info.name, "photos.zip");
     assert_eq!((info.files, info.total_size, info.skipped_count), (2, 5 + 300_000, 0));
     assert!(info.compressed_size.unwrap() < info.total_size);
@@ -56,7 +56,7 @@ async fn browse_listing_and_metadata() {
     // Read-only.
     assert_eq!(p.create_dir("/", "x").await.unwrap_err().kind, ErrorKind::Unsupported);
     // Opening again reuses the same provider.
-    assert_eq!(m.open("local", &z.to_string_lossy()).await.unwrap().provider_id, info.provider_id);
+    assert_eq!(m.open("local", &z.to_string_lossy(), None).await.unwrap().provider_id, info.provider_id);
 }
 
 #[tokio::test]
@@ -76,7 +76,7 @@ async fn unsafe_names_are_never_exposed() {
         ],
     );
     let (m, reg) = manager();
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     assert_eq!(info.files, 1);
     assert_eq!(info.skipped_count, 6, "{:?}", info.skipped);
     let p = reg.get(&info.provider_id).unwrap();
@@ -94,7 +94,7 @@ async fn extract_through_the_transfer_queue() {
     make_zip(&z, &[("folder/x.bin", &data, true), ("folder/sub/y.txt", b"why", false), ("folder/empty/", b"", false)]);
     let (m, _) = manager();
     let m = Arc::new(m);
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     let out = d.path().join("out");
     fs::create_dir(&out).unwrap();
     let m2 = m.clone();
@@ -143,7 +143,7 @@ async fn damaged_entries_fail_their_check() {
     bytes[at] ^= 0x55;
     fs::write(&z, &bytes).unwrap();
     let (m, _) = manager();
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     let fs_ = m.vfs(&info.provider_id).unwrap();
     let mut out = vec![];
     let err = fs_.open_read("/plain.txt").unwrap().read_to_end(&mut out).unwrap_err();
@@ -164,13 +164,13 @@ async fn changed_archive_is_not_read() {
     let z = d.path().join("changing.zip");
     make_zip(&z, &[("a.txt", b"one", false)]);
     let (m, _) = manager();
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     std::thread::sleep(Duration::from_millis(20));
     make_zip(&z, &[("a.txt", b"two!", false), ("b.txt", b"more", false)]);
     let err = m.vfs(&info.provider_id).unwrap().open_read("/a.txt").err().unwrap();
     assert!(err.to_string().contains("changed"), "{err}");
     // Opening again picks up the new contents.
-    let again = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let again = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     assert_eq!(again.files, 2);
 }
 
@@ -180,8 +180,8 @@ async fn not_a_zip() {
     let z = d.path().join("fake.zip");
     fs::write(&z, b"this is not a zip").unwrap();
     let (m, _) = manager();
-    assert_eq!(m.open("local", &z.to_string_lossy()).await.unwrap_err().kind, ErrorKind::Unsupported);
-    assert_eq!(m.open("sftp:1", "/x.zip").await.unwrap_err().kind, ErrorKind::Unsupported);
+    assert_eq!(m.open("local", &z.to_string_lossy(), None).await.unwrap_err().kind, ErrorKind::Unsupported);
+    assert_eq!(m.open("sftp:1", "/x.zip", None).await.unwrap_err().kind, ErrorKind::Unsupported);
 }
 
 // ---- Other formats -------------------------------------------------------------
@@ -238,7 +238,7 @@ async fn tar_gz_lists_safely_and_extracts() {
     enc.finish().unwrap();
     let (m, reg) = manager();
     let m = Arc::new(m);
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     assert_eq!((info.format.as_str(), info.files, info.skipped_count, info.unpacks_to_temp), ("TAR.GZ", 2, 2, true), "{:?}", info.skipped);
     assert_eq!(info.compressed_size, None);
     let p = reg.get(&info.provider_id).unwrap();
@@ -274,7 +274,7 @@ async fn plain_tar_bz2_xz_zst() {
     let (m, _) = manager();
     let m = Arc::new(m);
     for (i, f) in files.iter().enumerate() {
-        let info = m.open("local", &f.to_string_lossy()).await.unwrap();
+        let info = m.open("local", &f.to_string_lossy(), None).await.unwrap();
         assert_eq!(info.files, 1, "{f:?}");
         let out = d.path().join(format!("out{i}"));
         fs::create_dir(&out).unwrap();
@@ -294,7 +294,7 @@ async fn single_gz_file() {
     enc.finish().unwrap();
     let (m, reg) = manager();
     let m = Arc::new(m);
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     let p = reg.get(&info.provider_id).unwrap();
     let e = p.stat("/log.txt").await.unwrap();
     assert_eq!(e.size, Some(data.len() as u64));
@@ -316,7 +316,7 @@ async fn seven_zip() {
     sevenz_rust2::compress_to_path(&src, &z).unwrap();
     let (m, reg) = manager();
     let m = Arc::new(m);
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     assert_eq!((info.format.as_str(), info.files), ("7z", 2));
     let p = reg.get(&info.provider_id).unwrap();
     let names: Vec<_> = p.list_dir("/").await.unwrap().entries.into_iter().map(|e| e.name).collect();
@@ -336,7 +336,7 @@ async fn rar_fixture() {
     fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.rar"), &z).unwrap();
     let (m, reg) = manager();
     let m = Arc::new(m);
-    let info = m.open("local", &z.to_string_lossy()).await.unwrap();
+    let info = m.open("local", &z.to_string_lossy(), None).await.unwrap();
     assert_eq!((info.format.as_str(), info.files, info.total_size), ("RAR", 2, 14 + 30_000));
     let p = reg.get(&info.provider_id).unwrap();
     assert_eq!(p.stat("/docs/deep/data.txt").await.unwrap().size, Some(30_000));
@@ -360,4 +360,125 @@ fn formats_by_name() {
         assert_eq!(Format::detect(n), Some(f), "{n}");
     }
     assert_eq!(Format::detect("a.txt"), None);
+}
+
+// ---- Passwords ------------------------------------------------------------
+
+fn fixture(d: &Path, name: &str) -> String {
+    let p = d.join(name);
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name), &p).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+fn read_all(m: &ArchiveManager, pid: &str, path: &str) -> io::Result<Vec<u8>> {
+    let mut v = vec![];
+    m.vfs(pid).unwrap().open_read(path)?.read_to_end(&mut v)?;
+    Ok(v)
+}
+
+fn pw(s: &str) -> Zeroizing<String> {
+    Zeroizing::new(s.to_string())
+}
+
+#[test]
+fn zipcrypto_keys_match_the_appnote() {
+    // Decrypting with the wrong keys must not round-trip; the right ones must.
+    let mut enc = ZipKeys::new(b"secret");
+    let plain = b"The quick brown fox";
+    // Encrypt: c = p ^ keystream, keys updated with the plain byte.
+    let cipher: Vec<u8> = plain
+        .iter()
+        .map(|&p| {
+            let t = (enc.0[2] | 2) & 0xffff;
+            let c = p ^ (t.wrapping_mul(t ^ 1) >> 8) as u8;
+            enc.update(p);
+            c
+        })
+        .collect();
+    let mut dec = ZipKeys::new(b"secret");
+    assert_eq!(cipher.iter().map(|&c| dec.decrypt(c)).collect::<Vec<_>>(), plain);
+    let mut wrong = ZipKeys::new(b"Secret");
+    assert_ne!(cipher.iter().map(|&c| wrong.decrypt(c)).collect::<Vec<_>>(), plain);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn classic_zip_encryption_needs_the_right_password() {
+    // tests/fixtures/zipcrypto.zip, made with 7-Zip: plain.txt (not encrypted);
+    // hello.txt (ZipCrypto, stored) and big.txt (ZipCrypto, deflate), password "nexus pw".
+    let d = tempfile::tempdir().unwrap();
+    let z = fixture(d.path(), "zipcrypto.zip");
+    let (m, _) = manager();
+    let info = m.open("local", &z, None).await.unwrap();
+    assert_eq!((info.files, info.encrypted_files, info.password_set), (3, 2, false));
+    let pid = info.provider_id.clone();
+
+    // Unencrypted files read as before; encrypted ones ask for the password.
+    assert_eq!(read_all(&m, &pid, "/plain.txt").unwrap(), b"not secret\n");
+    let e = read_all(&m, &pid, "/hello.txt").unwrap_err();
+    assert_eq!(io_to_nexus(e, "read", &pid).kind, ErrorKind::PasswordRequired);
+
+    // A wrong password is refused and not kept.
+    let e = m.unlock(&pid, pw("nexus PW")).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PasswordRequired);
+    assert!(e.message.contains("wrong"));
+    assert!(!e.message.contains("nexus"), "the password must never appear in messages");
+    assert!(!m.list()[0].password_set);
+
+    // The right one unlocks every encrypted file, CRC-checked.
+    assert!(m.unlock(&pid, pw("nexus pw")).unwrap().password_set);
+    assert_eq!(read_all(&m, &pid, "/hello.txt").unwrap(), b"hello encrypted\n");
+    let big = read_all(&m, &pid, "/big.txt").unwrap();
+    // (written on Windows, so lines end in CRLF)
+    let want: String = (0..20_000).map(|i| format!("line {i} of a compressible text file\r\n")).collect();
+    assert_eq!(big, want.as_bytes());
+
+    // Locking forgets it again.
+    assert!(!m.lock(&pid).unwrap().password_set);
+    assert!(read_all(&m, &pid, "/hello.txt").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn aes_zip_and_encrypted_7z_are_explained() {
+    let d = tempfile::tempdir().unwrap();
+    let (m, _) = manager();
+    let info = m.open("local", &fixture(d.path(), "aes.zip"), None).await.unwrap();
+    assert_eq!(info.encrypted_files, 0);
+    let e = io_to_nexus(read_all(&m, &info.provider_id, "/hello.txt").unwrap_err(), "read", &info.provider_id);
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    assert!(e.message.contains("AES"), "{}", e.message);
+
+    let info = m.open("local", &fixture(d.path(), "encrypted.7z"), None).await.unwrap();
+    let e = io_to_nexus(read_all(&m, &info.provider_id, "/hello.txt").unwrap_err(), "read", &info.provider_id);
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    assert!(e.message.contains("AES-256"), "{}", e.message);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rar_with_encrypted_files() {
+    // tests/fixtures/crypted.rar from the unrar crate's test data (MIT/Apache-2.0):
+    // .gitignore = "target\nCargo.lock\n", password "unrar".
+    let d = tempfile::tempdir().unwrap();
+    let (m, _) = manager();
+    let info = m.open("local", &fixture(d.path(), "crypted.rar"), None).await.unwrap();
+    assert_eq!(info.encrypted_files, 1);
+    let pid = info.provider_id.clone();
+    let e = io_to_nexus(read_all(&m, &pid, "/.gitignore").unwrap_err(), "read", &pid);
+    assert_eq!(e.kind, ErrorKind::PasswordRequired);
+    assert_eq!(m.unlock(&pid, pw("wrong")).unwrap_err().kind, ErrorKind::PasswordRequired);
+    assert!(m.unlock(&pid, pw("unrar")).unwrap().password_set);
+    assert_eq!(read_all(&m, &pid, "/.gitignore").unwrap(), b"target\nCargo.lock\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rar_with_encrypted_file_list() {
+    // tests/fixtures/encrypted-list.rar (unrar crate's comment-hpw-password.rar): the
+    // file list itself is encrypted, password "password".
+    let d = tempfile::tempdir().unwrap();
+    let z = fixture(d.path(), "encrypted-list.rar");
+    let (m, _) = manager();
+    let e = m.open("local", &z, None).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PasswordRequired);
+    let info = m.open("local", &z, Some(pw("password"))).await.unwrap();
+    assert!(info.password_set);
+    assert_eq!(read_all(&m, &info.provider_id, "/.gitignore").unwrap(), b"target\nCargo.lock\n");
 }

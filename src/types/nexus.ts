@@ -16,6 +16,7 @@ export type ErrorKind =
   | "not_connected"
   | "io"
   | "cancelled"
+  | "password_required"
   | "internal";
 
 export interface NexusError {
@@ -343,6 +344,10 @@ export interface ArchiveInfo {
   unpacksToTemp: boolean;
   /** Entries NEXUS refused to expose (unsafe names, links, duplicates). */
   skippedCount: number;
+  /** Files that need the archive's password. */
+  encryptedFiles: number;
+  /** A password has been entered (kept in memory by the backend, never sent back). */
+  passwordSet: boolean;
   skipped: string[];
 }
 

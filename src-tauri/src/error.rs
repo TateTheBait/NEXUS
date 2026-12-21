@@ -29,6 +29,8 @@ pub enum ErrorKind {
     Io,
     /// The user stopped the operation.
     Cancelled,
+    /// A password-protected archive needs its password (or the one given is wrong).
+    PasswordRequired,
     Internal,
 }
 
