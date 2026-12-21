@@ -566,3 +566,10 @@ export interface UnixPermissions {
   user: string | null;
   group: string | null;
 }
+
+export interface WinPermissions {
+  owner: string | null;
+  entries: { account: string; allow: boolean; rights: string; inherited: boolean }[];
+  /** No DACL: everyone has full access. */
+  unrestricted: boolean;
+}

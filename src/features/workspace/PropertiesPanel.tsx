@@ -11,6 +11,7 @@ import { useCapabilities, useListing, useVolumes } from "../queries";
 import { FilePreview } from "./FilePreview";
 import { ChecksumSection } from "../checksum/ChecksumSection";
 import { PermissionsSection } from "../permissions/PermissionsSection";
+import { WinPermissionsSection } from "../permissions/WinPermissionsSection";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/ipc";
 
@@ -132,6 +133,7 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
             <EntryDetails e={selected[0]!} />
             {selected[0]!.kind === "file" && caps.data && isAvailable(caps.data.file_preview) && <div className="mt-3"><FilePreview providerId={providerId} entry={selected[0]!} /></div>}
             {caps.data && isAvailable(caps.data.permissions) && !usesWindowsPaths(providerId) && <PermissionsSection providerId={providerId} entry={selected[0]!} />}
+            {usesWindowsPaths(providerId) && selected[0]!.kind !== "link" && <WinPermissionsSection key={selected[0]!.path} providerId={providerId} entry={selected[0]!} />}
             {selected[0]!.kind === "file" && <ChecksumSection providerId={providerId} entry={selected[0]!} />}
           </>
         ) : selected.length > 1 ? (

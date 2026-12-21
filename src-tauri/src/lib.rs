@@ -13,6 +13,7 @@ pub mod shell_icon;
 pub mod search;
 pub mod compare;
 pub mod watch;
+pub mod win_security;
 pub mod media;
 pub mod edit;
 pub mod office;
@@ -156,6 +157,8 @@ pub fn run() {
             commands::preview_file,
             commands::system_icon,
             commands::read_image,
+            commands::win_permissions,
+            commands::set_win_attributes,
             commands::provider_space,
             commands::unix_permissions,
             commands::set_unix_mode,

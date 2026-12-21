@@ -726,6 +726,36 @@ pub fn checksum_cancel(jobs: State<'_, Arc<crate::checksum::Checksums>>, token: 
 
 // ---- Space and permissions -----------------------------------------------------
 
+/// The real Windows path of an item on this PC or an SMB share.
+async fn windows_path(state: &AppState, provider_id: &str, path: &str) -> NexusResult<String> {
+    if provider_id == LOCAL_PROVIDER_ID {
+        Ok(normalize_local_path(path)?.to_string_lossy().into_owned())
+    } else if provider_id.starts_with("smb:") {
+        Ok(state.registry.get(provider_id)?.stat(path).await?.path)
+    } else {
+        Err(NexusError::new(ErrorKind::Unsupported, "Windows permissions and attributes apply to this PC and SMB shares.").op("permissions"))
+    }
+}
+
+#[tauri::command]
+pub async fn win_permissions(state: State<'_, AppState>, provider_id: String, path: String) -> NexusResult<crate::win_security::WinPermissions> {
+    let p = windows_path(&state, &provider_id, &path).await?;
+    off_main(move || crate::win_security::permissions(&p)).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WinAttributes {
+    readonly: bool,
+    hidden: bool,
+}
+
+#[tauri::command]
+pub async fn set_win_attributes(state: State<'_, AppState>, provider_id: String, path: String, readonly: Option<bool>, hidden: Option<bool>) -> NexusResult<WinAttributes> {
+    let p = windows_path(&state, &provider_id, &path).await?;
+    off_main(move || crate::win_security::set_attributes(&p, readonly, hidden).map(|(readonly, hidden)| WinAttributes { readonly, hidden })).await
+}
+
 #[tauri::command]
 pub async fn provider_space(state: State<'_, AppState>, provider_id: String, path: String) -> NexusResult<Option<crate::providers::Space>> {
     state.registry.get(&provider_id)?.space(&path).await

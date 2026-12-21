@@ -173,13 +173,13 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text) and images. PDF and media previews are not implemented yet."),
             Capability::FileWatching => Support::Native,
             Capability::Checksums => Support::managed("SHA-256, SHA-512, SHA-1 and MD5 in Properties, computed by reading the file; paste a published hash to compare."),
-            Capability::MetadataModification => Support::planned("Changing timestamps and attributes from NEXUS is not implemented yet; use Windows Explorer's Properties."),
+            Capability::MetadataModification => Support::managed("Read-only and hidden can be changed in Properties. Timestamps are not offered."),
             Capability::VersionHistory => Support::unsupported("Local drives don't keep file versions that NEXUS can read."),
             Capability::Permissions => {
                 if fat {
                     Support::unsupported(format!("{fs_label} has no file permissions."))
                 } else {
-                    Support::planned("Viewing Windows permissions (ACLs) in NEXUS is not implemented yet; use Windows Explorer's Properties → Security.")
+                    Support::managed("Properties shows the owner and who has access (view only); change them in Windows Explorer → Properties → Security.")
                 }
             }
             Capability::SymbolicLinks => {
