@@ -34,7 +34,7 @@ not implemented (the context menu covers it).
 - Phase 4 remainder: verify password prompt and Credential Manager by hand; test against a real
   OpenSSH server / NAS; SSH agent; SMB against a NAS or second PC.
 - Real-mouse check of drag-and-drop (local and across providers).
-- Phase 3 remainder: previews (image/text/markdown/JSON/PDF), list & grid views, checksums.
+- Phase 3 remainder: resumable transfers.
 - Phase 7 remainder: encrypted archives (password prompt, never stored in plain text); multi-part RAR.
 - Real-mouse check of tab drag-out / drag-back between windows.
 - Phase 9: install the setup on a clean PC; code signing; README screenshots.

@@ -621,6 +621,60 @@ fn is_online_only(provider_id: &str, path: &str) -> bool {
         && std::fs::symlink_metadata(path).map(|m| crate::providers::local::online_only(&m)).unwrap_or(false)
 }
 
+// ---- Checksums -------------------------------------------------------------
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecksumProgress<'a> {
+    token: &'a str,
+    read: u64,
+    total: u64,
+}
+
+/// Hash a file from any provider. Progress goes out as `checksum://progress`
+/// events tagged with the caller's token; `checksum_cancel(token)` stops it.
+#[tauri::command]
+pub async fn checksum_file(
+    app: tauri::AppHandle,
+    transfers: State<'_, crate::transfer::TransferManager>,
+    jobs: State<'_, Arc<crate::checksum::Checksums>>,
+    provider_id: String,
+    path: String,
+    algos: Vec<crate::checksum::Algo>,
+    token: String,
+) -> NexusResult<crate::checksum::ChecksumResult> {
+    use tauri::Emitter;
+    if token.is_empty() || token.len() > 64 {
+        return Err(NexusError::new(ErrorKind::Internal, "Invalid checksum request.").op("checksum"));
+    }
+    let fs = transfers.vfs(&provider_id)?;
+    let path = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("checksum"))?;
+    if is_online_only(&provider_id, &path) {
+        return Err(NexusError::new(ErrorKind::Unsupported, "This file is stored online only. NEXUS doesn't read it, because that would download it. Make it available offline first (right-click in Explorer → Always keep on this device).").op("checksum"));
+    }
+    let jobs = jobs.inner().clone();
+    let cancel = jobs.begin(&token);
+    let result = off_main({
+        let jobs = jobs.clone();
+        let token = token.clone();
+        move || {
+            let r = crate::checksum::compute(fs.as_ref(), &path, &algos, &cancel, |read, total| {
+                let _ = app.emit("checksum://progress", ChecksumProgress { token: &token, read, total });
+            });
+            jobs.end(&token);
+            r
+        }
+    })
+    .await;
+    jobs.end(&token);
+    result
+}
+
+#[tauri::command]
+pub fn checksum_cancel(jobs: State<'_, Arc<crate::checksum::Checksums>>, token: String) {
+    jobs.cancel(&token);
+}
+
 // ---- Search ----------------------------------------------------------------
 
 type SearchState<'a> = State<'a, Arc<crate::search::SearchManager>>;

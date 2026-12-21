@@ -9,6 +9,7 @@ import { currentPath, useWorkspace } from "../../stores/workspace";
 import { isAvailable, type Capability, type Entry, type Support } from "../../types/nexus";
 import { useCapabilities, useListing, useVolumes } from "../queries";
 import { FilePreview } from "./FilePreview";
+import { ChecksumSection } from "../checksum/ChecksumSection";
 
 const CAP_LABEL: Record<Capability, string> = {
   list_directory: "Browse folders",
@@ -119,6 +120,7 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
             </div>
             <EntryDetails e={selected[0]!} />
             {selected[0]!.kind === "file" && caps.data && isAvailable(caps.data.file_preview) && <div className="mt-3"><FilePreview providerId={providerId} entry={selected[0]!} /></div>}
+            {selected[0]!.kind === "file" && <ChecksumSection providerId={providerId} entry={selected[0]!} />}
           </>
         ) : selected.length > 1 ? (
           <>

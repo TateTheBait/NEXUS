@@ -15,6 +15,7 @@ export type ErrorKind =
   | "host_key_rejected"
   | "not_connected"
   | "io"
+  | "cancelled"
   | "internal";
 
 export interface NexusError {
@@ -464,4 +465,10 @@ export interface SavedSearch {
   content: string | null;
   matchCase: boolean;
   kind: SearchKind;
+}
+
+export type ChecksumAlgo = "md5" | "sha1" | "sha256" | "sha512";
+export interface ChecksumResult {
+  size: number;
+  sums: { algo: ChecksumAlgo; hex: string }[];
 }

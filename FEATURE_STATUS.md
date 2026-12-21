@@ -38,7 +38,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Drag-and-drop between panes (Explorer rules; Ctrl = copy, Shift = move) | 🟡 | Not verified (automation couldn't drive native drag). |
 | Context menus (rows and background), capability-gated with reasons | ✅ | |
 | Transfer history kept across restarts (newest 500, in SQLite): what, where, result, files/bytes, size-checked count, first 20 problems; open destination, remove one, clear all (confirmed) | ✅ | Unit-tested (update by job, pruning, clearing). History tab seen on screen (empty state). |
-| Resumable transfers, checksums | ⬜ | Planned. |
+| Checksums in Properties for one selected file on any provider (this PC, shares, SFTP, inside archives): SHA-256 (default), SHA-512, SHA-1, MD5 in one pass, with progress and Stop; copy each value; paste a published hash (bare, `sha256sum` or BSD line) to see match / no match. MD5 and SHA-1 labelled as not tamper-proof. Online-only files refused (reading would download them) | 🟡 | Unit-tested (known test vectors, a 3 MB file across buffer boundaries, stop, folders/missing files refused, pasted formats and comparison). Not yet seen on screen: background automation can't select a file row. |
+| Resumable transfers | ⬜ | Planned. |
 
 ## Bookmarks (replaces Quick access)
 

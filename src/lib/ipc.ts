@@ -2,6 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  ChecksumAlgo,
+  ChecksumResult,
   SavedSearch,
   EditorList,
   EditSession,
@@ -105,6 +107,8 @@ export const api = {
   getCapabilities: (providerId: string, path: string) => call<CapabilitySet>("get_capabilities", { providerId, path }),
   openWithSystem: (providerId: string, path: string) => call<void>("open_with_system", { providerId, path }),
   revealInExplorer: (path: string) => call<void>("reveal_in_explorer", { path }),
+  checksumFile: (providerId: string, path: string, algos: ChecksumAlgo[], token: string) => call<ChecksumResult>("checksum_file", { providerId, path, algos, token }),
+  checksumCancel: (token: string) => call<void>("checksum_cancel", { token }),
   appInfo: () => call<{ version: string; dataDir: string | null; database: string | null }>("app_info"),
 
   createFolder: (providerId: string, parent: string, name: string) => call<Entry>("create_folder", { providerId, parent, name }),

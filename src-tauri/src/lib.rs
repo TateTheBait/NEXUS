@@ -1,3 +1,4 @@
+pub mod checksum;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -35,6 +36,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState { registry: registry.clone() })
         .manage(media::MediaToken::new())
+        .manage(std::sync::Arc::new(checksum::Checksums::default()))
         // PDF / video / audio previews stream through here (see media.rs).
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, |ctx, request, responder| {
             use tauri::Manager;
@@ -168,6 +170,8 @@ pub fn run() {
             commands::edit_resolve,
             commands::edit_close,
             commands::transfer_history_clear,
+            commands::checksum_file,
+            commands::checksum_cancel,
             commands::app_info,
             commands::saved_searches_list,
             commands::saved_search_add,

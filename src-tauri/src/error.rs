@@ -27,6 +27,8 @@ pub enum ErrorKind {
     /// The connection for this location is closed; reconnect to continue.
     NotConnected,
     Io,
+    /// The user stopped the operation.
+    Cancelled,
     Internal,
 }
 
