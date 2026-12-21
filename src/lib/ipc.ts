@@ -2,6 +2,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  AutomationPlan,
+  AutomationRule,
+  AutomationRun,
   ChecksumAlgo,
   ChecksumResult,
   SavedSearch,
@@ -111,6 +114,11 @@ export const api = {
   revealInExplorer: (path: string) => call<void>("reveal_in_explorer", { path }),
   checksumFile: (providerId: string, path: string, algos: ChecksumAlgo[], token: string) => call<ChecksumResult>("checksum_file", { providerId, path, algos, token }),
   checksumCancel: (token: string) => call<void>("checksum_cancel", { token }),
+  automationList: () => call<AutomationRule[]>("automation_list"),
+  automationSave: (rule: AutomationRule) => call<AutomationRule>("automation_save", { rule }),
+  automationDelete: (id: number) => call<void>("automation_delete", { id }),
+  automationPreview: (rule: AutomationRule) => call<AutomationPlan>("automation_preview", { rule }),
+  automationRun: (id: number) => call<AutomationRun>("automation_run", { id }),
   appInfo: () => call<{ version: string; dataDir: string | null; database: string | null }>("app_info"),
 
   createFolder: (providerId: string, parent: string, name: string) => call<Entry>("create_folder", { providerId, parent, name }),

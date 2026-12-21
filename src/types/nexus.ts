@@ -477,3 +477,38 @@ export interface ChecksumResult {
   size: number;
   sums: { algo: ChecksumAlgo; hex: string }[];
 }
+
+export interface AutomationRule {
+  /** 0 for a rule not saved yet. */
+  id: number;
+  name: string;
+  enabled: boolean;
+  sourceProvider: string;
+  sourcePath: string;
+  /** Words or a wildcard pattern, as in name search. */
+  pattern: string;
+  matchCase: boolean;
+  minAgeMinutes: number;
+  action: "copy" | "move";
+  destProvider: string;
+  destPath: string;
+  /** Never "replace": a rule only skips or keeps both. */
+  conflict: "skip" | "keep_both";
+  /** 0 = only by hand. */
+  intervalMinutes: number;
+  lastRun?: number | null;
+  lastResult?: string | null;
+}
+
+export interface AutomationPlan {
+  files: { path: string; name: string; size: number }[];
+  tooRecent: number;
+  partial: number;
+  truncated: boolean;
+}
+
+export interface AutomationRun {
+  jobId: number | null;
+  files: number;
+  message: string;
+}

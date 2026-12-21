@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod checksum;
 pub mod commands;
 pub mod db;
@@ -98,7 +99,21 @@ pub fn run() {
                 }
             });
             let edit_resolver = resolver.clone();
-            app.manage(transfer::TransferManager::new(emitter, 2, resolver));
+            let transfers = transfer::TransferManager::new(emitter, 2, resolver);
+            app.manage(transfers.clone());
+
+            // Folder rules run on their schedule while NEXUS is open.
+            let (rules_store, rules_app) = (app.state::<Arc<db::Store>>().inner().clone(), app.handle().clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let (s, t) = (rules_store.clone(), transfers.clone());
+                    let ran = tauri::async_runtime::spawn_blocking(move || automation::run_due(&s, &t)).await.unwrap_or(0);
+                    if ran > 0 {
+                        let _ = rules_app.emit("automation://ran", ran);
+                    }
+                }
+            });
             let handle = app.handle().clone();
             let edit_emit: edit::EditEmitter = Arc::new(move |s| {
                 let _ = handle.emit("edit://update", s);
@@ -170,6 +185,11 @@ pub fn run() {
             commands::edit_resolve,
             commands::edit_close,
             commands::transfer_history_clear,
+            commands::automation_list,
+            commands::automation_save,
+            commands::automation_delete,
+            commands::automation_preview,
+            commands::automation_run,
             commands::archive_unlock,
             commands::archive_lock,
             commands::checksum_file,

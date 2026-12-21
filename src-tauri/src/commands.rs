@@ -635,6 +635,41 @@ fn is_online_only(provider_id: &str, path: &str) -> bool {
         && std::fs::symlink_metadata(path).map(|m| crate::providers::local::online_only(&m)).unwrap_or(false)
 }
 
+// ---- Automation ------------------------------------------------------------
+
+#[tauri::command]
+pub fn automation_list(store: StoreState<'_>) -> NexusResult<Vec<crate::automation::Rule>> {
+    store.list_rules()
+}
+
+#[tauri::command]
+pub fn automation_save(store: StoreState<'_>, rule: crate::automation::Rule) -> NexusResult<crate::automation::Rule> {
+    store.save_rule(&rule)
+}
+
+#[tauri::command]
+pub fn automation_delete(store: StoreState<'_>, id: i64) -> NexusResult<()> {
+    store.delete_rule(id)
+}
+
+/// Which files a rule would take now (nothing is changed).
+#[tauri::command]
+pub async fn automation_preview(transfers: State<'_, crate::transfer::TransferManager>, rule: crate::automation::Rule) -> NexusResult<crate::automation::Plan> {
+    let fs = transfers.vfs(&rule.source_provider)?;
+    off_main(move || crate::automation::plan(fs.as_ref(), &rule, crate::transfer::vfs::ms(std::time::SystemTime::now()).unwrap_or(0))).await
+}
+
+#[tauri::command]
+pub async fn automation_run(store: StoreState<'_>, transfers: State<'_, crate::transfer::TransferManager>, id: i64) -> NexusResult<crate::automation::RunResult> {
+    let store = store.inner().clone();
+    let transfers = transfers.inner().clone();
+    off_main(move || {
+        let rule = store.list_rules()?.into_iter().find(|r| r.id == id).ok_or_else(|| NexusError::new(ErrorKind::NotFound, "That rule no longer exists.").op("automation"))?;
+        crate::automation::run_and_record(&store, &transfers, &rule)
+    })
+    .await
+}
+
 // ---- Checksums -------------------------------------------------------------
 
 #[derive(Clone, Serialize)]

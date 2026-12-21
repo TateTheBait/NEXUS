@@ -55,6 +55,15 @@ Menu/shortcut/drop → `actions.startTransfer` → `transfer_start` → `Transfe
 dialog, toasts, listing refresh. A conflict pauses the job until the user decides; nothing is
 overwritten without that decision.
 
+## Data flow (folder rules)
+Automation dialog → `automation_save` (validated, stored as JSON in `automation_rules`, schema v5).
+A background loop in `lib.rs` wakes every 30 s and calls `automation::run_due`: for each enabled rule
+whose interval has passed, `plan` lists the top-level files of the source folder (skipping links,
+recent files, partial downloads and lock files) and `run` hands them to `TransferManager::start` as
+one ordinary job, so rules get the same conflict policy, verification and move safety as manual
+transfers. A rule is not run again while its previous job is unfinished. Results are written back to
+the rule and announced with `automation://ran`.
+
 ## Data flow (connect)
 Sidebar/Connect button → `connections/connect.ts` → `connection_connect` → `SftpManager` →
 `session::open` (TCP → handshake → host key → auth → SFTP subsystem). Outcomes `connected`,

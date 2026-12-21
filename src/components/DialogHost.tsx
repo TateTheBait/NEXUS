@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useUi, type DialogSpec } from "../stores/ui";
 
@@ -30,7 +30,10 @@ export function DialogFrame({ title, children, onClose, width = 420 }: { title: 
           style={{ width }}
           className="fixed left-1/2 top-[22%] z-50 max-w-[92vw] -translate-x-1/2 rounded-[4px] border border-line-strong bg-bg-2 p-4 text-[12.5px] shadow-2xl outline-none"
         >
-          <Dialog.Title className="mb-2 text-[13px] font-semibold text-fg-1">{title}</Dialog.Title>
+          <Dialog.Title className="mb-2 pr-6 text-[13px] font-semibold text-fg-1">{title}</Dialog.Title>
+          <Dialog.Close aria-label="Close" title="Close (Esc)" className="absolute right-2.5 top-2.5 grid h-6 w-6 place-items-center rounded-[3px] text-fg-3 hover:bg-bg-3 hover:text-fg-1">
+            <X size={13} aria-hidden />
+          </Dialog.Close>
           {children}
         </Dialog.Content>
       </Dialog.Portal>

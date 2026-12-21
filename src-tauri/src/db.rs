@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 /// Transfer history keeps this many most recent jobs.
 const HISTORY_KEEP: i64 = 500;
 /// Per-file problems stored with each history entry (the rest are counted).
@@ -217,6 +217,17 @@ impl Store {
             )
             .map_err(db_err)?;
         }
+        if version < 5 {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS automation_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    data TEXT NOT NULL,
+                    last_run INTEGER,
+                    last_result TEXT
+                 );",
+            )
+            .map_err(db_err)?;
+        }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(db_err)?;
         Ok(Self { conn: Mutex::new(conn), persistent })
     }
@@ -314,6 +325,54 @@ impl Store {
             None => c.execute("DELETE FROM transfer_history", []),
         }
         .map_err(db_err)
+    }
+
+    pub fn list_rules(&self) -> NexusResult<Vec<crate::automation::Rule>> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c.prepare("SELECT id, data, last_run, last_result FROM automation_rules ORDER BY id").map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?)))
+            .map_err(db_err)?;
+        let mut out = vec![];
+        for row in rows {
+            let (id, data, last_run, last_result) = row.map_err(db_err)?;
+            // A rule that no longer parses (from a newer version) is left alone, not lost.
+            if let Ok(mut r) = serde_json::from_str::<crate::automation::Rule>(&data) {
+                r.id = id;
+                r.last_run = last_run;
+                r.last_result = last_result;
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Add a rule (id 0) or update one; its run history is kept.
+    pub fn save_rule(&self, rule: &crate::automation::Rule) -> NexusResult<crate::automation::Rule> {
+        rule.validate()?;
+        let mut r = rule.clone();
+        r.name = r.name.trim().to_string();
+        let data = serde_json::to_string(&crate::automation::Rule { id: 0, last_run: None, last_result: None, ..r.clone() }).map_err(|e| NexusError::new(ErrorKind::Internal, "The rule could not be saved.").with_detail(e.to_string()))?;
+        let c = self.conn.lock().unwrap();
+        if r.id == 0 {
+            c.execute("INSERT INTO automation_rules (data) VALUES (?1)", params![data]).map_err(db_err)?;
+            r.id = c.last_insert_rowid();
+        } else if c.execute("UPDATE automation_rules SET data = ?1 WHERE id = ?2", params![data, r.id]).map_err(db_err)? == 0 {
+            return Err(NexusError::new(ErrorKind::NotFound, "That rule no longer exists.").op("automation"));
+        }
+        Ok(r)
+    }
+
+    pub fn delete_rule(&self, id: i64) -> NexusResult<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM automation_rules WHERE id = ?1", params![id]).map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn record_rule_run(&self, id: i64, at: i64, result: &str) -> NexusResult<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE automation_rules SET last_run = ?1, last_result = ?2 WHERE id = ?3", params![at, result, id]).map_err(db_err)?;
+        Ok(())
     }
 
     pub fn list_saved_searches(&self) -> NexusResult<Vec<SavedSearch>> {
@@ -826,5 +885,41 @@ mod tests {
         assert!(st.save_search(&SavedSearch { kind: "drop table".into(), ..base.clone() }).is_err());
         st.delete_saved_search(saved.id).unwrap();
         assert!(st.list_saved_searches().unwrap().is_empty());
+    }
+
+    #[test]
+    fn automation_rules_round_trip() {
+        use crate::automation::{Rule, RuleAction, RuleConflict};
+        let st = Store::in_memory();
+        let r = Rule {
+            id: 0,
+            name: " Tidy downloads ".into(),
+            enabled: true,
+            source_provider: "local".into(),
+            source_path: "C:\\Users\\x\\Downloads".into(),
+            pattern: "*.zip".into(),
+            match_case: false,
+            min_age_minutes: 10,
+            action: RuleAction::Move,
+            dest_provider: "sftp:3".into(),
+            dest_path: "/backups".into(),
+            conflict: RuleConflict::KeepBoth,
+            interval_minutes: 60,
+            last_run: None,
+            last_result: None,
+        };
+        let saved = st.save_rule(&r).unwrap();
+        assert!(saved.id > 0);
+        assert_eq!(saved.name, "Tidy downloads");
+        st.record_rule_run(saved.id, 123, "Moving 2 files").unwrap();
+        // Editing keeps the run history.
+        st.save_rule(&Rule { enabled: false, ..saved.clone() }).unwrap();
+        let list = st.list_rules().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].enabled, list[0].last_run, list[0].last_result.as_deref()), (false, Some(123), Some("Moving 2 files")));
+        assert!(st.save_rule(&Rule { pattern: "".into(), ..r.clone() }).is_err());
+        assert!(st.save_rule(&Rule { id: 999, ..r }).is_err());
+        st.delete_rule(saved.id).unwrap();
+        assert!(st.list_rules().unwrap().is_empty());
     }
 }

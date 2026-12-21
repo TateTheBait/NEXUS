@@ -1,4 +1,5 @@
 import { EditWithDialog } from "./features/edit/EditWithDialog";
+import { AutomationDialog, openAutomation } from "./features/automation/AutomationDialog";
 import { resolveTheme, useApplyAppearance, useSystemDark } from "./lib/appearance";
 import { openSettings, SettingsDialog } from "./features/settings/SettingsDialog";
 import { notifyEditProblem } from "./features/edit/openFile";
@@ -6,7 +7,7 @@ import { startEditSync } from "./stores/edits";
 import { LayoutsMenu } from "./features/workspace/LayoutsMenu";
 import { QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Settings, Square, Sun, Shapes } from "lucide-react";
+import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Settings, Square, Sun, Shapes, Workflow } from "lucide-react";
 import { DialogHost } from "./components/DialogHost";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toasts } from "./components/Toasts";
@@ -86,6 +87,9 @@ function TopBar() {
         </IconButton>
         <TransfersButton />
         <LayoutsMenu />
+        <IconButton label="Automation: rules that move or copy files" onClick={openAutomation}>
+          <Workflow size={14} />
+        </IconButton>
       </div>
       <div data-tauri-drag-region className="h-full flex-1" />
       <div className="flex items-center gap-0.5" role="toolbar" aria-label="View">
@@ -162,6 +166,7 @@ export default function App() {
           <EditWithDialog />
           <ConflictDialog />
           <SettingsDialog />
+          <AutomationDialog />
         </ErrorBoundary>
         <Toasts />
       </Tooltip.Provider>
