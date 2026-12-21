@@ -27,6 +27,8 @@ const FLAG_LINK: u8 = 2;
 /// Cloud placeholder or offline file: reading it would fetch it.
 const FLAG_REMOTE_ONLY: u8 = 4;
 const FLAG_UNREADABLE: u8 = 8;
+/// Deleted from disk after the scan (through NEXUS); left out of every view and total.
+const FLAG_REMOVED: u8 = 16;
 
 const MAX_ISSUES: usize = 200;
 
@@ -237,6 +239,12 @@ struct Scan {
     dups: Mutex<DuplicateReport>,
 }
 
+/// Scan ids are unique across app runs (milliseconds at start-up), so a tab
+/// restored with an id from an earlier run never attaches to a different scan.
+fn first_scan_id() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1).max(1)
+}
+
 pub type ProgressEmitter = Arc<dyn Fn(&ScanProgress) + Send + Sync>;
 
 pub struct Analyzer {
@@ -434,7 +442,7 @@ impl Scan {
             t.dirs = n.dirs;
         }
         if depth > 0 && n.is_dir() && n.child_count > 0 {
-            let mut kids: Vec<u32> = (n.first_child..n.first_child + n.child_count).collect();
+            let mut kids: Vec<u32> = (n.first_child..n.first_child + n.child_count).filter(|k| nodes[*k as usize].flags & FLAG_REMOVED == 0).collect();
             kids.sort_by(|a, b| nodes[*b as usize].size.cmp(&nodes[*a as usize].size).then_with(|| nodes[*a as usize].name.cmp(&nodes[*b as usize].name)));
             let threshold = (n.size as f64 * min_fraction) as u64;
             let mut shown = vec![];
@@ -463,7 +471,7 @@ impl Scan {
         // 1. Same size.
         let mut by_size: HashMap<u64, Vec<u32>> = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
-            if n.flags & (FLAG_DIR | FLAG_LINK) == 0 && n.size >= min_size.max(1) {
+            if n.flags & (FLAG_DIR | FLAG_LINK | FLAG_REMOVED) == 0 && n.size >= min_size.max(1) {
                 if n.flags & FLAG_REMOTE_ONLY != 0 {
                     report.skipped_remote_only += 1;
                     continue;
@@ -563,7 +571,7 @@ fn hash_file(p: &Path, limit: Option<u64>, cancel: &AtomicBool, counter: &Atomic
 
 impl Analyzer {
     pub fn new(emit: ProgressEmitter) -> Self {
-        Self { scans: Mutex::new(HashMap::new()), next: AtomicU64::new(1), emit }
+        Self { scans: Mutex::new(HashMap::new()), next: AtomicU64::new(first_scan_id()), emit }
     }
 
     fn scan(&self, id: u64) -> NexusResult<Arc<Scan>> {
@@ -658,7 +666,7 @@ impl Analyzer {
         let limit = limit.clamp(1, 1000);
         let mut heap: BinaryHeap<std::cmp::Reverse<(u64, u32)>> = BinaryHeap::with_capacity(limit + 1);
         for (i, n) in nodes.iter().enumerate() {
-            if n.flags & (FLAG_DIR | FLAG_LINK) != 0 || category.is_some_and(|c| c != n.category) {
+            if n.flags & (FLAG_DIR | FLAG_LINK | FLAG_REMOVED) != 0 || category.is_some_and(|c| c != n.category) {
                 continue;
             }
             heap.push(std::cmp::Reverse((n.size, i as u32)));
@@ -688,7 +696,7 @@ impl Analyzer {
         let s = self.completed(id)?;
         let nodes = s.nodes.read().unwrap();
         let mut totals: HashMap<Category, (u64, u64)> = HashMap::new();
-        for n in nodes.iter().filter(|n| n.flags & (FLAG_DIR | FLAG_LINK) == 0) {
+        for n in nodes.iter().filter(|n| n.flags & (FLAG_DIR | FLAG_LINK | FLAG_REMOVED) == 0) {
             let t = totals.entry(n.category).or_default();
             t.0 += 1;
             t.1 += n.size;
@@ -722,6 +730,104 @@ impl Analyzer {
         Ok(())
     }
 
+    /// Find the node for a path inside this scan (case-insensitive, as on Windows).
+    fn find(nodes: &[Node], root: &str, path: &str) -> Option<u32> {
+        let rel = path.strip_prefix(root).or_else(|| (path.len() >= root.len() && path[..root.len()].eq_ignore_ascii_case(root)).then(|| &path[root.len()..]))?;
+        let mut cur = 0u32;
+        for part in rel.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            let n = &nodes[cur as usize];
+            cur = (n.first_child..n.first_child + n.child_count).find(|k| {
+                let c = &nodes[*k as usize];
+                c.flags & FLAG_REMOVED == 0 && c.name.eq_ignore_ascii_case(part)
+            })?;
+        }
+        Some(cur)
+    }
+
+    /// Items were deleted through NEXUS: drop them from the analysis (totals,
+    /// views, duplicate groups) so it matches the disk without a rescan.
+    /// Returns how many of the paths were part of the analysis.
+    pub fn forget(&self, id: u64, paths: &[String]) -> NexusResult<u32> {
+        let s = self.completed(id)?;
+        let mut nodes = s.nodes.write().unwrap();
+        let root = Scan::path_of(&nodes, 0).to_string_lossy().into_owned();
+        let mut found = 0;
+        for p in paths {
+            let Some(i) = Self::find(&nodes, &root, p) else { continue };
+            if i == 0 {
+                continue; // the scanned folder itself: nothing left to show
+            }
+            found += 1;
+            let (size, files, dirs) = { let n = &nodes[i as usize]; (n.size, n.files, n.dirs) };
+            // The scan's own totals (shown in the header) follow too.
+            for (a, v) in [(&s.bytes, size), (&s.files, files), (&s.dirs, dirs)] {
+                let _ = a.try_update(Ordering::Relaxed, Ordering::Relaxed, |x| Some(x.saturating_sub(v)));
+            }
+            // Mark the subtree.
+            let mut stack = vec![i];
+            while let Some(k) = stack.pop() {
+                let n = &mut nodes[k as usize];
+                n.flags |= FLAG_REMOVED;
+                stack.extend(n.first_child..n.first_child + n.child_count);
+            }
+            // Subtract from every ancestor.
+            let mut a = nodes[i as usize].parent;
+            loop {
+                let n = &mut nodes[a as usize];
+                n.size = n.size.saturating_sub(size);
+                n.files = n.files.saturating_sub(files);
+                n.dirs = n.dirs.saturating_sub(dirs);
+                if a == 0 {
+                    break;
+                }
+                a = n.parent;
+            }
+        }
+        drop(nodes);
+        if found > 0 {
+            let lower: Vec<String> = paths.iter().map(|p| p.to_lowercase()).collect();
+            let gone = |q: &str| {
+                let q = q.to_lowercase();
+                lower.iter().any(|p| q == *p || q.starts_with(&format!("{}\\", p.trim_end_matches('\\'))))
+            };
+            let mut r = s.dups.lock().unwrap();
+            for g in r.groups.iter_mut() {
+                g.paths.retain(|q| !gone(q));
+            }
+            r.groups.retain(|g| g.paths.len() > 1);
+            r.reclaimable_bytes = r.groups.iter().map(|g| g.size * (g.paths.len() as u64 - 1)).sum();
+        }
+        Ok(found)
+    }
+
+    /// An item was renamed through NEXUS: keep the analysis's names in step.
+    pub fn renamed(&self, id: u64, path: &str, new_name: &str) -> NexusResult<()> {
+        let s = self.completed(id)?;
+        let mut nodes = s.nodes.write().unwrap();
+        let root = Scan::path_of(&nodes, 0).to_string_lossy().into_owned();
+        if let Some(i) = Self::find(&nodes, &root, path).filter(|i| *i != 0) {
+            nodes[i as usize].name = new_name.into();
+        }
+        drop(nodes);
+        let old = path.to_lowercase();
+        let new_path = match path.rsplit_once('\\') {
+            Some((dir, _)) => format!("{dir}\\{new_name}"),
+            None => new_name.to_string(),
+        };
+        let mut r = s.dups.lock().unwrap();
+        for g in r.groups.iter_mut() {
+            for q in g.paths.iter_mut() {
+                let ql = q.to_lowercase();
+                if ql == old {
+                    *q = new_path.clone();
+                } else if ql.starts_with(&format!("{old}\\")) {
+                    *q = format!("{new_path}{}", &q[path.len()..]);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn duplicates(&self, id: u64) -> NexusResult<DuplicateReport> {
         let s = self.scan(id)?;
         let mut r = s.dups.lock().unwrap().clone();
@@ -749,6 +855,42 @@ mod tests {
 
     fn analyzer() -> Arc<Analyzer> {
         Arc::new(Analyzer::new(Arc::new(|_| {})))
+    }
+
+    #[test]
+    fn forgets_deleted_items_and_follows_renames() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("a/b")).unwrap();
+        fs::write(d.path().join("a/b/one.bin"), vec![7u8; 4000]).unwrap();
+        fs::write(d.path().join("a/two.bin"), vec![7u8; 4000]).unwrap();
+        fs::write(d.path().join("three.bin"), vec![7u8; 4000]).unwrap();
+        fs::write(d.path().join("small.txt"), vec![1u8; 10]).unwrap();
+        let a = analyzer();
+        let id = a.start("local".into(), d.path().to_string_lossy().into());
+        assert_eq!(wait(&a, id).status, ScanStatus::Completed);
+        a.start_duplicates(id, 1000).unwrap();
+        for _ in 0..500 {
+            if a.duplicates(id).unwrap().status != DupStatus::Running { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(a.duplicates(id).unwrap().groups[0].paths.len(), 3);
+        let root = d.path().to_string_lossy().into_owned();
+
+        // Rename a folder: names, file paths and duplicate paths follow.
+        a.renamed(id, &format!("{root}\\a"), "renamed").unwrap();
+        assert!(a.largest_files(id, 10, None).unwrap().iter().any(|f| f.path == format!("{root}\\renamed\\b\\one.bin")));
+        assert!(a.duplicates(id).unwrap().groups[0].paths.contains(&format!("{root}\\renamed\\two.bin")));
+
+        // Delete the folder (any case): totals, lists and duplicates drop it.
+        assert_eq!(a.forget(id, &[format!("{root}\\RENAMED"), format!("{root}\\nothere")]).unwrap(), 1);
+        let t = a.tree(id, 0, 1, 50).unwrap();
+        assert_eq!((t.size, t.files), (4010, 2));
+        let p = a.progress(id).unwrap();
+        assert_eq!((p.bytes, p.files, p.dirs), (4010, 2, 0));
+        assert_eq!(t.children.unwrap().len(), 2);
+        assert_eq!(a.largest_files(id, 10, None).unwrap().len(), 2);
+        assert!(a.duplicates(id).unwrap().groups.is_empty(), "one copy left is no longer a duplicate");
+        assert_eq!(a.categories(id).unwrap().iter().map(|c| c.files).sum::<u64>(), 2);
     }
 
     #[test]

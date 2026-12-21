@@ -357,3 +357,15 @@ pub async fn preview_file(transfers: State<'_, crate::transfer::TransferManager>
     let path = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("preview"))?;
     off_main(move || crate::preview::preview(fs.as_ref(), &path)).await
 }
+
+#[tauri::command]
+pub async fn analyzer_forget(analyzer: AnalyzerState<'_>, id: u64, paths: Vec<String>) -> NexusResult<u32> {
+    let a = analyzer.inner().clone();
+    off_main(move || a.forget(id, &paths)).await
+}
+
+#[tauri::command]
+pub async fn analyzer_renamed(analyzer: AnalyzerState<'_>, id: u64, path: String, new_name: String) -> NexusResult<()> {
+    let a = analyzer.inner().clone();
+    off_main(move || a.renamed(id, &path, &new_name)).await
+}

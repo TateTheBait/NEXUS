@@ -40,11 +40,22 @@ function toData(n: TreeNode, colors: { dir: string; rest: string }): Datum {
 }
 
 /** Treemap of one folder (two levels deep). Clicking a folder opens it. */
-export function Treemap({ root, onOpenFolder }: { root: TreeNode; onOpenFolder: (id: number, name: string) => void }) {
+export function Treemap({
+  root,
+  onOpenFolder,
+  onContextItem,
+}: {
+  root: TreeNode;
+  onOpenFolder: (id: number, name: string) => void;
+  /** The item under the pointer (for the right-click menu), or null. */
+  onContextItem?: (it: { path: string; name: string; isDir: boolean } | null) => void;
+}) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const openRef = useRef(onOpenFolder);
   openRef.current = onOpenFolder;
+  const ctxRef = useRef(onContextItem);
+  ctxRef.current = onContextItem;
   const [themeTick, setThemeTick] = useState(0);
 
   useEffect(() => {
@@ -54,6 +65,13 @@ export function Treemap({ root, onOpenFolder }: { root: TreeNode; onOpenFolder: 
       const d = p.data as Datum | undefined;
       if (d?.isDir && d.nodeId >= 0) openRef.current(d.nodeId, d.name);
     });
+    // The item under the pointer, for the right-click menu (which opens from the wrapper).
+    c.on("mouseover", (p) => {
+      const d = p.data as Datum | undefined;
+      ctxRef.current?.(d && d.nodeId >= 0 ? { path: d.path, name: d.name, isDir: d.isDir } : null);
+    });
+    c.on("mouseout", () => ctxRef.current?.(null));
+    c.on("globalout", () => ctxRef.current?.(null));
     const ro = new ResizeObserver(() => c.resize());
     ro.observe(el.current!);
     // Re-colour when the app switches between light and dark.
@@ -85,7 +103,7 @@ export function Treemap({ root, onOpenFolder }: { root: TreeNode; onOpenFolder: 
             const d = p.data;
             const share = root.size ? ((d.value / root.size) * 100).toFixed(1) : "0";
             const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
-            return `<b>${esc(d.name)}</b><br/>${formatBytes(d.value)} · ${share}% of this folder${d.isDir ? `<br/>${d.files.toLocaleString()} files · click to open` : ""}`;
+            return `<b>${esc(d.name)}</b><br/>${formatBytes(d.value)} · ${share}% of this folder${d.isDir ? `<br/>${d.files.toLocaleString()} files · click to open` : ""}<br/><span style="opacity:.7">Right-click for actions</span>`;
           },
         },
         series: [

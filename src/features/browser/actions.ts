@@ -48,7 +48,8 @@ export async function newFolder(paneId: string, providerId: string, parent: stri
   }
 }
 
-export async function renameEntry(paneId: string, providerId: string, entry: Entry) {
+/** Rename with a prompt. Returns the renamed entry, or null if cancelled or failed. */
+export async function renameEntry(paneId: string | null, providerId: string, entry: Pick<Entry, "name" | "path" | "kind">): Promise<Entry | null> {
   const name = await promptDialog({
     title: "Rename",
     label: "New name",
@@ -57,18 +58,21 @@ export async function renameEntry(paneId: string, providerId: string, entry: Ent
     selectStem: entry.kind === "file",
     validate: validateName,
   });
-  if (name == null || name === entry.name) return;
+  if (name == null || name === entry.name) return null;
   try {
     const e = await api.renameEntry(providerId, entry.path, name);
     refreshFolder(providerId, parentOf(entry.path));
-    useWorkspace.getState().setSelection(paneId, { selection: [e.path], anchor: e.path, cursor: e.path });
+    if (paneId) useWorkspace.getState().setSelection(paneId, { selection: [e.path], anchor: e.path, cursor: e.path });
+    return e;
   } catch (err) {
     toastError(err, "Couldn't rename");
+    return null;
   }
 }
 
-export async function deleteEntries(providerId: string, entries: Entry[], opts: { permanent: boolean; recycleAvailable: boolean }) {
-  if (entries.length === 0) return;
+/** Delete after confirming. Returns the paths that were deleted (empty if cancelled). */
+export async function deleteEntries(providerId: string, entries: Pick<Entry, "name" | "path">[], opts: { permanent: boolean; recycleAvailable: boolean }): Promise<string[]> {
+  if (entries.length === 0) return [];
   const permanent = opts.permanent || !opts.recycleAvailable;
   const what = entries.length === 1 ? `"${entries[0]!.name}"` : `${entries.length.toLocaleString()} items`;
   const ok = await confirmDialog(
@@ -89,7 +93,7 @@ export async function deleteEntries(providerId: string, entries: Entry[], opts: 
           confirmLabel: "Move to Recycle Bin",
         },
   );
-  if (!ok) return;
+  if (!ok) return [];
   try {
     const report = await api.deleteEntries(providerId, entries.map((e) => e.path), permanent);
     const parents = new Set(entries.map((e) => parentOf(e.path)));
@@ -100,8 +104,10 @@ export async function deleteEntries(providerId: string, entries: Entry[], opts: 
     if (report.deleted.length) {
       toast({ tone: "success", title: report.recycled ? `Moved ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} to the Recycle Bin` : `Deleted ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} permanently` });
     }
+    return report.deleted;
   } catch (err) {
     toastError(err, "Couldn't delete");
+    return [];
   }
 }
 

@@ -19,24 +19,33 @@ export function BrowserMenu({ items, children, onOpen }: { items: () => MenuEntr
       <CM.Trigger asChild>{children}</CM.Trigger>
       <CM.Portal>
         <CM.Content className="z-50 min-w-56 rounded-[4px] border border-line-strong bg-bg-2 p-1 shadow-2xl">
-          {items().map((it, i) =>
-            it === "sep" ? (
-              <CM.Separator key={`s${i}`} className="my-1 h-px bg-line" />
-            ) : (
-              <CM.Item
-                key={it.label}
-                className={`${itemCls} ${it.danger ? "data-[highlighted]:bg-[color-mix(in_srgb,var(--danger)_22%,transparent)] text-danger" : ""}`}
-                disabled={!!it.disabled}
-                title={typeof it.disabled === "string" ? it.disabled : undefined}
-                onSelect={it.onSelect}
-              >
-                <span>{it.label}</span>
-                {it.shortcut && <span className="text-[11px] text-fg-3">{it.shortcut}</span>}
-              </CM.Item>
-            ),
-          )}
+          {/* Content mounts only while open, so the items reflect the moment the menu opens. */}
+          <Items items={items} />
         </CM.Content>
       </CM.Portal>
     </CM.Root>
+  );
+}
+
+function Items({ items }: { items: () => MenuEntry[] }) {
+  return (
+    <>
+      {items().map((it, i) =>
+        it === "sep" ? (
+          <CM.Separator key={`s${i}`} className="my-1 h-px bg-line" />
+        ) : (
+          <CM.Item
+            key={it.label}
+            className={`${itemCls} ${it.danger ? "data-[highlighted]:bg-[color-mix(in_srgb,var(--danger)_22%,transparent)] text-danger" : ""}`}
+            disabled={!!it.disabled}
+            title={typeof it.disabled === "string" ? it.disabled : undefined}
+            onSelect={it.onSelect}
+          >
+            <span>{it.label}</span>
+            {it.shortcut && <span className="text-[11px] text-fg-3">{it.shortcut}</span>}
+          </CM.Item>
+        ),
+      )}
+    </>
   );
 }

@@ -74,6 +74,8 @@ pub fn run() {
             commands::archive_open,
             commands::archives_list,
             commands::preview_file,
+            commands::analyzer_forget,
+            commands::analyzer_renamed,
             windows::send_to_main,
             windows::request_dock,
             commands::analyzer_start,

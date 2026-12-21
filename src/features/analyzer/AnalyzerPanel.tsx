@@ -1,13 +1,16 @@
 import { listen } from "@tauri-apps/api/event";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, ChevronRight, Copy, ExternalLink, FolderOpen, Link2, Loader2, PieChart, RotateCcw, Square } from "lucide-react";
+import { AlertTriangle, ChevronRight, Copy, Link2, Loader2, PieChart, RotateCcw, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes, formatDate } from "../../lib/format";
 import { api } from "../../lib/ipc";
-import { parentOf } from "../../lib/paths";
+import { baseName, parentOf } from "../../lib/paths";
 import { toastError } from "../../stores/ui";
 import type { AnalyzedFile, CategoryTotal, DuplicateReport, FileCategory, NexusError, ScanProgress, TreeNode } from "../../types/nexus";
-import { openLocation, type AnalyzerParams } from "../workspace/dock";
+import { BrowserMenu } from "../browser/BrowserMenu";
+import { useCapabilities } from "../queries";
+import type { AnalyzerParams } from "../workspace/dock";
+import { ItemButtons, ItemCtxContext, itemKeys, itemMenu, useItemCtx, type AnalyzerItem, type ItemCtx } from "./itemActions";
 import { Treemap } from "./Treemap";
 import { CATEGORY_LABEL, categoryVar } from "./colors";
 
@@ -21,30 +24,6 @@ const TABS: { id: Tab; label: string }[] = [
 
 const fmtCount = (n: number) => n.toLocaleString();
 const fmtTime = (ms: number) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
-
-/** Locate an item in a file pane (opens its folder) — the browser pane takes focus. */
-function locate(providerId: string, path: string, isDir = false) {
-  openLocation(providerId, isDir ? path : (parentOf(path) ?? path));
-}
-
-function ItemActions({ providerId, path, isDir }: { providerId: string; path: string; isDir?: boolean }) {
-  return (
-    <span className="flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-      <button type="button" title={isDir ? "Open this folder" : "Open the folder containing this file"} aria-label="Open in file pane" className="rounded-[2px] p-0.5 text-fg-3 hover:bg-bg-4 hover:text-fg-1" onClick={() => locate(providerId, path, isDir)}>
-        <FolderOpen size={12} />
-      </button>
-      <button
-        type="button"
-        title="Show in Windows Explorer"
-        aria-label="Show in Windows Explorer"
-        className="rounded-[2px] p-0.5 text-fg-3 hover:bg-bg-4 hover:text-fg-1"
-        onClick={() => api.revealInExplorer(path).catch((e) => toastError(e, "Couldn't open Explorer"))}
-      >
-        <ExternalLink size={12} />
-      </button>
-    </span>
-  );
-}
 
 export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
   const { providerId, path } = props.params;
@@ -92,7 +71,11 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
       const { scanId: existing, autoStart } = props.params;
       if (existing != null) {
         api.analyzerProgress(existing).then(
-          (p) => attach(existing, p),
+          (p) => {
+            // Only a scan of this tab's own folder (ids from an earlier run may be reused).
+            if (p.providerId === providerId && p.root.toLowerCase() === path.toLowerCase()) attach(existing, p);
+            else if (autoStart) start();
+          },
           // The scan is gone (e.g. NEXUS restarted): offer a new one, or start it if asked to.
           () => {
             if (autoStart) start();
@@ -122,6 +105,29 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
   }, [progress?.status, scanId]);
 
   const done = progress?.status === "completed" && scanId != null;
+  const caps = useCapabilities(providerId, path);
+  // Bumped when an item is deleted or renamed here, so every view re-reads the analysis.
+  const [rev, setRev] = useState(0);
+  const [category, setCategory] = useState<FileCategory | "">("");
+  const ctx = useMemo<ItemCtx | null>(
+    () =>
+      scanId == null
+        ? null
+        : {
+            scanId,
+            providerId,
+            recycleAvailable: caps.data?.delete?.level === "native",
+            onChanged: () => {
+              setRev((r) => r + 1);
+              // Keep the header totals in step with the analysis.
+              api.analyzerTree(scanId, 0, 0, 1).then(
+                (t) => setProgress((p) => (p ? { ...p, bytes: t.size, files: t.files, dirs: t.dirs } : p)),
+                () => {},
+              );
+            },
+          },
+    [scanId, providerId, caps.data],
+  );
 
   return (
     <div className="flex h-full flex-col bg-bg-1 text-[12.5px]">
@@ -150,7 +156,7 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
           <PieChart size={26} strokeWidth={1.4} aria-hidden />
           <p>See what is using space in this folder.</p>
           <button type="button" className="rounded-[3px] bg-accent px-3 py-1 font-medium text-white hover:brightness-110" onClick={start}>
-            Scan {path}
+            Scan {baseName(path) || path}
           </button>
         </div>
       )}
@@ -174,10 +180,21 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
             ))}
           </nav>
           <div className="min-h-0 flex-1">
-            {tab === "map" && <MapView scanId={scanId} providerId={providerId} />}
-            {tab === "largest" && <LargestView scanId={scanId} providerId={providerId} />}
-            {tab === "types" && <TypesView scanId={scanId} />}
-            {tab === "duplicates" && <DuplicatesView scanId={scanId} providerId={providerId} />}
+            <ItemCtxContext.Provider value={ctx}>
+              {tab === "map" && <MapView scanId={scanId} rev={rev} />}
+              {tab === "largest" && <LargestView scanId={scanId} rev={rev} category={category} setCategory={setCategory} />}
+              {tab === "types" && (
+                <TypesView
+                  scanId={scanId}
+                  rev={rev}
+                  onPick={(c) => {
+                    setCategory(c);
+                    setTab("largest");
+                  }}
+                />
+              )}
+              {tab === "duplicates" && <DuplicatesView scanId={scanId} rev={rev} />}
+            </ItemCtxContext.Provider>
           </div>
           {progress.issueCount > 0 && <Issues p={progress} />}
         </>
@@ -193,7 +210,7 @@ function ScanSummary({ p, scannedAt }: { p: ScanProgress | null; scannedAt: numb
   return (
     <div className="truncate text-[11.5px] text-fg-3">
       {parts.join(" · ")}
-      {p.status === "completed" && " · changes made since then are not shown"}
+      {p.status === "completed" && " · deletes and renames made here are reflected; other changes need a new scan"}
     </div>
   );
 }
@@ -253,7 +270,22 @@ function Issues({ p }: { p: ScanProgress }) {
 
 // ---- Map -------------------------------------------------------------------
 
-function MapView({ scanId, providerId }: { scanId: number; providerId: string }) {
+/** A row of the analysis with its right-click menu, hover buttons and keys. */
+function ItemRow({ it, className, children }: { it: AnalyzerItem; className: string; children: React.ReactNode }) {
+  const c = useItemCtx();
+  return (
+    <BrowserMenu items={() => (c ? itemMenu(c, it) : [])}>
+      <li tabIndex={0} className={`group outline-none focus-visible:bg-bg-3 ${className}`} onKeyDown={itemKeys(c, it)} aria-label={it.name}>
+        {children}
+        <ItemButtons it={it} />
+      </li>
+    </BrowserMenu>
+  );
+}
+
+function MapView({ scanId, rev }: { scanId: number; rev: number }) {
+  const c = useItemCtx();
+  const target = useRef<AnalyzerItem | null>(null);
   const [trail, setTrail] = useState<{ id: number; name: string }[]>([{ id: 0, name: "" }]);
   const [node, setNode] = useState<TreeNode | null>(null);
   const [error, setError] = useState<NexusError | null>(null);
@@ -274,7 +306,7 @@ function MapView({ scanId, providerId }: { scanId: number; providerId: string })
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scanId, current.id]);
+  }, [scanId, current.id, rev]);
 
   const drill = (id: number, name: string) => setTrail((t) => [...t, { id, name }]);
   if (error) return <ErrorBox e={error} />;
@@ -302,14 +334,23 @@ function MapView({ scanId, providerId }: { scanId: number; providerId: string })
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 p-1.5">
           {node.size > 0 ? (
-            <Treemap root={node} onOpenFolder={(id, name) => drill(id, name)} />
+            <BrowserMenu
+              items={() => {
+                const t = target.current;
+                return c && t ? itemMenu(c, t) : [{ label: "Right-click a folder or file in the map", onSelect: () => {}, disabled: true }];
+              }}
+            >
+              <div className="h-full w-full">
+                <Treemap root={node} onOpenFolder={(id, name) => drill(id, name)} onContextItem={(it) => (target.current = it)} />
+              </div>
+            </BrowserMenu>
           ) : (
             <p className="p-4 text-fg-3">This folder holds no file data.</p>
           )}
         </div>
         <ul aria-label="Contents by size" className="w-72 shrink-0 overflow-auto border-l border-line py-1">
           {kids.map((k) => (
-            <li key={k.id} className="group flex items-center gap-2 px-2 py-1 hover:bg-bg-3">
+            <ItemRow key={k.id} it={{ path: k.path, name: k.name, isDir: k.isDir, isLink: k.isLink }} className="flex items-center gap-2 px-2 py-1 hover:bg-bg-3">
               <span className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ background: k.isDir ? "var(--analysis)" : categoryVar(k.category) }} aria-hidden />
               <div className="min-w-0 flex-1">
                 {k.isDir && !k.isLink ? (
@@ -327,8 +368,7 @@ function MapView({ scanId, providerId }: { scanId: number; providerId: string })
                 </div>
               </div>
               <span className="w-16 shrink-0 text-right tabular-nums text-fg-2">{formatBytes(k.size)}</span>
-              <ItemActions providerId={providerId} path={k.path} isDir={k.isDir && !k.isLink} />
-            </li>
+            </ItemRow>
           ))}
           {node.rest && (
             <li className="px-2 py-1 text-fg-3">
@@ -344,17 +384,16 @@ function MapView({ scanId, providerId }: { scanId: number; providerId: string })
 
 // ---- Largest files ------------------------------------------------------------
 
-function LargestView({ scanId, providerId }: { scanId: number; providerId: string }) {
-  const [category, setCategory] = useState<FileCategory | "">("");
+function LargestView({ scanId, rev, category, setCategory }: { scanId: number; rev: number; category: FileCategory | ""; setCategory: (c: FileCategory | "") => void }) {
   const [files, setFiles] = useState<AnalyzedFile[] | null>(null);
+  useEffect(() => setFiles(null), [category]);
   useEffect(() => {
     let live = true;
-    setFiles(null);
     api.analyzerLargest(scanId, 200, category || null).then((f) => live && setFiles(f), (e) => toastError(e));
     return () => {
       live = false;
     };
-  }, [scanId, category]);
+  }, [scanId, category, rev]);
 
   return (
     <div className="flex h-full flex-col">
@@ -374,7 +413,7 @@ function LargestView({ scanId, providerId }: { scanId: number; providerId: strin
       </div>
       <ol className="min-h-0 flex-1 overflow-auto py-1">
         {files?.map((f, i) => (
-          <li key={f.id} className="group flex items-center gap-2 px-3 py-1 hover:bg-bg-3">
+          <ItemRow key={f.id} it={{ path: f.path, name: f.name, isDir: false }} className="flex items-center gap-2 px-3 py-1 hover:bg-bg-3">
             <span className="w-7 shrink-0 text-right tabular-nums text-fg-3">{i + 1}</span>
             <span className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ background: categoryVar(f.category) }} aria-hidden />
             <div className="min-w-0 flex-1">
@@ -386,8 +425,7 @@ function LargestView({ scanId, providerId }: { scanId: number; providerId: strin
             {f.remoteOnly && <span className="shrink-0 text-[11px] text-network" title="Stored online only (cloud placeholder); not using this space locally">online only</span>}
             <span className="w-28 shrink-0 text-right text-[11.5px] text-fg-3">{formatDate(f.modified)}</span>
             <span className="w-16 shrink-0 text-right tabular-nums text-fg-1">{formatBytes(f.size)}</span>
-            <ItemActions providerId={providerId} path={f.path} />
-          </li>
+          </ItemRow>
         ))}
         {files && files.length === 0 && <li className="px-3 py-2 text-fg-3">No files of this type.</li>}
         {!files && <li className="px-3 py-2 text-fg-3">Loading…</li>}
@@ -398,11 +436,11 @@ function LargestView({ scanId, providerId }: { scanId: number; providerId: strin
 
 // ---- Types ---------------------------------------------------------------------
 
-function TypesView({ scanId }: { scanId: number }) {
+function TypesView({ scanId, rev, onPick }: { scanId: number; rev: number; onPick: (c: FileCategory) => void }) {
   const [cats, setCats] = useState<CategoryTotal[] | null>(null);
   useEffect(() => {
     api.analyzerCategories(scanId).then(setCats, (e) => toastError(e));
-  }, [scanId]);
+  }, [scanId, rev]);
   const total = useMemo(() => cats?.reduce((s, c) => s + c.bytes, 0) ?? 0, [cats]);
   if (!cats) return <div className="p-4 text-fg-3">Loading…</div>;
   return (
@@ -426,7 +464,9 @@ function TypesView({ scanId }: { scanId: number }) {
             <tr key={c.category} className="border-t border-line">
               <td className="py-1">
                 <span className="mr-2 inline-block h-2.5 w-2.5 rounded-[2px] align-middle" style={{ background: categoryVar(c.category) }} aria-hidden />
-                {CATEGORY_LABEL[c.category]}
+                <button type="button" className="text-fg-1 hover:underline" title="Show the largest files of this type" onClick={() => onPick(c.category)}>
+                  {CATEGORY_LABEL[c.category]}
+                </button>
               </td>
               <td className="py-1 text-right tabular-nums text-fg-2">{fmtCount(c.files)}</td>
               <td className="py-1 text-right tabular-nums text-fg-1">{formatBytes(c.bytes)}</td>
@@ -449,14 +489,14 @@ const MIN_SIZES = [
   { v: 1, label: "Any size" },
 ];
 
-function DuplicatesView({ scanId, providerId }: { scanId: number; providerId: string }) {
+function DuplicatesView({ scanId, rev }: { scanId: number; rev: number }) {
   const [r, setR] = useState<DuplicateReport | null>(null);
   const [minSize, setMinSize] = useState(MIN_SIZES[0]!.v);
   const refresh = () => api.analyzerDuplicates(scanId).then(setR, (e) => toastError(e));
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scanId]);
+  }, [scanId, rev]);
   useEffect(() => {
     if (r?.status !== "running") return;
     const t = window.setInterval(refresh, 400);
@@ -519,12 +559,11 @@ function DuplicatesView({ scanId, providerId }: { scanId: number; providerId: st
             </div>
             <ul>
               {g.paths.map((p) => (
-                <li key={p} className="group flex items-center gap-2 py-0.5 pl-5 hover:bg-bg-3">
+                <ItemRow key={p} it={{ path: p, name: baseName(p), isDir: false }} className="flex items-center gap-2 py-0.5 pl-5 hover:bg-bg-3">
                   <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-1" title={p}>
                     {p}
                   </span>
-                  <ItemActions providerId={providerId} path={p} />
-                </li>
+                </ItemRow>
               ))}
             </ul>
           </li>
