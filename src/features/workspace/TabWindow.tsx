@@ -1,4 +1,5 @@
 import { EditWithDialog } from "../edit/EditWithDialog";
+import { useApplyAppearance } from "../../lib/appearance";
 import { startEditSync } from "../../stores/edits";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -29,17 +30,11 @@ const PANE_ID = "browser-tabwindow";
 export function TabWindow({ initial }: { initial: TabPayload }) {
   const theme = useWorkspace((s) => s.theme);
   const density = useWorkspace((s) => s.density);
+  const accent = useWorkspace((s) => s.accent);
+  useApplyAppearance(theme, accent, density);
   const [title, setTitle] = useState(initial.title);
   const params = useRef(initial.params);
   const label = getCurrentWindow().label;
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle("dark", theme === "dark");
-    root.classList.toggle("light", theme === "light");
-    root.classList.remove("density-compact", "density-comfortable");
-    if (density !== "default") root.classList.add(`density-${density}`);
-  }, [theme, density]);
 
   const current = (): TabPayload => {
     if (initial.component === "browser") {

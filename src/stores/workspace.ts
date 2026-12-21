@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isAccent, type AccentId, type Density, type ThemeChoice } from "../lib/appearance";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { isTabWindow, MAIN_PREFS_KEY, mainPrefs } from "../lib/tabWindow";
 import type { SortSpec } from "../lib/sort";
@@ -30,13 +31,14 @@ export interface Selection {
   cursor: string | null;
 }
 
-export type Theme = "dark" | "light";
-export type Density = "compact" | "default" | "comfortable";
+export type Theme = ThemeChoice;
+export type { Density };
 
 interface WorkspaceStore {
   panes: Record<string, PaneState>;
   activePaneId: string | null;
   theme: Theme;
+  accent: AccentId;
   density: Density;
   showHidden: boolean;
   /** Use Windows' own icons for files and folders where available. */
@@ -52,6 +54,7 @@ interface WorkspaceStore {
   setFilter: (id: string, filter: string) => void;
   setSelection: (id: string, sel: Selection) => void;
   setTheme: (t: Theme) => void;
+  setAccent: (a: AccentId) => void;
   setDensity: (d: Density) => void;
   setShowHidden: (v: boolean) => void;
   setSystemIcons: (v: boolean) => void;
@@ -88,6 +91,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         activePaneId: null,
         // Tab windows start from the main window's preferences.
         theme: (isTabWindow && mainPrefs().theme) || "dark",
+        accent: isTabWindow && isAccent(mainPrefs().accent) ? (mainPrefs().accent as AccentId) : "blue",
         density: (isTabWindow && mainPrefs().density) || "default",
         showHidden: (isTabWindow && mainPrefs().showHidden) || false,
         systemIcons: isTabWindow ? (mainPrefs().systemIcons ?? true) : true,
@@ -123,6 +127,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         setFilter: (id, filter) => update(id, (p) => ({ ...p, filter })),
         setSelection: (id, sel) => update(id, (p) => ({ ...p, ...sel })),
         setTheme: (theme) => set({ theme }),
+        setAccent: (accent) => set({ accent: isAccent(accent) ? accent : "blue" }),
         setDensity: (density) => set({ density }),
         setShowHidden: (showHidden) => set({ showHidden }),
         setSystemIcons: (systemIcons) => set({ systemIcons }),
@@ -138,6 +143,7 @@ export const useWorkspace = create<WorkspaceStore>()(
       // Selection and filters are transient; only navigation + preferences persist.
       partialize: (s) => ({
         theme: s.theme,
+        accent: s.accent,
         density: s.density,
         showHidden: s.showHidden,
         systemIcons: s.systemIcons,
@@ -155,6 +161,6 @@ if (isTabWindow && typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
     if (e.key !== MAIN_PREFS_KEY) return;
     const p = mainPrefs();
-    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden, systemIcons: p.systemIcons ?? s.systemIcons }));
+    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, accent: isAccent(p.accent) ? p.accent : s.accent, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden, systemIcons: p.systemIcons ?? s.systemIcons }));
   });
 }

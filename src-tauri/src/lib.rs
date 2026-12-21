@@ -168,6 +168,7 @@ pub fn run() {
             commands::edit_resolve,
             commands::edit_close,
             commands::transfer_history_clear,
+            commands::app_info,
             commands::saved_searches_list,
             commands::saved_search_add,
             commands::saved_search_delete,

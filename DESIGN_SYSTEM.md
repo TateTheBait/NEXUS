@@ -16,7 +16,7 @@ Tokens live in `src/styles.css` as CSS variables and are exposed to Tailwind via
 ## Semantic status colors
 | Token | Meaning — use only for this |
 |---|---|
-| `--accent` (blue) | Navigation, selection, active tab, focus ring, primary buttons |
+| `--accent` (blue by default; teal, green, violet, orange or pink in Settings) | Navigation, selection, active tab, focus ring, primary buttons. Set on `<html>` by `useApplyAppearance` (src/lib/appearance.ts) with a separate shade per theme; every shade keeps white button text at ≥ 3:1 contrast (unit-tested). |
 | `--success` (green) | Completed, verified, healthy, "Native" capability |
 | `--warning` (amber) | Pending, conflicts, incomplete, unstable, "Not yet" capability, low disk space (≥85%) |
 | `--danger` (red) | Errors, destructive actions, failed transfers, critical disk space (≥95%) |

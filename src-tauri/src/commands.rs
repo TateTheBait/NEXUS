@@ -88,6 +88,27 @@ pub fn reveal_in_explorer(app: tauri::AppHandle, path: String) -> NexusResult<()
         .map_err(|e| NexusError::new(ErrorKind::Io, "Windows Explorer could not show this item.").with_detail(e.to_string()))
 }
 
+/// Where NEXUS keeps its own data, for the Settings dialog. No secrets live there:
+/// passwords are in Windows Credential Manager.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    version: String,
+    data_dir: Option<String>,
+    database: Option<String>,
+}
+
+#[tauri::command]
+pub fn app_info(app: tauri::AppHandle) -> AppInfo {
+    use tauri::Manager;
+    let dir = app.path().app_data_dir().ok();
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        database: dir.as_ref().map(|d| d.join("nexus.db").to_string_lossy().into_owned()),
+        data_dir: dir.map(|d| d.to_string_lossy().into_owned()),
+    }
+}
+
 // ---- File operations -------------------------------------------------------
 
 #[tauri::command]

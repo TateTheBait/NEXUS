@@ -60,7 +60,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | `+` next to the tabs opens a new tab at the home folder | ✅ | Verified on screen. |
 | Move a tab to its own window (button next to the tabs, or drag the tab outside the main window) | 🟡 | Button verified on screen (the window shows only that tab). Dragging out needs a real-mouse check. |
 | Put a tab back in the main window (button in the tab window, or drag its tab chip onto the main window) | 🟡 | Button verified on screen. Drag back needs a real-mouse check. |
-| Tab windows follow the main window's theme, density and hidden-items settings | 🟡 | Implemented through the `storage` event; not checked on screen. |
+| Settings dialog (gear in the title bar): theme Dark / Light / follow Windows, six accent colours (each with a dark- and light-theme shade, white text kept at ≥ 3:1 contrast), row spacing, Windows icons, hidden items, default editor (or ask each time) and removing added editors, where NEXUS keeps its data (Show in Explorer), clearing transfer history. Changes apply at once | ✅ | Unit-tested (theme resolution, accent list, contrast). Verified on screen: light theme with violet accent across the app, Data and Editors sections showing this PC's real paths and editors. |
+| Tab windows follow the main window's theme, accent, density and hidden-items settings | 🟡 | Implemented through the `storage` event; not checked on screen. |
 
 ## Archives (Phase 7)
 
