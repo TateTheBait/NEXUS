@@ -81,6 +81,8 @@ impl NexusError {
         use std::io::ErrorKind as K;
         let (kind, message) = match err.kind() {
             K::NotFound => (ErrorKind::NotFound, format!("\"{path}\" no longer exists or cannot be found.")),
+            // Server paths (SFTP) start with "/": the server refused, not Windows.
+            K::PermissionDenied if path.starts_with('/') => (ErrorKind::PermissionDenied, format!("The server denied access to \"{path}\". Your account may not have permission there.")),
             K::PermissionDenied => (
                 ErrorKind::PermissionDenied,
                 format!("Windows denied access to \"{path}\". You may need different permissions to open it."),
@@ -104,7 +106,8 @@ impl NexusError {
                     ErrorKind::Unavailable,
                     format!("The network location for \"{path}\" is unreachable."),
                 ),
-                _ => (ErrorKind::Io, format!("Could not access \"{path}\".")),
+                // Say what the system or server reported instead of a bare "could not access".
+                _ => (ErrorKind::Io, format!("Could not access \"{path}\": {}.", err.to_string().trim_end_matches('.'))),
             },
         };
         let hint = match kind {

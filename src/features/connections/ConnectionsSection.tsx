@@ -1,12 +1,25 @@
+import { listen } from "@tauri-apps/api/event";
 import { HardDrive, Loader2, Plus, Server } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { queryClient } from "../../lib/queryClient";
 import { IconButton } from "../../components/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import type { ConnectionState } from "../../types/nexus";
+import type { ConnectionState, ConnStatus } from "../../types/nexus";
 import { BrowserMenu } from "../browser/BrowserMenu";
 import { useConnections } from "../queries";
 import { connectAndOpen, deleteConnection, disconnect, forgetHostKey } from "./connect";
 import { openConnectionEditor } from "./store";
+
+// Every state has its own words; the dot's colour is never the only signal.
+const STATUS: Record<ConnStatus, { label: string; dot: string }> = {
+  connected: { label: "Connected", dot: "bg-success" },
+  connecting: { label: "Connecting…", dot: "bg-warning" },
+  reconnecting: { label: "Reconnecting…", dot: "bg-warning" },
+  disconnected: { label: "Not connected", dot: "bg-fg-3" },
+  auth_required: { label: "Sign-in needed", dot: "bg-warning" },
+  error: { label: "Error", dot: "bg-danger" },
+  unavailable: { label: "Unavailable", dot: "bg-danger" },
+};
 
 function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -19,7 +32,9 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
       setBusy(false);
     }
   };
-  const status = busy ? "Connecting…" : c.connected ? "Connected" : "Not connected";
+  const st = STATUS[busy ? "connecting" : c.status] ?? STATUS.disconnected;
+  const status = st.label + (c.statusDetail && !busy ? ` — ${c.statusDetail}` : "");
+  const spinning = busy || c.status === "reconnecting" || c.status === "connecting";
   const where =
     c.protocol === "smb"
       ? `\\\\${c.host}\\${(c.startPath ?? "").split(/[\\/]/)[0]}${c.auth === "password" ? ` as ${c.username}` : ""}`
@@ -48,7 +63,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
           onAuxClick={(e) => e.button === 1 && open(true)}
         >
           <span className="relative shrink-0">
-            {busy ? (
+            {spinning ? (
               <Loader2 size={15} className="animate-spin text-network" aria-hidden />
             ) : c.protocol === "smb" ? (
               <HardDrive size={15} strokeWidth={1.75} className="text-network" aria-hidden />
@@ -57,14 +72,20 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
             )}
             <span
               aria-hidden
-              className={`absolute -bottom-0.5 -right-0.5 h-[7px] w-[7px] rounded-full border border-bg-1 ${c.connected ? "bg-success" : "bg-fg-3"}`}
+              className={`absolute -bottom-0.5 -right-0.5 h-[7px] w-[7px] rounded-full border border-bg-1 ${st.dot}`}
             />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate">{c.name}</span>
             <span className="block truncate text-[10.5px] text-fg-3">
-              {c.protocol === "smb" ? "SMB" : "SFTP"} · {where}
-              <span className="sr-only">, {status}</span>
+              {c.status === "connected" || c.status === "disconnected" ? (
+                <>
+                  {c.protocol === "smb" ? "SMB" : "SFTP"} · {where}
+                  <span className="sr-only">, {status}</span>
+                </>
+              ) : (
+                <span className={c.status === "error" || c.status === "unavailable" ? "text-danger" : "text-warning"}>{status}</span>
+              )}
             </span>
           </span>
         </button>
@@ -76,6 +97,14 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
 export function ConnectionsSection() {
   const { data = [], isPending, isError } = useConnections();
   const ws = useWorkspace();
+  // The backend reports state changes (lost, reconnecting, reconnected) as they happen.
+  useEffect(() => {
+    const un = listen("connections://changed", () => {
+      queryClient.invalidateQueries({ queryKey: ["connections"] });
+      queryClient.invalidateQueries({ queryKey: ["listing"] });
+    });
+    return () => void un.then((f) => f());
+  }, []);
   const activeProvider = ws.activePaneId && currentPath(ws.panes[ws.activePaneId]) ? ws.panes[ws.activePaneId]!.providerId : null;
   return (
     <section className="mb-2" aria-label="Remote and cloud">

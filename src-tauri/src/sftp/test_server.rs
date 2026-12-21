@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+/// Make new sessions advertise posix-rename@openssh.com and then fail it, like
+/// some non-OpenSSH servers do (tests only).
+pub static BROKEN_POSIX_RENAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct TestServer {
     pub port: u16,
     pub host_key: PublicKey,
@@ -174,7 +178,16 @@ impl russh_sftp::server::Handler for FsHandler {
     }
 
     async fn init(&mut self, _version: u32, _extensions: HashMap<String, String>) -> Result<Version, Self::Error> {
-        Ok(Version::new())
+        let mut v = Version::new();
+        if BROKEN_POSIX_RENAME.load(std::sync::atomic::Ordering::SeqCst) {
+            v.extensions.insert(russh_sftp::extensions::POSIX_RENAME.to_string(), "1".to_string());
+        }
+        Ok(v)
+    }
+
+    /// Only reached when BROKEN_POSIX_RENAME advertises posix-rename: fail it, as some servers do.
+    async fn extended(&mut self, _id: u32, _request: String, _data: Vec<u8>) -> Result<russh_sftp::protocol::Packet, Self::Error> {
+        Err(StatusCode::Failure)
     }
 
     async fn realpath(&mut self, id: u32, path: String) -> Result<Name, Self::Error> {

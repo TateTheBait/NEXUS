@@ -385,3 +385,74 @@ async fn signs_in_with_keys_from_an_ssh_agent() {
     }
     agent::set_pipe_for_tests(None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_works_when_the_server_fails_posix_rename() {
+    // Some servers (game-panel SFTP servers among them) advertise posix-rename and then
+    // fail it; replacing a file must fall back to remove + rename instead of failing.
+    test_server::BROKEN_POSIX_RENAME.store(true, std::sync::atomic::Ordering::SeqCst);
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    test_server::BROKEN_POSIX_RENAME.store(false, std::sync::atomic::Ordering::SeqCst);
+    fs::write(e.root.join("notes.txt"), b"old").unwrap();
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("notes.txt"), b"new contents").unwrap();
+    let t = transfers(&e);
+    let id = t.start(TransferKind::Copy, "local", vec![local.path().join("notes.txt").to_string_lossy().into()], &pid, "/", ConflictPolicy::Replace).unwrap();
+    let r = wait(&t, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(fs::read(e.root.join("notes.txt")).unwrap(), b"new contents");
+    // The rename used by editing (save over the server copy) works the same way.
+    let remote = e.mgr.vfs(&pid).unwrap();
+    fs::write(e.root.join("tmp.txt"), b"edited").unwrap();
+    tokio::task::spawn_blocking(move || remote.rename("/tmp.txt", "/notes.txt", true)).await.unwrap().unwrap();
+    assert_eq!(fs::read(e.root.join("notes.txt")).unwrap(), b"edited");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_session_reconnects_by_itself() {
+    let e = env().await;
+    let (id, pid) = connected(&e).await;
+    assert_eq!(e.mgr.status_of(id).0, ConnStatus::Connected);
+    // Simulate the network dropping the session.
+    let conn = e.mgr.conns.lock().unwrap().get(&id).cloned().unwrap();
+    conn.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await.unwrap();
+    for _ in 0..50 {
+        if !conn.is_open() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let listed = e.mgr.list().unwrap();
+    assert_eq!(listed[0].status, ConnStatus::Reconnecting);
+    assert!(!listed[0].connected);
+    // The password used for this session is still in memory: no prompt needed.
+    e.mgr.reconnect_dropped().await;
+    let listed = e.mgr.list().unwrap();
+    assert_eq!((listed[0].status, listed[0].connected), (ConnStatus::Connected, true), "{:?}", listed[0].status_detail);
+    assert!(e.mgr.vfs(&pid).is_ok(), "the same provider id works again");
+
+    // After a disconnect by the user, nothing reconnects and the secret is gone.
+    e.mgr.disconnect(id);
+    e.mgr.reconnect_dropped().await;
+    assert_eq!(e.mgr.status_of(id).0, ConnStatus::Disconnected);
+    assert!(e.mgr.session_secrets.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connection_status_explains_failures() {
+    let e = env().await;
+    let (id, _) = connected(&e).await;
+    e.mgr.disconnect(id);
+    // Wrong password: authentication required, without the password in the text.
+    let _ = e.mgr.connect(id, Some("wrong".into()), false).await.unwrap();
+    let (s, d) = e.mgr.status_of(id);
+    assert_eq!(s, ConnStatus::AuthRequired);
+    assert!(!d.unwrap_or_default().contains("wrong"));
+    // A server that isn't there: unavailable.
+    let mut p = profile(1);
+    p.name = "Nowhere".into();
+    let saved = e.mgr.save(p, None).unwrap();
+    assert!(e.mgr.connect(saved.id, Some(PASS.into()), false).await.is_err());
+    assert_eq!(e.mgr.status_of(saved.id).0, ConnStatus::Unavailable);
+}

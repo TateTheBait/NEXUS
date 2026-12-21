@@ -77,6 +77,19 @@ pub fn run() {
             app.manage(store);
             app.manage(sftp.clone());
 
+            // Connection states reach the sidebar as they change; dropped sessions reconnect by themselves.
+            let conn_app = app.handle().clone();
+            sftp.on_change(Arc::new(move || {
+                let _ = conn_app.emit("connections://changed", ());
+            }));
+            let watch = sftp.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    watch.reconnect_dropped().await;
+                }
+            });
+
             let handle = app.handle().clone();
             // Finished jobs go to the transfer history. Job ids restart each run, so the key includes the run.
             let history = app.state::<Arc<db::Store>>().inner().clone();

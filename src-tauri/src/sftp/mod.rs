@@ -17,8 +17,10 @@ use crate::vault;
 use provider::{SftpConn, SftpFs, SftpProvider};
 use serde::Serialize;
 use session::{HostKeyCheck, HostKeyInfo, OpenError, TestStep};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -55,7 +57,31 @@ pub struct ConnectionState {
     pub provider_id: String,
     pub connected: bool,
     pub has_saved_secret: bool,
+    pub status: ConnStatus,
+    /// Why the connection is in this state (an error message or progress); never a secret.
+    pub status_detail: Option<String>,
 }
+
+/// What the sidebar shows for a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnStatus {
+    Disconnected,
+    Connecting,
+    Connected,
+    /// The session dropped; NEXUS is connecting again by itself.
+    Reconnecting,
+    /// The server needs the password or passphrase again (connect to enter it).
+    AuthRequired,
+    Error,
+    /// The server can't be reached (offline, wrong address, timed out).
+    Unavailable,
+}
+
+/// Waits between automatic reconnect attempts after a session drops.
+const RECONNECT_DELAYS: [u64; 3] = [0, 3, 10];
+
+type Notify = Arc<dyn Fn() + Send + Sync>;
 
 struct PendingKey {
     info: HostKeyInfo,
@@ -69,6 +95,13 @@ pub struct SftpManager {
     smb: Mutex<HashMap<i64, Arc<smb::SmbConn>>>,
     /// Keys presented by servers the user has not decided about yet, by "host:port".
     pending: Mutex<HashMap<String, PendingKey>>,
+    status: Mutex<HashMap<i64, (ConnStatus, Option<String>)>>,
+    /// The secret a live session signed in with, in memory only, so a dropped
+    /// session can reconnect without asking. Wiped on disconnect.
+    session_secrets: Mutex<HashMap<i64, Zeroizing<String>>>,
+    /// Sessions that dropped and should be reconnected by `reconnect_dropped`.
+    dropped: Mutex<HashSet<i64>>,
+    notify: Mutex<Option<Notify>>,
 }
 
 fn secret_target(protocol: &str, id: i64) -> String {
@@ -85,6 +118,15 @@ pub fn provider_id_for(p: &ConnectionProfile) -> String {
         smb::provider_id(p.id)
     } else {
         provider::provider_id(p.id)
+    }
+}
+
+/// "Unavailable" for problems reaching the server, "Error" for everything else.
+fn status_for_error(e: &NexusError) -> ConnStatus {
+    match e.kind {
+        ErrorKind::Timeout | ErrorKind::Unavailable | ErrorKind::NotConnected | ErrorKind::ConnectionFailed => ConnStatus::Unavailable,
+        ErrorKind::AuthenticationFailed => ConnStatus::AuthRequired,
+        _ => ConnStatus::Error,
     }
 }
 
@@ -126,7 +168,89 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
 
 impl SftpManager {
     pub fn new(store: Arc<Store>, registry: Arc<ProviderRegistry>) -> Self {
-        Self { store, registry, conns: Mutex::new(HashMap::new()), smb: Mutex::new(HashMap::new()), pending: Mutex::new(HashMap::new()) }
+        Self {
+            store,
+            registry,
+            conns: Mutex::new(HashMap::new()),
+            smb: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            status: Mutex::new(HashMap::new()),
+            session_secrets: Mutex::new(HashMap::new()),
+            dropped: Mutex::new(HashSet::new()),
+            notify: Mutex::new(None),
+        }
+    }
+
+    /// Called whenever a connection's status changes (the app emits an event).
+    pub fn on_change(&self, f: Notify) {
+        *self.notify.lock().unwrap() = Some(f);
+    }
+
+    fn set_status(&self, id: i64, s: ConnStatus, detail: Option<String>) {
+        let changed = self.status.lock().unwrap().insert(id, (s, detail.clone())) != Some((s, detail));
+        if changed {
+            let n = self.notify.lock().unwrap().clone();
+            if let Some(n) = n {
+                n();
+            }
+        }
+    }
+
+    pub fn status_of(&self, id: i64) -> (ConnStatus, Option<String>) {
+        self.status.lock().unwrap().get(&id).cloned().unwrap_or((ConnStatus::Disconnected, None))
+    }
+
+    /// Record the result of a connection attempt.
+    fn record(&self, id: i64, r: &NexusResult<ConnectOutcome>) {
+        let (s, d) = match r {
+            Ok(ConnectOutcome::Connected { .. }) => (ConnStatus::Connected, None),
+            Ok(ConnectOutcome::NeedsSecret { rejected, what }) => (
+                ConnStatus::AuthRequired,
+                Some(if *rejected { format!("The server didn't accept the {what}. Connect to try again.") } else { format!("Connect to enter the {what}.") }),
+            ),
+            Ok(ConnectOutcome::HostKeyUnknown { .. }) => (ConnStatus::Disconnected, Some("The server's key hasn't been confirmed yet.".into())),
+            Ok(ConnectOutcome::HostKeyChanged { .. }) => (ConnStatus::Error, Some("The server's key changed, so NEXUS refused to connect. Connect to review it.".into())),
+            Err(e) => (status_for_error(e), Some(e.message.clone())),
+        };
+        self.set_status(id, s, d);
+    }
+
+    /// Reconnect sessions that dropped, when that needs no input from the user
+    /// (a key without passphrase, the SSH agent, a saved password, or the
+    /// password still held for this session). Run periodically by the app.
+    pub async fn reconnect_dropped(&self) {
+        // Notice sessions that closed since the last look.
+        let ids: Vec<i64> = self.conns.lock().unwrap().keys().copied().collect();
+        for id in ids {
+            let _ = self.live(id);
+        }
+        let todo: Vec<i64> = self.dropped.lock().unwrap().drain().collect();
+        for id in todo {
+            let Ok(profile) = self.store.get_connection(id) else { continue };
+            let secret = self.session_secrets.lock().unwrap().get(&id).map(|s| s.as_str().to_string());
+            let needs_input = profile.auth == AuthMethod::Password && secret.is_none() && !profile.remember_secret;
+            if needs_input {
+                self.set_status(id, ConnStatus::AuthRequired, Some("The connection was lost. Connect to sign in again.".into()));
+                continue;
+            }
+            for (i, wait) in RECONNECT_DELAYS.iter().enumerate() {
+                tokio::time::sleep(Duration::from_secs(*wait)).await;
+                // The user disconnected (or connected) meanwhile: stop.
+                if !matches!(self.status_of(id).0, ConnStatus::Reconnecting | ConnStatus::Error) || self.live(id).is_some() {
+                    break;
+                }
+                self.set_status(id, ConnStatus::Reconnecting, Some(format!("The connection was lost. Reconnecting (attempt {} of {})…", i + 1, RECONNECT_DELAYS.len())));
+                let r = self.connect_inner(id, secret.clone(), false).await;
+                let last = i + 1 == RECONNECT_DELAYS.len();
+                match &r {
+                    Err(_) if !last => continue,
+                    _ => {
+                        self.record(id, &r);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     fn live(&self, id: i64) -> Option<Arc<SftpConn>> {
@@ -134,9 +258,12 @@ impl SftpManager {
         match conns.get(&id) {
             Some(c) if c.is_open() => Some(c.clone()),
             Some(_) => {
-                // Dropped by the server or the network.
+                // Dropped by the server or the network: reconnect_dropped takes it from here.
                 conns.remove(&id);
+                drop(conns);
                 self.registry.remove(&provider::provider_id(id));
+                self.dropped.lock().unwrap().insert(id);
+                self.set_status(id, ConnStatus::Reconnecting, Some("The connection was lost. Reconnecting…".into()));
                 None
             }
             None => None,
@@ -150,7 +277,13 @@ impl SftpManager {
             .map(|p| {
                 let connected = if p.protocol == "smb" { self.smb.lock().unwrap().contains_key(&p.id) } else { self.live(p.id).is_some() };
                 let has_saved_secret = p.remember_secret && vault::load(&secret_target(&p.protocol, p.id)).ok().flatten().is_some();
-                ConnectionState { provider_id: provider_id_for(&p), connected, has_saved_secret, profile: p }
+                let (mut status, mut status_detail) = self.status_of(p.id);
+                if connected {
+                    (status, status_detail) = (ConnStatus::Connected, None);
+                } else if status == ConnStatus::Connected {
+                    status = ConnStatus::Disconnected;
+                }
+                ConnectionState { provider_id: provider_id_for(&p), connected, has_saved_secret, status, status_detail, profile: p }
             })
             .collect())
     }
@@ -205,6 +338,9 @@ impl SftpManager {
     }
 
     pub fn disconnect(&self, id: i64) {
+        self.dropped.lock().unwrap().remove(&id);
+        self.session_secrets.lock().unwrap().remove(&id);
+        self.set_status(id, ConnStatus::Disconnected, None);
         if let Some(c) = self.smb.lock().unwrap().remove(&id) {
             self.registry.remove(&c.pid);
             smb::close(&c);
@@ -244,6 +380,17 @@ impl SftpManager {
     /// Connect a saved profile. `secret` overrides the stored one; when `remember`
     /// is true and the connection succeeds, it is saved to Credential Manager.
     pub async fn connect(&self, id: i64, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
+        // A connect by the user takes over from any automatic reconnect.
+        self.dropped.lock().unwrap().remove(&id);
+        if self.live(id).is_none() {
+            self.set_status(id, ConnStatus::Connecting, None);
+        }
+        let r = self.connect_inner(id, secret, remember).await;
+        self.record(id, &r);
+        r
+    }
+
+    async fn connect_inner(&self, id: i64, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
         let profile = self.store.get_connection(id)?;
         if profile.protocol == "smb" {
             return self.connect_smb(profile, secret, remember).await;
@@ -290,6 +437,14 @@ impl SftpManager {
         });
         self.registry.register(Arc::new(SftpProvider(conn.clone())));
         self.conns.lock().unwrap().insert(id, conn.clone());
+        match secret {
+            Some(s) if profile.auth != AuthMethod::Agent => {
+                self.session_secrets.lock().unwrap().insert(id, Zeroizing::new(s));
+            }
+            _ => {
+                self.session_secrets.lock().unwrap().remove(&id);
+            }
+        }
         let _ = self.store.touch_connection(id);
         Ok(ConnectOutcome::Connected { provider_id: conn.provider_id(), start_path: start(&opened.home), home: opened.home })
     }

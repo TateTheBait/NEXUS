@@ -222,10 +222,15 @@ export interface ConnectionProfile {
   lastConnectedAt?: number | null;
 }
 
+export type ConnStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "auth_required" | "error" | "unavailable";
+
 export interface ConnectionState extends ConnectionProfile {
   providerId: string;
   connected: boolean;
   hasSavedSecret: boolean;
+  status: ConnStatus;
+  /** Why it is in this state (error message or progress); never a secret. */
+  statusDetail: string | null;
 }
 
 export interface HostKeyInfo {

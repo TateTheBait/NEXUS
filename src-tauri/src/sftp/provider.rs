@@ -469,9 +469,10 @@ impl Vfs for SftpFs {
 
     fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()> {
         if replace && self.lstat(to)?.is_some() {
-            // Atomic where the server supports posix-rename; otherwise remove then rename
-            // (the verified copy is already complete at this point).
-            if self.block(self.0.sftp.posix_rename(from, to))? {
+            // Atomic where the server supports posix-rename. Some servers advertise it but
+            // fail it (e.g. game-panel SFTP servers), so any failure falls back to
+            // remove then rename (the verified copy is already complete at this point).
+            if matches!(self.0.rt.block_on(self.0.sftp.posix_rename(from, to)), Ok(true)) {
                 return Ok(());
             }
             self.block(self.0.sftp.remove_file(to))?;
