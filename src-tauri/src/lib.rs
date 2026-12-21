@@ -7,6 +7,7 @@ pub mod providers;
 pub mod analyzer;
 pub mod archive;
 pub mod preview;
+pub mod shell_icon;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -74,6 +75,8 @@ pub fn run() {
             commands::archive_open,
             commands::archives_list,
             commands::preview_file,
+            commands::system_icon,
+            commands::read_image,
             commands::analyzer_forget,
             commands::analyzer_renamed,
             windows::send_to_main,

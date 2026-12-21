@@ -9,7 +9,7 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 |---|---|---|---|
 | 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks) done. Layouts/history in SQLite outstanding. |
 | 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts, accent colors, settings UI outstanding. |
-| 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
+| 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews (text, code, JSON, images), grid view with thumbnails and Windows icons done. PDF/media previews outstanding. |
 | 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
 | 6 | Storage analyzer | ✅ | Map, largest files and file types verified on a 926k-file scan; duplicate search seen running. | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
@@ -39,4 +39,4 @@ not implemented (the context menu covers it).
 - Phase 7 remainder: encrypted archives (password prompt, never stored in plain text); multi-part RAR.
 - Real-mouse check of tab drag-out / drag-back between windows.
 - Phase 9: install the setup on a clean PC; code signing; README screenshots.
-- Phase 3: grid view, PDF/media previews; Phase 8: search.
+- Phase 3: PDF/media previews; Phase 8: search.

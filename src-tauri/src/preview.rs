@@ -93,6 +93,22 @@ fn decode(bytes: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
+/// Raw bytes of an image file for thumbnails: image types only, up to the image limit.
+pub fn image_bytes(fs: &dyn Vfs, path: &str) -> NexusResult<Vec<u8>> {
+    let name = fs.file_name(path).unwrap_or_default();
+    if image_mime(&ext_of(&name)).is_none() {
+        return Err(NexusError::new(ErrorKind::Unsupported, "Not an image type NEXUS can show.").op("thumbnail"));
+    }
+    let st = fs
+        .lstat(path)
+        .map_err(|e| NexusError::from_io(&e, path).op("thumbnail"))?
+        .ok_or_else(|| NexusError::new(ErrorKind::NotFound, "This file no longer exists.").op("thumbnail"))?;
+    if st.kind != VKind::File || st.size > IMAGE_LIMIT {
+        return Err(NexusError::new(ErrorKind::Unsupported, "Too large for a thumbnail.").op("thumbnail"));
+    }
+    read_up_to(fs, path, IMAGE_LIMIT as usize)
+}
+
 pub fn preview(fs: &dyn Vfs, path: &str) -> NexusResult<Preview> {
     let st = fs
         .lstat(path)

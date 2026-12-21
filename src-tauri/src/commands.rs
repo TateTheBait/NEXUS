@@ -355,6 +355,9 @@ pub fn archives_list(archives: State<'_, std::sync::Arc<crate::archive::ArchiveM
 pub async fn preview_file(transfers: State<'_, crate::transfer::TransferManager>, provider_id: String, path: String) -> NexusResult<crate::preview::Preview> {
     let fs = transfers.vfs(&provider_id)?;
     let path = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("preview"))?;
+    if is_online_only(&provider_id, &path) {
+        return Ok(crate::preview::Preview::Unsupported { reason: "This file is stored online only. NEXUS doesn't preview it, because reading it would download it.".into() });
+    }
     off_main(move || crate::preview::preview(fs.as_ref(), &path)).await
 }
 
@@ -368,4 +371,34 @@ pub async fn analyzer_forget(analyzer: AnalyzerState<'_>, id: u64, paths: Vec<St
 pub async fn analyzer_renamed(analyzer: AnalyzerState<'_>, id: u64, path: String, new_name: String) -> NexusResult<()> {
     let a = analyzer.inner().clone();
     off_main(move || a.renamed(id, &path, &new_name)).await
+}
+
+// ---- Icons and thumbnails --------------------------------------------------
+
+/// Windows shell icon for an entry, as PNG bytes (empty if there is none).
+#[tauri::command]
+pub async fn system_icon(provider_id: String, path: String, is_dir: bool, size: u32) -> NexusResult<tauri::ipc::Response> {
+    let local = provider_id == "local";
+    let real = local || provider_id.starts_with("smb:");
+    let key = crate::shell_icon::key_for(&path, is_dir, real, local);
+    let png = off_main(move || Ok(crate::shell_icon::icon(key, crate::shell_icon::IconSize::from_px(size)))).await?;
+    Ok(tauri::ipc::Response::new(png.unwrap_or_default()))
+}
+
+/// The bytes of an image file (for thumbnails, decoded and shrunk in the view).
+#[tauri::command]
+pub async fn read_image(transfers: State<'_, crate::transfer::TransferManager>, provider_id: String, path: String) -> NexusResult<tauri::ipc::Response> {
+    let fs = transfers.vfs(&provider_id)?;
+    let path = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("thumbnail"))?;
+    if is_online_only(&provider_id, &path) {
+        return Err(NexusError::new(ErrorKind::Unsupported, "Stored online only; no thumbnail, so it isn't downloaded.").op("thumbnail"));
+    }
+    let bytes = off_main(move || crate::preview::image_bytes(fs.as_ref(), &path)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// True for a cloud placeholder on this PC or a share (reading it would download it).
+fn is_online_only(provider_id: &str, path: &str) -> bool {
+    (provider_id == "local" || provider_id.starts_with("smb:"))
+        && std::fs::symlink_metadata(path).map(|m| crate::providers::local::online_only(&m)).unwrap_or(false)
 }

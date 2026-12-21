@@ -179,6 +179,7 @@ fn entry(path: &str, name: &str, md: &Metadata) -> Entry {
         hidden: name.starts_with('.'),
         system: false,
         readonly: md.permissions.map(|m| m & 0o222 == 0).unwrap_or(false),
+        online_only: false,
     }
 }
 

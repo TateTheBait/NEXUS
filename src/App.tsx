@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Square, Sun } from "lucide-react";
+import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Square, Sun, Shapes } from "lucide-react";
 import { DialogHost } from "./components/DialogHost";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toasts } from "./components/Toasts";
@@ -85,6 +85,13 @@ function TopBar() {
           <input type="checkbox" className="accent-[var(--accent)]" checked={ws.showHidden} onChange={(e) => ws.setShowHidden(e.target.checked)} />
           Hidden items
         </label>
+        <IconButton
+          label={ws.systemIcons ? "Using Windows icons for files and folders (click for NEXUS icons)" : "Using NEXUS icons (click for Windows icons)"}
+          active={ws.systemIcons}
+          onClick={() => ws.setSystemIcons(!ws.systemIcons)}
+        >
+          <Shapes size={14} />
+        </IconButton>
         <IconButton
           label={`Row density: ${ws.density}`}
           onClick={() => ws.setDensity(DENSITIES[(DENSITIES.indexOf(ws.density) + 1) % DENSITIES.length]!)}

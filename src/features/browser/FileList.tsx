@@ -1,16 +1,20 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { EntryIcon } from "../../components/icons";
 import { formatBytes, formatDate } from "../../lib/format";
 import { typeLabel, type SortKey, type SortSpec } from "../../lib/sort";
 import { isContainer, type Entry } from "../../types/nexus";
 import { useUi } from "../../stores/ui";
 import { NEXUS_MIME, setDrag } from "./dnd";
-import type { Selection } from "../../stores/workspace";
+import type { PaneView, Selection } from "../../stores/workspace";
+import { useThumbnail } from "../../lib/systemIcons";
 import { clickSelect, moveSelect } from "./selection";
 
 interface Props {
+  providerId: string;
+  /** Details list or grid of tiles. */
+  view: PaneView;
   entries: Entry[];
   sel: Selection;
   sort: SortSpec;
@@ -43,7 +47,11 @@ export function columnsForWidth(width: number): Col[] {
   return ALL_COLS.filter((c) => keep.includes(c.key));
 }
 
-export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto }: Props) {
+/** Tile size per density (width; height adds two lines of name). */
+const TILE = { 22: 96, 26: 112, 30: 136 } as Record<number, number>;
+
+export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto }: Props) {
+  const grid = view === "grid";
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -54,20 +62,26 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const cols = columnsForWidth(width);
+  const cols = grid ? ALL_COLS : columnsForWidth(width);
+  const tileW = TILE[rowHeight] ?? 112;
+  const tileH = tileW + 30;
+  // Tiles per row in grid view (the list's padding is 8 px each side).
+  const perRow = grid ? Math.max(1, Math.floor((width - 16) / tileW)) : 1;
+  const lineCount = grid ? Math.ceil(entries.length / perRow) : entries.length;
+  const lineHeight = grid ? tileH : rowHeight;
   const gridTemplateColumns = cols.map((c) => c.width).join(" ");
   const selected = new Set(sel.selection);
   const paths = entries.map((e) => e.path);
   const virt = useVirtualizer({
-    count: entries.length,
+    count: lineCount,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 12,
+    estimateSize: () => lineHeight,
+    overscan: grid ? 3 : 12,
   });
 
   useEffect(() => {
     virt.measure();
-  }, [rowHeight, virt]);
+  }, [lineHeight, perRow, virt]);
 
   useEffect(() => {
     if (focusSignal > 0) scrollRef.current?.focus();
@@ -84,18 +98,27 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
   const moveTo = (to: number, extend: boolean) => {
     if (entries.length === 0) return;
     onSelect(moveSelect(paths, sel, to, extend));
-    virt.scrollToIndex(Math.max(0, Math.min(entries.length - 1, to)), { align: "auto" });
+    const idx = Math.max(0, Math.min(entries.length - 1, to));
+    virt.scrollToIndex(Math.floor(idx / perRow), { align: "auto" });
   };
 
   const handleKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (onKeyDown(e)) return;
-    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 300) / rowHeight) - 1);
+    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 300) / lineHeight) - 1) * perRow;
     const handled = (() => {
       switch (e.key) {
         case "ArrowDown":
-          moveTo(cursorIndex + 1, e.shiftKey);
+          moveTo(cursorIndex < 0 ? 0 : Math.min(entries.length - 1, cursorIndex + perRow), e.shiftKey);
           return true;
         case "ArrowUp":
+          moveTo(cursorIndex < 0 ? 0 : Math.max(0, cursorIndex - perRow), e.shiftKey);
+          return true;
+        case "ArrowRight":
+          if (!grid) return false;
+          moveTo(cursorIndex + 1, e.shiftKey);
+          return true;
+        case "ArrowLeft":
+          if (!grid) return false;
           moveTo(cursorIndex < 0 ? 0 : cursorIndex - 1, e.shiftKey);
           return true;
         case "PageDown":
@@ -129,9 +152,58 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
     if (handled) e.preventDefault();
   };
 
+  const itemState = (entry: Entry, idx: number) => ({
+    isSel: selected.has(entry.path),
+    isFocus: idx === cursorIndex,
+    dim: !!(entry.hidden || entry.system || cutPaths?.has(entry.path)),
+    isDrop: dropTarget === entry.path,
+  });
+
+  /** Mouse, drag and drop behaviour shared by rows and tiles. */
+  const itemHandlers = (entry: Entry, idx: number) => ({
+    onMouseDown: (ev: MouseEvent) => {
+      if (ev.button === 0) clickRow(ev, idx);
+    },
+    onDoubleClick: () => onOpen(entry),
+    onContextMenu: () => {
+      if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
+    },
+    draggable: true,
+    onDragStart: (ev: DragEvent) => {
+      if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
+      const paths = onDragStartEntries(entry);
+      ev.dataTransfer.setData(NEXUS_MIME, JSON.stringify(paths));
+      ev.dataTransfer.setData("text/plain", paths.join("\n"));
+      ev.dataTransfer.effectAllowed = "copyMove";
+    },
+    onDragEnd: () => setDrag(null),
+    onDragLeave: () => {
+      if (dropTarget === entry.path) setDropTarget(null);
+    },
+    onDragOver: (ev: DragEvent) => {
+      if (!isContainer(entry) || !ev.dataTransfer.types.includes(NEXUS_MIME) || !canDropInto(entry.path)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.dataTransfer.dropEffect = ev.ctrlKey ? "copy" : "move";
+      if (dropTarget !== entry.path) setDropTarget(entry.path);
+    },
+    onDrop: (ev: DragEvent) => {
+      if (!isContainer(entry) || !canDropInto(entry.path)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setDropTarget(null);
+      onDropInto(entry.path, { ctrl: ev.ctrlKey, shift: ev.shiftKey });
+    },
+  });
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div role="row" style={{ gridTemplateColumns }} className={`grid h-6 shrink-0 border-b border-line bg-bg-1 text-[11px] text-fg-3`}>
+      <div
+        role="row"
+        style={grid ? undefined : { gridTemplateColumns }}
+        className={`${grid ? "flex items-center gap-0.5 px-2" : "grid"} h-6 shrink-0 border-b border-line bg-bg-1 text-[11px] text-fg-3`}
+      >
+        {grid && <span className="mr-1">Sort by</span>}
         {cols.map((h) => {
           const active = sort.key === h.key;
           return (
@@ -140,7 +212,7 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
               type="button"
               role="columnheader"
               aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-              className={`flex items-center gap-1 border-r border-line px-2 hover:bg-bg-3 hover:text-fg-1 ${h.align === "right" ? "justify-end" : ""} ${active ? "text-fg-1" : ""}`}
+              className={`flex items-center gap-1 px-2 hover:bg-bg-3 hover:text-fg-1 ${grid ? "h-5 rounded-[3px]" : "border-r border-line"} ${!grid && h.align === "right" ? "justify-end" : ""} ${active ? "text-fg-1" : ""} ${grid && active ? "bg-bg-3" : ""}`}
               onClick={() => onSort({ key: h.key, dir: active && sort.dir === "asc" ? "desc" : "asc" })}
             >
               {h.label}
@@ -154,7 +226,7 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
         role="grid"
         aria-label="Files"
         aria-multiselectable
-        aria-rowcount={entries.length}
+        aria-rowcount={lineCount}
         tabIndex={0}
         className="relative min-h-0 flex-1 overflow-auto outline-none"
         onKeyDown={handleKey}
@@ -167,57 +239,64 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
       >
         <div style={{ height: virt.getTotalSize(), position: "relative" }}>
           {virt.getVirtualItems().map((vi) => {
+            if (grid) {
+              const first = vi.index * perRow;
+              return (
+                <div
+                  key={vi.key}
+                  role="row"
+                  aria-rowindex={vi.index + 1}
+                  className="absolute left-2 right-2 flex"
+                  style={{ height: vi.size, transform: `translateY(${vi.start}px)` }}
+                  // Empty space between tiles clears the selection, like the list background.
+                  onMouseDown={(e) => {
+                    if (e.target === e.currentTarget && e.button === 0) onSelect({ selection: [], anchor: null, cursor: null });
+                  }}
+                  onContextMenu={(e) => {
+                    if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
+                  }}
+                >
+                  {entries.slice(first, first + perRow).map((entry, j) => {
+                    const idx = first + j;
+                    const st = itemState(entry, idx);
+                    return (
+                      <div
+                        key={entry.path}
+                        role="gridcell"
+                        aria-selected={st.isSel}
+                        title={entry.name}
+                        className={`m-0.5 flex flex-col items-center gap-1 rounded-[4px] px-1 pt-2 text-fg-1 ${st.isSel ? "bg-accent-soft" : "hover:bg-bg-3"} ${
+                          st.isFocus ? "outline outline-1 -outline-offset-1 outline-accent" : ""
+                        } ${st.dim ? "opacity-55" : ""} ${st.isDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
+                        style={{ width: tileW - 4, height: tileH - 4 }}
+                        {...itemHandlers(entry, idx)}
+                      >
+                        <Tile providerId={providerId} entry={entry} size={tileW - 40} />
+                        <span className="line-clamp-2 w-full break-words text-center text-[11.5px] leading-[1.3]">{entry.name}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            }
             const entry = entries[vi.index]!;
-            const isSel = selected.has(entry.path);
-            const isFocus = vi.index === cursorIndex;
+            const st = itemState(entry, vi.index);
             return (
               <div
                 key={entry.path}
                 role="row"
                 aria-rowindex={vi.index + 1}
-                aria-selected={isSel}
+                aria-selected={st.isSel}
                 className={`absolute left-0 right-0 grid items-center text-fg-1 ${
-                  isSel ? "bg-accent-soft" : vi.index % 2 ? "bg-bg-1" : "bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))]"
-                } ${isSel ? "" : "hover:bg-bg-3"} ${isFocus ? "shadow-[inset_2px_0_0_var(--accent)]" : ""} ${
-                  entry.hidden || entry.system || cutPaths?.has(entry.path) ? "opacity-55" : ""
-                } ${dropTarget === entry.path ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
+                  st.isSel ? "bg-accent-soft" : vi.index % 2 ? "bg-bg-1" : "bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))]"
+                } ${st.isSel ? "" : "hover:bg-bg-3"} ${st.isFocus ? "shadow-[inset_2px_0_0_var(--accent)]" : ""} ${st.dim ? "opacity-55" : ""} ${
+                  st.isDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""
+                }`}
                 style={{ height: vi.size, transform: `translateY(${vi.start}px)`, gridTemplateColumns }}
-                onMouseDown={(ev) => {
-                  if (ev.button === 0) clickRow(ev, vi.index);
-                }}
-                onDoubleClick={() => onOpen(entry)}
-                onContextMenu={() => {
-                  if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
-                }}
-                draggable
-                onDragStart={(ev) => {
-                  if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
-                  const paths = onDragStartEntries(entry);
-                  ev.dataTransfer.setData(NEXUS_MIME, JSON.stringify(paths));
-                  ev.dataTransfer.setData("text/plain", paths.join("\n"));
-                  ev.dataTransfer.effectAllowed = "copyMove";
-                }}
-                onDragEnd={() => setDrag(null)}
-                onDragLeave={() => {
-                  if (dropTarget === entry.path) setDropTarget(null);
-                }}
-                onDragOver={(ev) => {
-                  if (!isContainer(entry) || !ev.dataTransfer.types.includes(NEXUS_MIME) || !canDropInto(entry.path)) return;
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  ev.dataTransfer.dropEffect = ev.ctrlKey ? "copy" : "move";
-                  if (dropTarget !== entry.path) setDropTarget(entry.path);
-                }}
-                onDrop={(ev) => {
-                  if (!isContainer(entry) || !canDropInto(entry.path)) return;
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  setDropTarget(null);
-                  onDropInto(entry.path, { ctrl: ev.ctrlKey, shift: ev.shiftKey });
-                }}
+                {...itemHandlers(entry, vi.index)}
               >
                 {cols.map((c) => (
-                  <Cell key={c.key} col={c.key} entry={entry} />
+                  <Cell key={c.key} col={c.key} entry={entry} providerId={providerId} />
                 ))}
               </div>
             );
@@ -228,12 +307,27 @@ export function FileList({ entries, sel, sort, rowHeight, onSort, onSelect, onOp
   );
 }
 
-function Cell({ col, entry }: { col: SortKey; entry: Entry }) {
+/** Thumbnail for images, otherwise the (Windows or built-in) icon. */
+function Tile({ providerId, entry, size }: { providerId: string; entry: Entry; size: number }) {
+  const px = Math.round(size * (window.devicePixelRatio || 1));
+  const thumb = useThumbnail(providerId, entry, px, true);
+  return (
+    <div className="flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+      {thumb.url ? (
+        <img src={thumb.url} alt="" draggable={false} className="max-h-full max-w-full rounded-[2px] object-contain shadow-sm" />
+      ) : (
+        <EntryIcon entry={entry} size={Math.round(size * 0.75)} providerId={providerId} />
+      )}
+    </div>
+  );
+}
+
+function Cell({ col, entry, providerId }: { col: SortKey; entry: Entry; providerId: string }) {
   switch (col) {
     case "name":
       return (
         <div role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
-          <EntryIcon entry={entry} />
+          <EntryIcon entry={entry} size={16} providerId={providerId} />
           <span className="truncate" title={entry.name}>
             {entry.name}
           </span>

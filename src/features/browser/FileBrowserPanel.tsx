@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, LayoutGrid, List, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -146,6 +146,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       renameEntry(id, providerId, selectedEntries[0]!);
     } else if (e.key === "Delete" && selectedEntries.length > 0 && can("delete")) {
       deleteEntries(providerId, selectedEntries, { permanent: e.shiftKey, recycleAvailable });
+    } else if (e.ctrlKey && e.shiftKey && (e.code === "Digit2" || e.code === "Digit6")) {
+      // As in Explorer: Ctrl+Shift+2 large icons, Ctrl+Shift+6 details.
+      ws.setView(id, e.code === "Digit2" ? "grid" : "details");
     } else if (e.ctrlKey && e.shiftKey && k === "n" && can("create_directory")) {
       newFolder(id, providerId, path);
     } else if (e.ctrlKey && !e.shiftKey && k === "c" && selectedEntries.length > 0) {
@@ -239,6 +242,12 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
             <Search size={13} />
           </IconButton>
         )}
+        <IconButton
+          label={pane.view === "grid" ? "Show as a details list (Ctrl+Shift+6)" : "Show as a grid with thumbnails (Ctrl+Shift+2)"}
+          onClick={() => ws.setView(id, pane.view === "grid" ? "details" : "grid")}
+        >
+          {pane.view === "grid" ? <List size={13} /> : <LayoutGrid size={13} />}
+        </IconButton>
         {usesWindowsPaths(providerId) && (
           <IconButton label="Analyze storage in this folder" onClick={() => openAnalyzer(providerId, path)}>
             <PieChart size={13} />
@@ -326,6 +335,8 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
               </div>
             ) : (
               <FileList
+                providerId={providerId}
+                view={pane.view ?? "details"}
                 entries={visible}
                 sel={pane}
                 sort={pane.sort}

@@ -114,7 +114,7 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
         {selected.length === 1 ? (
           <>
             <div className="mb-2 flex items-center gap-2">
-              <EntryIcon entry={selected[0]!} size={18} />
+              <EntryIcon entry={selected[0]!} size={18} providerId={providerId} />
               <h3 className="truncate font-semibold text-fg-1">{selected[0]!.name}</h3>
             </div>
             <EntryDetails e={selected[0]!} />

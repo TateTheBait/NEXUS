@@ -55,6 +55,9 @@ pub struct Entry {
     pub hidden: bool,
     pub system: bool,
     pub readonly: bool,
+    /// A cloud placeholder (OneDrive etc.): reading its contents would download it.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub online_only: bool,
 }
 
 impl Entry {

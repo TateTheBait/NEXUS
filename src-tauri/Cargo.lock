@@ -2739,6 +2739,7 @@ dependencies = [
  "dirs 6.0.0",
  "flate2",
  "lzma-rust2 0.15.8",
+ "png",
  "rand",
  "rusqlite",
  "russh",

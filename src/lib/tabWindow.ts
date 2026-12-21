@@ -29,7 +29,7 @@ export const tabPayload: TabPayload | null = parse();
 export const isTabWindow = tabPayload !== null;
 
 /** Theme / density / hidden-items preferences saved by the main window. */
-export function mainPrefs(): { theme?: "dark" | "light"; density?: "compact" | "default" | "comfortable"; showHidden?: boolean } {
+export function mainPrefs(): { theme?: "dark" | "light"; density?: "compact" | "default" | "comfortable"; showHidden?: boolean; systemIcons?: boolean } {
   try {
     return JSON.parse(localStorage.getItem(MAIN_PREFS_KEY) ?? "{}")?.state ?? {};
   } catch {

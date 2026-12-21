@@ -527,6 +527,7 @@ impl ArchiveIndex {
             hidden: false,
             system: false,
             readonly: true,
+            online_only: false,
         }
     }
 

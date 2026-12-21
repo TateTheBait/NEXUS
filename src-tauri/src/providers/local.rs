@@ -46,6 +46,20 @@ fn attrs(md: &fs::Metadata) -> (bool, bool, bool) {
     (a & 0x2 != 0, a & 0x4 != 0, a & 0x1 != 0)
 }
 
+/// A cloud placeholder whose contents are not on this PC (reading would download it).
+#[cfg(windows)]
+pub fn online_only(md: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x400000;
+    md.file_attributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
+}
+#[cfg(not(windows))]
+pub fn online_only(_: &fs::Metadata) -> bool {
+    false
+}
+
 #[cfg(not(windows))]
 fn attrs(md: &fs::Metadata) -> (bool, bool, bool) {
     (false, false, md.permissions().readonly())
@@ -83,6 +97,7 @@ pub fn entry_from_path(path: &Path, name: String, md: &fs::Metadata) -> Entry {
         hidden,
         system,
         readonly,
+        online_only: kind == EntryKind::File && online_only(md),
     }
 }
 

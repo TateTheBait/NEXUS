@@ -18,7 +18,11 @@ export interface PaneState {
   anchor: string | null;
   /** Keyboard cursor (focused row). */
   cursor: string | null;
+  /** Details list (default) or grid of tiles. */
+  view?: PaneView;
 }
+
+export type PaneView = "details" | "grid";
 
 export interface Selection {
   selection: string[];
@@ -35,6 +39,8 @@ interface WorkspaceStore {
   theme: Theme;
   density: Density;
   showHidden: boolean;
+  /** Use Windows' own icons for files and folders where available. */
+  systemIcons: boolean;
 
   ensurePane: (id: string, providerId: string, path: string) => void;
   removePane: (id: string) => void;
@@ -48,6 +54,8 @@ interface WorkspaceStore {
   setTheme: (t: Theme) => void;
   setDensity: (d: Density) => void;
   setShowHidden: (v: boolean) => void;
+  setSystemIcons: (v: boolean) => void;
+  setView: (id: string, view: PaneView) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -82,6 +90,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         theme: (isTabWindow && mainPrefs().theme) || "dark",
         density: (isTabWindow && mainPrefs().density) || "default",
         showHidden: (isTabWindow && mainPrefs().showHidden) || false,
+        systemIcons: isTabWindow ? (mainPrefs().systemIcons ?? true) : true,
 
         ensurePane: (id, providerId, path) =>
           set((s) =>
@@ -116,6 +125,8 @@ export const useWorkspace = create<WorkspaceStore>()(
         setTheme: (theme) => set({ theme }),
         setDensity: (density) => set({ density }),
         setShowHidden: (showHidden) => set({ showHidden }),
+        setSystemIcons: (systemIcons) => set({ systemIcons }),
+        setView: (id, view) => update(id, (p) => ({ ...p, view })),
       };
     },
     {
@@ -129,6 +140,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         theme: s.theme,
         density: s.density,
         showHidden: s.showHidden,
+        systemIcons: s.systemIcons,
         activePaneId: s.activePaneId,
         panes: Object.fromEntries(
           Object.entries(s.panes).map(([k, p]) => [k, { ...p, selection: [], anchor: null, cursor: null, filter: "", history: [p.history[p.index]!], providers: [p.providerId], index: 0 }]),
@@ -143,6 +155,6 @@ if (isTabWindow && typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
     if (e.key !== MAIN_PREFS_KEY) return;
     const p = mainPrefs();
-    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden }));
+    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden, systemIcons: p.systemIcons ?? s.systemIcons }));
   });
 }

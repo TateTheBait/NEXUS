@@ -48,6 +48,8 @@ export interface Entry {
   hidden: boolean;
   system: boolean;
   readonly: boolean;
+  /** Cloud placeholder (OneDrive etc.); reading it would download it. */
+  onlineOnly?: boolean;
 }
 
 export interface Listing {

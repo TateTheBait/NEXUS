@@ -47,6 +47,10 @@ export const api = {
   archiveOpen: (providerId: string, path: string) => call<ArchiveInfo>("archive_open", { providerId, path }),
   archivesList: () => call<ArchiveInfo[]>("archives_list"),
   previewFile: (providerId: string, path: string) => call<FilePreviewData>("preview_file", { providerId, path }),
+  /** PNG bytes of the Windows icon (empty when there is none). */
+  systemIcon: (providerId: string, path: string, isDir: boolean, size: number) => call<ArrayBuffer>("system_icon", { providerId, path, isDir, size }),
+  /** Raw bytes of an image file, for thumbnails. */
+  readImage: (providerId: string, path: string) => call<ArrayBuffer>("read_image", { providerId, path }),
   analyzerStart: (providerId: string, path: string) => call<number>("analyzer_start", { providerId, path }),
   analyzerProgress: (id: number) => call<ScanProgress>("analyzer_progress", { id }),
   analyzerCancel: (id: number) => call<void>("analyzer_cancel", { id }),

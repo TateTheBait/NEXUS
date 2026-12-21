@@ -3,6 +3,7 @@ import {
   FolderSymlink, HardDrive, Link2, MemoryStick, Network, Cog, Usb, type LucideIcon,
 } from "lucide-react";
 import { categoryOf, type FileCategory } from "../lib/fileCategory";
+import { useSystemIcon } from "../lib/systemIcons";
 import { isContainer, type DriveType, type Entry } from "../types/nexus";
 
 const CATEGORY_ICON: Record<FileCategory, LucideIcon> = {
@@ -18,7 +19,17 @@ const CATEGORY_ICON: Record<FileCategory, LucideIcon> = {
   other: File,
 };
 
-export function EntryIcon({ entry, size = 15 }: { entry: Entry; size?: number }) {
+/**
+ * Icon for a file or folder. With `providerId`, Windows' own icon is used where
+ * there is one (and the preference is on); the built-in icon shows meanwhile.
+ */
+export function EntryIcon({ entry, size = 15, providerId }: { entry: Entry; size?: number; providerId?: string }) {
+  const sys = useSystemIcon(providerId, entry, size);
+  if (sys) return <img src={sys} width={size} height={size} alt="" draggable={false} className="shrink-0 object-contain" aria-hidden />;
+  return <BuiltInIcon entry={entry} size={size} />;
+}
+
+function BuiltInIcon({ entry, size }: { entry: Entry; size: number }) {
   const folder = isContainer(entry);
   const cat = categoryOf(entry.extension, folder);
   const Icon = entry.kind === "link" ? (folder ? FolderSymlink : Link2) : CATEGORY_ICON[cat];
