@@ -69,7 +69,7 @@ export function itemMenu(c: ItemCtx, it: AnalyzerItem): MenuEntry[] {
       ? [
           { label: "Open in new tab", onSelect: () => openInNewTab(c, it) },
           { label: "Open in current file pane", onSelect: () => openLocation(c.providerId, it.path) },
-          { label: "Analyze this folder in a new tab", onSelect: () => openAnalyzer(c.providerId, it.path), disabled: usesWindowsPaths(c.providerId) ? false : "Storage analysis works on this PC's drives and SMB shares." },
+          { label: "Analyze this folder in a new tab", onSelect: () => openAnalyzer(c.providerId, it.path) },
         ]
       : [
           { label: "Open", onSelect: () => openFile(c.providerId, it.path, it.name) },

@@ -201,7 +201,7 @@ pub fn capabilities() -> CapabilitySet {
         Capability::Checksums => Support::managed("SHA-256, SHA-512, SHA-1 and MD5 in Properties, computed by reading the file from the server."),
         Capability::QuotaInformation => Support::managed("Free space is shown in Properties when the server offers the statvfs@openssh.com extension (OpenSSH does; some others don't)."),
         Capability::Search => Support::managed("Search by name or by text inside files, in a folder and every folder inside it; every file searched for text is read over the connection."),
-        Capability::RecursiveScan => Support::planned("Storage analysis of SFTP folders is not implemented yet; it works on this PC and SMB shares."),
+        Capability::RecursiveScan => Support::managed("Analyze storage lists every folder over the connection (large trees take a while); finding duplicates reads the candidate files from the server."),
         Capability::MetadataModification => Support::managed("Unix permissions can be changed in Properties. Changing timestamps is not offered."),
         Capability::ResumableTransfers => Support::managed("An upload or download that fails part-way (e.g. the connection drops) keeps what arrived; Retry continues from there after checking it against the source."),
     })

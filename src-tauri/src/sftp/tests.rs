@@ -479,3 +479,43 @@ async fn unix_permissions_can_be_read_and_changed() {
     assert_eq!(p.space("/").await.unwrap(), None);
     assert!(p.set_unix_mode("/missing", 0o644).await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn storage_analysis_and_duplicates_work_over_sftp() {
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    fs::create_dir_all(e.root.join("proj/sub")).unwrap();
+    fs::write(e.root.join("proj/a.bin"), vec![7u8; 100_000]).unwrap();
+    fs::write(e.root.join("proj/sub/copy.bin"), vec![7u8; 100_000]).unwrap();
+    fs::write(e.root.join("proj/sub/notes.txt"), b"hello").unwrap();
+    let a = std::sync::Arc::new(crate::analyzer::Analyzer::new(std::sync::Arc::new(|_| {})));
+    let id = a.start_vfs(pid.clone(), "/proj".into(), e.mgr.vfs(&pid).unwrap());
+    let mut done = false;
+    for _ in 0..200 {
+        let p = a.progress(id).unwrap();
+        if p.status != crate::analyzer::ScanStatus::Scanning {
+            assert_eq!(p.status, crate::analyzer::ScanStatus::Completed, "{p:?}");
+            assert_eq!((p.files, p.dirs, p.bytes), (3, 1, 200_005));
+            done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(done);
+    let big = a.largest_files(id, 10, None).unwrap();
+    assert_eq!(big[0].size, 100_000);
+    assert!(big.iter().any(|f| f.path == "/proj/sub/copy.bin"), "server paths use /: {big:?}");
+    let tree = a.tree(id, 0, 2, 10).unwrap();
+    assert_eq!(tree.size, 200_005);
+    a.start_duplicates(id, 1).unwrap();
+    for _ in 0..200 {
+        let d = a.duplicates(id).unwrap();
+        if matches!(d.status, crate::analyzer::DupStatus::Completed) {
+            assert_eq!(d.groups.len(), 1, "{d:?}");
+            assert_eq!(d.groups[0].paths, vec!["/proj/a.bin".to_string(), "/proj/sub/copy.bin".to_string()]);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("duplicates didn't finish");
+}

@@ -485,21 +485,20 @@ async fn off_main<T: Send + 'static>(f: impl FnOnce() -> NexusResult<T> + Send +
         .map_err(|e| NexusError::new(ErrorKind::Internal, "The analysis query stopped unexpectedly.").with_detail(e.to_string()))?
 }
 
-/// Scan a folder. Local drives and connected SMB shares only: their paths are
-/// read directly. SMB paths are checked against the share first.
+/// Scan a folder. Local drives and SMB shares are read directly (SMB paths are
+/// checked against the share first); servers and archives through their Vfs.
 #[tauri::command]
-pub async fn analyzer_start(state: State<'_, AppState>, analyzer: AnalyzerState<'_>, provider_id: String, path: String) -> NexusResult<u64> {
-    let root = if provider_id == LOCAL_PROVIDER_ID {
-        normalize_local_path(&path)?.to_string_lossy().into_owned()
-    } else if provider_id.starts_with("smb:") {
+pub async fn analyzer_start(state: State<'_, AppState>, transfers: State<'_, crate::transfer::TransferManager>, analyzer: AnalyzerState<'_>, provider_id: String, path: String) -> NexusResult<u64> {
+    if provider_id == LOCAL_PROVIDER_ID {
+        return Ok(analyzer.start(provider_id, normalize_local_path(&path)?.to_string_lossy().into_owned()));
+    }
+    if provider_id.starts_with("smb:") {
         let e = state.registry.get(&provider_id)?.stat(&path).await?;
-        e.path
-    } else {
-        return Err(NexusError::new(ErrorKind::Unsupported, "Storage analysis works on this PC's drives and SMB shares. Remote servers (SFTP) are not supported yet.")
-            .op("analyze")
-            .provider(&provider_id));
-    };
-    Ok(analyzer.start(provider_id, root))
+        return Ok(analyzer.start(provider_id, e.path));
+    }
+    let fs = transfers.vfs(&provider_id)?;
+    let root = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("analyze"))?;
+    Ok(analyzer.start_vfs(provider_id, root, fs))
 }
 
 #[tauri::command]

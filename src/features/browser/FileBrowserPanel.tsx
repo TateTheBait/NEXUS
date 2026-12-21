@@ -9,7 +9,7 @@ import { api } from "../../lib/ipc";
 import { baseName, parentOf, samePath } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, usesWindowsPaths, type ArchiveInfo, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, type ArchiveInfo, type Capability, type Entry, type NexusError } from "../../types/nexus";
 import { openAnalyzer, openSearch } from "../workspace/dock";
 import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
@@ -273,11 +273,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         >
           {pane.view === "grid" ? <List size={13} /> : <LayoutGrid size={13} />}
         </IconButton>
-        {usesWindowsPaths(providerId) && (
-          <IconButton label="Analyze storage in this folder" onClick={() => openAnalyzer(providerId, path)}>
-            <PieChart size={13} />
-          </IconButton>
-        )}
+        <IconButton label="Analyze storage in this folder" onClick={() => openAnalyzer(providerId, path)}>
+          <PieChart size={13} />
+        </IconButton>
       </div>
 
       {archive && (

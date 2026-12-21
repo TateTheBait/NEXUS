@@ -17,7 +17,8 @@ use serde::Serialize;
 use std::collections::{BinaryHeap, HashMap};
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use crate::transfer::vfs::{VKind, Vfs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -223,6 +224,11 @@ struct Scan {
     id: u64,
     provider_id: String,
     root: String,
+    /// Reads files (duplicates) and, for servers and archives, lists folders.
+    fs: Arc<dyn Vfs>,
+    /// This PC and shares: walked with Windows directly (faster, and sees
+    /// files kept online only). Elsewhere: through `fs`.
+    native: bool,
     started: Instant,
     cancel: AtomicBool,
     files: AtomicU64,
@@ -290,15 +296,15 @@ impl Scan {
         }
     }
 
-    fn issue(&self, path: &Path, message: String) {
+    fn issue(&self, path: &str, message: String) {
         self.issue_count.fetch_add(1, Ordering::Relaxed);
         let mut v = self.issues.lock().unwrap();
         if v.len() < MAX_ISSUES {
-            v.push(ScanIssue { path: path.to_string_lossy().into_owned(), message });
+            v.push(ScanIssue { path: path.to_string(), message });
         }
     }
 
-    fn path_of(nodes: &[Node], mut i: u32) -> PathBuf {
+    fn path_of(&self, nodes: &[Node], mut i: u32) -> String {
         let mut parts = vec![];
         loop {
             let n = &nodes[i as usize];
@@ -308,15 +314,85 @@ impl Scan {
             }
             i = n.parent;
         }
-        let mut p = PathBuf::from(parts.pop().unwrap());
-        for s in parts.into_iter().rev() {
-            p.push(s);
+        let root = parts.pop().unwrap();
+        if self.native {
+            let mut p = PathBuf::from(root);
+            for s in parts.into_iter().rev() {
+                p.push(s);
+            }
+            p.to_string_lossy().into_owned()
+        } else {
+            parts.into_iter().rev().fold(root.to_string(), |p, s| self.fs.join(&p, s))
         }
-        p
+    }
+
+    /// Walk a server folder or an archive through its Vfs.
+    fn run_vfs(&self, emit: &ProgressEmitter) -> Result<(), NexusError> {
+        let fs = self.fs.as_ref();
+        match fs.lstat(&self.root) {
+            Ok(Some(st)) if st.kind == VKind::Dir => {}
+            Ok(_) => return Err(NexusError::new(ErrorKind::InvalidPath, format!("\"{}\" is not a folder.", self.root)).op("analyze")),
+            Err(e) => return Err(NexusError::from_io(&e, &self.root).op("analyze")),
+        }
+        let mut nodes: Vec<Node> = vec![Node { name: self.root.clone().into_boxed_str(), parent: 0, first_child: 0, child_count: 0, size: 0, files: 0, dirs: 0, modified: -1, flags: FLAG_DIR, category: Category::Other }];
+        let mut stack: Vec<(u32, String)> = vec![(0, self.root.clone())];
+        let mut last_emit = Instant::now();
+        while let Some((idx, dir)) = stack.pop() {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            if last_emit.elapsed() >= Duration::from_millis(250) {
+                *self.current.lock().unwrap() = Some(dir.clone());
+                emit(&self.progress());
+                last_emit = Instant::now();
+            }
+            let list = match fs.list(&dir) {
+                Ok(l) => l,
+                Err(e) => {
+                    nodes[idx as usize].flags |= FLAG_UNREADABLE;
+                    self.issue(&dir, NexusError::from_io(&e, &dir).message);
+                    continue;
+                }
+            };
+            let first = nodes.len() as u32;
+            for (name, st) in list {
+                let modified = st.modified.unwrap_or(-1);
+                let blank = Node { name: name.clone().into(), parent: idx, first_child: 0, child_count: 0, size: 0, files: 0, dirs: 0, modified, flags: 0, category: Category::Other };
+                match st.kind {
+                    VKind::Dir => {
+                        self.dirs.fetch_add(1, Ordering::Relaxed);
+                        nodes.push(Node { dirs: 1, flags: FLAG_DIR, ..blank });
+                    }
+                    VKind::File => {
+                        self.files.fetch_add(1, Ordering::Relaxed);
+                        self.bytes.fetch_add(st.size, Ordering::Relaxed);
+                        nodes.push(Node { size: st.size, files: 1, category: category_of(&name), ..blank });
+                    }
+                    VKind::Link | VKind::Other => {
+                        self.links.fetch_add(1, Ordering::Relaxed);
+                        nodes.push(Node { flags: FLAG_LINK, ..blank });
+                    }
+                }
+            }
+            let count = nodes.len() as u32 - first;
+            nodes[idx as usize].first_child = first;
+            nodes[idx as usize].child_count = count;
+            for i in (first..first + count).rev() {
+                if nodes[i as usize].flags & FLAG_DIR != 0 {
+                    stack.push((i, fs.join(&dir, &nodes[i as usize].name)));
+                }
+            }
+        }
+        sum_tree(&mut nodes);
+        *self.nodes.write().unwrap() = nodes;
+        Ok(())
     }
 
     /// Walk the tree. Runs on a blocking thread.
     fn run(&self, emit: &ProgressEmitter) -> Result<(), NexusError> {
+        if !self.native {
+            return self.run_vfs(emit);
+        }
         let root = PathBuf::from(&self.root);
         let md = fs::metadata(&root).map_err(|e| NexusError::from_io(&e, &self.root).op("analyze"))?;
         if !md.is_dir() {
@@ -346,7 +422,7 @@ impl Scan {
                 Ok(rd) => rd,
                 Err(e) => {
                     nodes[idx as usize].flags |= FLAG_UNREADABLE;
-                    self.issue(&dir, NexusError::from_io(&e, &dir.to_string_lossy()).message);
+                    self.issue(&dir.to_string_lossy(), NexusError::from_io(&e, &dir.to_string_lossy()).message);
                     continue;
                 }
             };
@@ -366,7 +442,7 @@ impl Scan {
                 let ent = match ent {
                     Ok(e) => e,
                     Err(e) => {
-                        self.issue(&dir, e.to_string());
+                        self.issue(&dir.to_string_lossy(), e.to_string());
                         continue;
                     }
                 };
@@ -374,7 +450,7 @@ impl Scan {
                 let ft = match ent.file_type() {
                     Ok(t) => t,
                     Err(e) => {
-                        self.issue(&ent.path(), e.to_string());
+                        self.issue(&ent.path().to_string_lossy(), e.to_string());
                         continue;
                     }
                 };
@@ -407,17 +483,7 @@ impl Scan {
                 }
             }
         }
-        // Children always come after their parent: one reverse pass sums the tree.
-        for i in (1..nodes.len()).rev() {
-            let (size, files, dirs, parent) = {
-                let n = &nodes[i];
-                (n.size, n.files, n.dirs, n.parent as usize)
-            };
-            let p = &mut nodes[parent];
-            p.size += size;
-            p.files += files;
-            p.dirs += dirs;
-        }
+        sum_tree(&mut nodes);
         *self.nodes.write().unwrap() = nodes;
         Ok(())
     }
@@ -427,7 +493,7 @@ impl Scan {
         let mut t = TreeNode {
             id,
             name: if id == 0 { self.root.clone() } else { n.name.to_string() },
-            path: Self::path_of(nodes, id).to_string_lossy().into_owned(),
+            path: self.path_of(nodes, id),
             size: n.size,
             files: n.files,
             dirs: n.dirs.saturating_sub(if n.is_dir() && id != 0 { 1 } else { 0 }),
@@ -483,7 +549,7 @@ impl Scan {
         report.candidate_files = candidates.iter().map(|(_, v)| v.len() as u64).sum();
         report.total_bytes = candidates.iter().map(|(s, v)| s * v.len() as u64).sum();
         *self.dups.lock().unwrap() = report.clone();
-        let paths: HashMap<u32, PathBuf> = candidates.iter().flat_map(|(_, v)| v.iter().map(|&i| (i, Self::path_of(&nodes, i)))).collect();
+        let paths: HashMap<u32, String> = candidates.iter().flat_map(|(_, v)| v.iter().map(|&i| (i, self.path_of(&nodes, i)))).collect();
         drop(nodes);
 
         let mut last_emit = Instant::now();
@@ -505,7 +571,7 @@ impl Scan {
                 if self.dup_cancel.load(Ordering::Relaxed) {
                     break 'outer;
                 }
-                match hash_file(&paths[&id], Some(64 * 1024), &self.dup_cancel, &self.dup_hashed) {
+                match hash_file(self.fs.as_ref(), &paths[&id], Some(64 * 1024), &self.dup_cancel, &self.dup_hashed) {
                     Ok(Some(h)) => by_head.entry(h).or_default().push(id),
                     Ok(None) => break 'outer,
                     Err(_) => unreadable += 1,
@@ -519,7 +585,7 @@ impl Scan {
                     if self.dup_cancel.load(Ordering::Relaxed) {
                         break 'outer;
                     }
-                    let h = if size <= 64 * 1024 { hash_file(&paths[&id], Some(64 * 1024), &AtomicBool::new(false), &AtomicU64::new(0)) } else { hash_file(&paths[&id], None, &self.dup_cancel, &self.dup_hashed) };
+                    let h = if size <= 64 * 1024 { hash_file(self.fs.as_ref(), &paths[&id], Some(64 * 1024), &AtomicBool::new(false), &AtomicU64::new(0)) } else { hash_file(self.fs.as_ref(), &paths[&id], None, &self.dup_cancel, &self.dup_hashed) };
                     match h {
                         Ok(Some(h)) => by_full.entry(h).or_default().push(id),
                         Ok(None) => break 'outer,
@@ -528,7 +594,7 @@ impl Scan {
                     tick(self);
                 }
                 for (h, ids) in by_full.into_iter().filter(|(_, v)| v.len() > 1) {
-                    let mut ps: Vec<String> = ids.iter().map(|i| paths[i].to_string_lossy().into_owned()).collect();
+                    let mut ps: Vec<String> = ids.iter().map(|i| paths[i].clone()).collect();
                     ps.sort();
                     groups.push(DuplicateGroup { size, hash: h.iter().map(|b| format!("{b:02x}")).collect(), paths: ps });
                 }
@@ -546,10 +612,24 @@ impl Scan {
     }
 }
 
+/// Children always come after their parent: one reverse pass sums the tree.
+fn sum_tree(nodes: &mut [Node]) {
+    for i in (1..nodes.len()).rev() {
+        let (size, files, dirs, parent) = {
+            let n = &nodes[i];
+            (n.size, n.files, n.dirs, n.parent as usize)
+        };
+        let p = &mut nodes[parent];
+        p.size += size;
+        p.files += files;
+        p.dirs += dirs;
+    }
+}
+
 /// SHA-256 of a file (or its first `limit` bytes). `Ok(None)` = cancelled.
-fn hash_file(p: &Path, limit: Option<u64>, cancel: &AtomicBool, counter: &AtomicU64) -> std::io::Result<Option<[u8; 32]>> {
+fn hash_file(fs: &dyn Vfs, p: &str, limit: Option<u64>, cancel: &AtomicBool, counter: &AtomicU64) -> std::io::Result<Option<[u8; 32]>> {
     use sha2::{Digest, Sha256};
-    let mut f = fs::File::open(p)?;
+    let mut f = fs.open_read(p)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut left = limit.unwrap_or(u64::MAX);
@@ -589,13 +669,24 @@ impl Analyzer {
         Ok(s)
     }
 
-    /// Start scanning `root` (an already validated local or UNC folder path).
+    /// Start scanning `root` on this PC or a share (an already validated local or UNC folder path).
     pub fn start(self: &Arc<Self>, provider_id: String, root: String) -> u64 {
+        self.start_with(provider_id, root, Arc::new(crate::transfer::vfs::LocalFs), true)
+    }
+
+    /// Start scanning `root` through a provider's Vfs (servers, archives).
+    pub fn start_vfs(self: &Arc<Self>, provider_id: String, root: String, fs: Arc<dyn Vfs>) -> u64 {
+        self.start_with(provider_id, root, fs, false)
+    }
+
+    fn start_with(self: &Arc<Self>, provider_id: String, root: String, fs: Arc<dyn Vfs>, native: bool) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let scan = Arc::new(Scan {
             id,
             provider_id,
             root,
+            fs,
+            native,
             started: Instant::now(),
             cancel: AtomicBool::new(false),
             files: AtomicU64::new(0),
@@ -681,7 +772,7 @@ impl Analyzer {
                 let n = &nodes[i as usize];
                 FileItem {
                     id: i,
-                    path: Scan::path_of(&nodes, i).to_string_lossy().into_owned(),
+                    path: s.path_of(&nodes, i),
                     name: n.name.to_string(),
                     size,
                     modified: (n.modified >= 0).then_some(n.modified),
@@ -750,7 +841,7 @@ impl Analyzer {
     pub fn forget(&self, id: u64, paths: &[String]) -> NexusResult<u32> {
         let s = self.completed(id)?;
         let mut nodes = s.nodes.write().unwrap();
-        let root = Scan::path_of(&nodes, 0).to_string_lossy().into_owned();
+        let root = s.path_of(&nodes, 0);
         let mut found = 0;
         for p in paths {
             let Some(i) = Self::find(&nodes, &root, p) else { continue };
@@ -804,7 +895,7 @@ impl Analyzer {
     pub fn renamed(&self, id: u64, path: &str, new_name: &str) -> NexusResult<()> {
         let s = self.completed(id)?;
         let mut nodes = s.nodes.write().unwrap();
-        let root = Scan::path_of(&nodes, 0).to_string_lossy().into_owned();
+        let root = s.path_of(&nodes, 0);
         if let Some(i) = Self::find(&nodes, &root, path).filter(|i| *i != 0) {
             nodes[i as usize].name = new_name.into();
         }
@@ -923,7 +1014,7 @@ mod tests {
 
         let big = a.largest_files(id, 2, None).unwrap();
         assert_eq!(big.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["top.mp4", "x.jpg"]);
-        assert!(Path::new(&big[1].path).exists());
+        assert!(std::path::Path::new(&big[1].path).exists());
         let imgs = a.largest_files(id, 10, Some(Category::Images)).unwrap();
         assert_eq!(imgs.len(), 1);
 
