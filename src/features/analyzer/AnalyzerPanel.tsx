@@ -10,7 +10,7 @@ import type { AnalyzedFile, CategoryTotal, DuplicateReport, FileCategory, NexusE
 import { BrowserMenu } from "../browser/BrowserMenu";
 import { useCapabilities } from "../queries";
 import type { AnalyzerParams } from "../workspace/dock";
-import { ItemButtons, ItemCtxContext, itemKeys, itemMenu, useItemCtx, type AnalyzerItem, type ItemCtx } from "./itemActions";
+import { ItemButtons, ItemCtxContext, itemKeys, itemMenu, useItemCtx, type AnalyzerItem, type ItemCtx } from "../items/itemActions";
 import { Treemap } from "./Treemap";
 import { CATEGORY_LABEL, categoryVar } from "./colors";
 
@@ -108,22 +108,32 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
   const caps = useCapabilities(providerId, path);
   // Bumped when an item is deleted or renamed here, so every view re-reads the analysis.
   const [rev, setRev] = useState(0);
+  const changed = (id: number) => {
+    setRev((r) => r + 1);
+    // Keep the header totals in step with the analysis.
+    api.analyzerProgress(id).then((p) => setProgress(p), () => {});
+  };
   const [category, setCategory] = useState<FileCategory | "">("");
   const ctx = useMemo<ItemCtx | null>(
     () =>
       scanId == null
         ? null
         : {
-            scanId,
             providerId,
             recycleAvailable: caps.data?.delete?.level === "native",
-            onChanged: () => {
-              setRev((r) => r + 1);
-              // Keep the header totals in step with the analysis.
-              api.analyzerTree(scanId, 0, 0, 1).then(
-                (t) => setProgress((p) => (p ? { ...p, bytes: t.size, files: t.files, dirs: t.dirs } : p)),
-                () => {},
-              );
+            onDeleted: async (paths) => {
+              try {
+                await api.analyzerForget(scanId, paths);
+              } finally {
+                changed(scanId);
+              }
+            },
+            onRenamed: async (path, name) => {
+              try {
+                await api.analyzerRenamed(scanId, path, name);
+              } finally {
+                changed(scanId);
+              }
             },
           },
     [scanId, providerId, caps.data],

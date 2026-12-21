@@ -10,11 +10,12 @@ import { FileBrowserPanel } from "../browser/FileBrowserPanel";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TransfersPanel } from "../transfers/TransfersPanel";
 import { AnalyzerPanel } from "../analyzer/AnalyzerPanel";
+import { SearchPanel } from "../search/SearchPanel";
 import { addBrowserPane, buildLayout, isMovable, moveToNewWindow, movingPanels, receiveTab, setDockApi } from "./dock";
 import { api } from "../../lib/ipc";
 
 const LAYOUT_KEY = "nexus.layout.v1";
-const components = { browser: FileBrowserPanel, properties: PropertiesPanel, transfers: TransfersPanel, analyzer: AnalyzerPanel };
+const components = { browser: FileBrowserPanel, properties: PropertiesPanel, transfers: TransfersPanel, analyzer: AnalyzerPanel, search: SearchPanel };
 const theme = { name: "nexus", className: "dockview-theme-nexus", gap: 0 };
 
 /** Initial folders for a fresh workspace: the system drive and the user's home folder. */

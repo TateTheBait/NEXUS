@@ -356,3 +356,30 @@ export type FilePreviewData =
   | { kind: "text"; text: string; truncated: boolean; format: "json" | "markdown" | "code" | "plain" }
   | { kind: "image"; mime: string; data: string }
   | { kind: "unsupported"; reason: string };
+
+// ---- Search ----
+
+export type SearchKind = "all" | "files" | "folders";
+
+export interface SearchHit {
+  path: string;
+  name: string;
+  isDir: boolean;
+  isLink: boolean;
+  size: number | null;
+  modified: number | null;
+}
+
+export interface SearchUpdate {
+  id: number;
+  status: "running" | "completed" | "limited" | "cancelled" | "failed";
+  folders: number;
+  items: number;
+  unreadable: number;
+  current: string | null;
+  elapsedMs: number;
+  error: NexusError | null;
+  total: number;
+  /** New results since the requested index. */
+  hits: SearchHit[];
+}

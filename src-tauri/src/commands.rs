@@ -402,3 +402,35 @@ fn is_online_only(provider_id: &str, path: &str) -> bool {
     (provider_id == "local" || provider_id.starts_with("smb:"))
         && std::fs::symlink_metadata(path).map(|m| crate::providers::local::online_only(&m)).unwrap_or(false)
 }
+
+// ---- Search ----------------------------------------------------------------
+
+type SearchState<'a> = State<'a, Arc<crate::search::SearchManager>>;
+
+#[tauri::command]
+pub async fn search_start(transfers: State<'_, crate::transfer::TransferManager>, search: SearchState<'_>, provider_id: String, path: String, options: crate::search::SearchOptions) -> NexusResult<u64> {
+    let fs = transfers.vfs(&provider_id)?;
+    let s = search.inner().clone();
+    off_main(move || s.start(fs, path, options)).await
+}
+
+#[tauri::command]
+pub async fn search_update(search: SearchState<'_>, id: u64, from: usize) -> NexusResult<crate::search::SearchUpdate> {
+    let s = search.inner().clone();
+    off_main(move || s.update(id, from)).await
+}
+
+#[tauri::command]
+pub fn search_cancel(search: SearchState<'_>, id: u64) -> NexusResult<()> {
+    search.cancel(id)
+}
+
+#[tauri::command]
+pub fn search_close(search: SearchState<'_>, id: u64) {
+    search.close(id)
+}
+
+#[tauri::command]
+pub fn search_forget(search: SearchState<'_>, id: u64, paths: Vec<String>) -> NexusResult<()> {
+    search.forget(id, &paths)
+}

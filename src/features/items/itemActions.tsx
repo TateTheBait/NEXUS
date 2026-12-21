@@ -5,9 +5,10 @@ import { parentOf } from "../../lib/paths";
 import { toast, toastError } from "../../stores/ui";
 import { deleteEntries, renameEntry } from "../browser/actions";
 import type { MenuEntry } from "../browser/BrowserMenu";
+import { usesWindowsPaths } from "../../types/nexus";
 import { addBrowserPane, openAnalyzer, openLocation } from "../workspace/dock";
 
-/** One file or folder shown in the analysis. */
+/** One file or folder shown in a result view (analysis, search). */
 export interface AnalyzerItem {
   path: string;
   name: string;
@@ -16,13 +17,14 @@ export interface AnalyzerItem {
   isLink?: boolean;
 }
 
-/** What every item action needs from the analyzer tab. */
+/** What every item action needs from the view showing the item. */
 export interface ItemCtx {
-  scanId: number;
   providerId: string;
   recycleAvailable: boolean;
-  /** The analysis changed (an item was deleted or renamed through NEXUS). */
-  onChanged: () => void;
+  /** Items were deleted through NEXUS; the view drops them. */
+  onDeleted: (paths: string[]) => Promise<void> | void;
+  /** An item was renamed through NEXUS; the view follows. */
+  onRenamed: (path: string, newName: string) => Promise<void> | void;
 }
 
 export const ItemCtxContext = createContext<ItemCtx | null>(null);
@@ -42,22 +44,20 @@ export async function deleteItem(c: ItemCtx, it: AnalyzerItem, permanent: boolea
   const deleted = await deleteEntries(c.providerId, [it], { permanent, recycleAvailable: c.recycleAvailable });
   if (deleted.length === 0) return;
   try {
-    await api.analyzerForget(c.scanId, deleted);
+    await c.onDeleted(deleted);
   } catch (e) {
-    toastError(e, "Deleted, but the analysis couldn't be updated; scan again to refresh it");
+    toastError(e, "Deleted, but this view couldn't be updated; refresh it");
   }
-  c.onChanged();
 }
 
 async function renameItem(c: ItemCtx, it: AnalyzerItem) {
   const e = await renameEntry(null, c.providerId, { name: it.name, path: it.path, kind: it.isDir ? "directory" : "file" });
   if (!e) return;
   try {
-    await api.analyzerRenamed(c.scanId, it.path, e.name);
+    await c.onRenamed(it.path, e.name);
   } catch (err) {
-    toastError(err, "Renamed, but the analysis couldn't be updated; scan again to refresh it");
+    toastError(err, "Renamed, but this view couldn't be updated; refresh it");
   }
-  c.onChanged();
 }
 
 export function itemMenu(c: ItemCtx, it: AnalyzerItem): MenuEntry[] {
@@ -67,14 +67,14 @@ export function itemMenu(c: ItemCtx, it: AnalyzerItem): MenuEntry[] {
       ? [
           { label: "Open in new tab", onSelect: () => openInNewTab(c, it) },
           { label: "Open in current file pane", onSelect: () => openLocation(c.providerId, it.path) },
-          { label: "Analyze this folder in a new tab", onSelect: () => openAnalyzer(c.providerId, it.path) },
+          { label: "Analyze this folder in a new tab", onSelect: () => openAnalyzer(c.providerId, it.path), disabled: usesWindowsPaths(c.providerId) ? false : "Storage analysis works on this PC's drives and SMB shares." },
         ]
       : [
           { label: "Open", onSelect: () => api.openWithSystem(c.providerId, it.path).catch((e) => toastError(e, "Couldn't open the file")) },
           { label: "Open containing folder in new tab", onSelect: () => openInNewTab(c, it) },
           { label: "Show in current file pane", onSelect: () => openLocation(c.providerId, folderOf(it)) },
         ]),
-    { label: "Show in Windows Explorer", onSelect: () => reveal(it) },
+    { label: "Show in Windows Explorer", onSelect: () => reveal(it), disabled: usesWindowsPaths(c.providerId) ? false : "Only for this PC's drives and SMB shares." },
     {
       label: "Copy path",
       onSelect: () =>
@@ -120,9 +120,11 @@ export function ItemButtons({ it }: { it: AnalyzerItem }) {
       <button type="button" title={it.isDir && !it.isLink ? "Open in new tab" : "Open the containing folder in a new tab"} aria-label="Open in new tab" className={iconBtn} onClick={() => openInNewTab(c, it)}>
         <FolderOpen size={12} />
       </button>
-      <button type="button" title="Show in Windows Explorer" aria-label="Show in Windows Explorer" className={iconBtn} onClick={() => reveal(it)}>
-        <ExternalLink size={12} />
-      </button>
+      {usesWindowsPaths(c.providerId) && (
+        <button type="button" title="Show in Windows Explorer" aria-label="Show in Windows Explorer" className={iconBtn} onClick={() => reveal(it)}>
+          <ExternalLink size={12} />
+        </button>
+      )}
       <button
         type="button"
         title={c.recycleAvailable ? "Move to Recycle Bin (Shift-click: delete permanently)" : "Delete permanently"}

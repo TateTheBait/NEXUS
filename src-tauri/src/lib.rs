@@ -8,6 +8,7 @@ pub mod analyzer;
 pub mod archive;
 pub mod preview;
 pub mod shell_icon;
+pub mod search;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -68,6 +69,7 @@ pub fn run() {
                 let _ = handle.emit("analyzer://progress", p);
             });
             app.manage(Arc::new(analyzer::Analyzer::new(progress)));
+            app.manage(Arc::new(search::SearchManager::new()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -77,6 +79,11 @@ pub fn run() {
             commands::preview_file,
             commands::system_icon,
             commands::read_image,
+            commands::search_start,
+            commands::search_update,
+            commands::search_cancel,
+            commands::search_close,
+            commands::search_forget,
             commands::analyzer_forget,
             commands::analyzer_renamed,
             windows::send_to_main,

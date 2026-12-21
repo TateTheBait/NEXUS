@@ -57,6 +57,28 @@ export interface AnalyzerParams {
   scanId?: number;
 }
 
+export interface SearchParams {
+  providerId: string;
+  path: string;
+  /** The last query; a restored tab runs it again. */
+  query?: string;
+}
+
+/** Open a name search of a folder (and everything inside it) as a tab next to the active pane. */
+export function openSearch(providerId: string, path: string, query?: string) {
+  if (!dockApi) return;
+  const ref = useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
+  const params: SearchParams = { providerId, path, query };
+  const panel = dockApi.addPanel({
+    id: `search-${Date.now().toString(36)}-${(counter++).toString(36)}`,
+    component: "search",
+    title: `Search ${baseName(path) || path}`,
+    params,
+    position: ref && dockApi.getPanel(ref) ? { referencePanel: ref, direction: "within" } : undefined,
+  });
+  panel.api.setActive();
+}
+
 /** Tabs being moved to another window: removing them must not free their scan. */
 export const movingPanels = new Set<string>();
 

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, LayoutGrid, List, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, FolderSearch, LayoutGrid, List, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -9,7 +9,7 @@ import { baseName, parentOf, samePath } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
 import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry, type NexusError } from "../../types/nexus";
-import { openAnalyzer } from "../workspace/dock";
+import { openAnalyzer, openSearch } from "../workspace/dock";
 import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
@@ -146,6 +146,8 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       renameEntry(id, providerId, selectedEntries[0]!);
     } else if (e.key === "Delete" && selectedEntries.length > 0 && can("delete")) {
       deleteEntries(providerId, selectedEntries, { permanent: e.shiftKey, recycleAvailable });
+    } else if (e.key === "F3" || (e.ctrlKey && e.shiftKey && k === "f")) {
+      openSearch(providerId, path, pane.filter || undefined);
     } else if (e.ctrlKey && e.shiftKey && (e.code === "Digit2" || e.code === "Digit6")) {
       // As in Explorer: Ctrl+Shift+2 large icons, Ctrl+Shift+6 details.
       ws.setView(id, e.code === "Digit2" ? "grid" : "details");
@@ -242,6 +244,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
             <Search size={13} />
           </IconButton>
         )}
+        <IconButton label="Search this folder and every folder inside it (F3)" onClick={() => openSearch(providerId, path, pane.filter || undefined)}>
+          <FolderSearch size={13} />
+        </IconButton>
         <IconButton
           label={pane.view === "grid" ? "Show as a details list (Ctrl+Shift+6)" : "Show as a grid with thumbnails (Ctrl+Shift+2)"}
           onClick={() => ws.setView(id, pane.view === "grid" ? "details" : "grid")}
@@ -327,6 +332,11 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
               <div className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3">
                 <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
                 <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
+                {pane.filter && (
+                  <button type="button" className="text-accent hover:underline" onClick={() => openSearch(providerId, path, pane.filter)}>
+                    Search the folders inside for "{pane.filter}"
+                  </button>
+                )}
                 {!pane.filter && hiddenCount > 0 && (
                   <button type="button" className="text-accent hover:underline" onClick={() => ws.setShowHidden(true)}>
                     Show {hiddenCount} hidden item{hiddenCount === 1 ? "" : "s"}

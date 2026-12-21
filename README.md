@@ -17,7 +17,8 @@ across local drives, network shares, remote servers, cloud storage and archives 
   conflicts, pause, cancel and retry
 - Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
   Compress to ZIP with read-back verification
-- Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256)
+- Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256); act on results directly
+- Search by name (words or wildcards) across folders on any provider
 - File previews: text, code, JSON, images; grid view with thumbnails; Windows file and app icons
 - Properties panel showing what each location supports, and why; dark and light themes
 

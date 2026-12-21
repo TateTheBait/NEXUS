@@ -2,6 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  SearchKind,
+  SearchUpdate,
   FilePreviewData,
   Bookmark,
   CapabilitySet,
@@ -51,6 +53,12 @@ export const api = {
   systemIcon: (providerId: string, path: string, isDir: boolean, size: number) => call<ArrayBuffer>("system_icon", { providerId, path, isDir, size }),
   /** Raw bytes of an image file, for thumbnails. */
   readImage: (providerId: string, path: string) => call<ArrayBuffer>("read_image", { providerId, path }),
+  searchStart: (providerId: string, path: string, options: { query: string; matchCase: boolean; kind: SearchKind; limit?: number }) =>
+    call<number>("search_start", { providerId, path, options }),
+  searchUpdate: (id: number, from: number) => call<SearchUpdate>("search_update", { id, from }),
+  searchCancel: (id: number) => call<void>("search_cancel", { id }),
+  searchClose: (id: number) => call<void>("search_close", { id }),
+  searchForget: (id: number, paths: string[]) => call<void>("search_forget", { id, paths }),
   analyzerStart: (providerId: string, path: string) => call<number>("analyzer_start", { providerId, path }),
   analyzerProgress: (id: number) => call<ScanProgress>("analyzer_progress", { id }),
   analyzerCancel: (id: number) => call<void>("analyzer_cancel", { id }),
