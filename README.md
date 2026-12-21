@@ -34,7 +34,7 @@ TanStack Query/Virtual · Dockview. Planned: SQLite, Apache ECharts.
 [CONNECTION_HELP](CONNECTION_HELP.md) · [TESTING](TESTING.md)
 
 ## Known limitations
-- Local drives and SFTP servers. No authenticated SMB, FTP, cloud or archives yet.
+- Local drives, SFTP servers and SMB shares. No FTP, cloud or archives yet.
 - Layout persistence uses browser storage until SQLite lands.
 
 ## Credits and disclosures

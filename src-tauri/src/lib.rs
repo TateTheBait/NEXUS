@@ -5,6 +5,7 @@ pub mod ops;
 pub mod path_safety;
 pub mod providers;
 pub mod sftp;
+pub mod smb;
 pub mod transfer;
 pub mod vault;
 pub mod volumes;

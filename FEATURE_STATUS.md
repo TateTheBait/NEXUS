@@ -53,7 +53,6 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Feature | Status |
 |---|---|
 | SQLite for layouts/workspaces/history (store exists; settings + bookmarks use it) | 🟡 |
-| SMB authenticated connections | ⬜ |
 | Storage analyzer with treemap | ⬜ |
 | ZIP browsing / safe extraction | ⬜ |
 | Previews, grid view, search | ⬜ |
@@ -63,6 +62,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 
 | Feature | Status | Notes |
 |---|---|---|
+| SMB connections (Windows sign-in or user/password) | ✅ | Verified on screen: `\\localhost\E$\nexus-sandbox` pasted into Quick connect fills SMB fields; Test connection shows Connect / Sign in / Open share; Save and connect opens the share; Up disabled at the share root; delete shown as permanent. Live tests (`cargo test -- --ignored smb::live`) cover browse, create/rename/delete, out-of-share refusal, a verified upload, wrong password, unreachable server. |
+| SMB password prompt and Credential Manager | 🟡 | Same dialogs as SFTP; not verified on screen (automation can't type into password fields). |
 | Saved connections in SQLite (no secrets) | ✅ | Integration-tested. |
 | Sidebar "Remote & cloud": list, status dot, connect on click, context menu (connect/disconnect/edit/forget key/delete) | ✅ | Verified on screen (connect, disconnect). Edit/delete not clicked on screen. |
 | Connection dialog: Quick connect parser, field tooltips, help panel | ✅ | Verified on screen; parser unit-tested. |

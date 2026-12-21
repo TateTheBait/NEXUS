@@ -53,6 +53,17 @@ See ARCHITECTURE.md. Additions this phase:
 - `transfer/` now runs on the `Vfs` trait with a provider resolver; `transfer_start` takes a destination provider.
 - Frontend: `features/connections/*`, POSIX-aware `lib/paths.ts`, cross-provider paste / drop / "to other pane".
 
+## Phase 4 — SMB
+
+- `src-tauri/src/smb.rs` — profile rules (host + share[\\sub]), sign-in via `WNetAddConnection2W`,
+  Windows error → friendly message mapping, `SmbProvider` scoped to the share; live tests in `smb::live`.
+- `AuthMethod::Windows` (current Windows sign-in, no stored secret). Credential Manager target `NEXUS:smb:<id>`.
+- `SftpManager` now manages both protocols (name kept to avoid churn).
+- Frontend: SFTP/SMB switch in the connection dialog, `\\server\share` Quick connect, SMB help panel,
+  HardDrive icon, "Open in Windows Explorer" enabled for shares.
+- Tests: `cargo test --lib` 43 passed, 5 ignored (3 are live SMB tests, all passing when run with
+  `--ignored` on this PC); vitest 25 passed.
+
 ## Tests (2026-12-20, Phase 4)
 
 - Rust `cargo test --lib`: **42 passed**, 2 ignored (Recycle Bin; Credential Manager — the sandbox used

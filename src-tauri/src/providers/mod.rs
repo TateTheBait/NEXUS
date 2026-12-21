@@ -140,8 +140,8 @@ impl ProviderRegistry {
         if let Some(p) = self.providers.read().unwrap().get(id).cloned() {
             return Ok(p);
         }
-        if id.starts_with("sftp:") {
-            return Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")
+        if id.starts_with("sftp:") || id.starts_with("smb:") {
+            return Err(NexusError::new(ErrorKind::NotConnected, if id.starts_with("smb:") { "This share is not connected." } else { "This server is not connected." })
                 .provider(id)
                 .hint("Connect to it from Remote & Cloud in the sidebar, or press Connect here."));
         }

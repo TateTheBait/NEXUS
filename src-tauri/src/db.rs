@@ -225,6 +225,8 @@ impl Store {
 pub enum AuthMethod {
     Password,
     PrivateKey,
+    /// SMB: the current Windows sign-in (no stored secret).
+    Windows,
 }
 
 impl AuthMethod {
@@ -232,13 +234,14 @@ impl AuthMethod {
         match self {
             AuthMethod::Password => "password",
             AuthMethod::PrivateKey => "private_key",
+            AuthMethod::Windows => "windows",
         }
     }
     fn parse(s: &str) -> Self {
-        if s == "private_key" {
-            AuthMethod::PrivateKey
-        } else {
-            AuthMethod::Password
+        match s {
+            "private_key" => AuthMethod::PrivateKey,
+            "windows" => AuthMethod::Windows,
+            _ => AuthMethod::Password,
         }
     }
 }
@@ -340,7 +343,9 @@ impl Store {
     pub fn delete_connection(&self, id: i64) -> NexusResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM connections WHERE id = ?1", [id]).map_err(db_err)?;
-        conn.execute("DELETE FROM bookmarks WHERE provider_id = ?1", [format!("sftp:{id}")]).map_err(db_err)?;
+        for prefix in ["sftp", "smb"] {
+            conn.execute("DELETE FROM bookmarks WHERE provider_id = ?1", [format!("{prefix}:{id}")]).map_err(db_err)?;
+        }
         Ok(())
     }
 

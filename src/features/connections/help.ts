@@ -15,6 +15,41 @@ export const FIELD_HELP = {
   remember: "Saves the password or passphrase in Windows Credential Manager under your Windows account. It is never stored in NEXUS's own settings file.",
 } as const;
 
+export const SMB_FIELD_HELP = {
+  quick: "Paste a network path like \\\\server\\share or \\\\192.168.1.20\\media\\films to fill in the fields below.",
+  host: "The name or IP address of the PC or NAS sharing the folder, for example nas or 192.168.1.20. No backslashes.",
+  share: "The name the folder is shared under, optionally followed by a sub-folder: media or media\\films. This is the share name, not a path on the server's disk.",
+  auth: "Your Windows account works for shares on your own domain or on PCs that know your account. For a NAS or another PC, use an account that exists on that device.",
+  username: "An account on the server. For a domain account write DOMAIN\\name. For a NAS, use the NAS account name.",
+  password: "That account's password. NEXUS keeps it only in memory unless you choose to save it in Windows Credential Manager.",
+  name: "Any name you like. It is shown in the sidebar. Leave empty to use the network path.",
+} as const;
+
+export const SMB_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "What you need",
+    body: [
+      "SMB is Windows file sharing. Most NAS devices and other PCs share folders this way.",
+      "You need the server's name or IP address, the name of the shared folder, and an account the server accepts. If `\\\\server\\share` opens in File Explorer, NEXUS can open it the same way.",
+    ],
+  },
+  {
+    title: "How NEXUS connects",
+    body: [
+      "NEXUS asks Windows to sign in to the share, the same way File Explorer does. No drive letter is created, and the sign-in ends when you disconnect.",
+      "Windows allows only one account per server name at a time. If you already use the server with another account (for example a mapped drive), connect using its IP address instead, or disconnect the other connection first.",
+    ],
+  },
+  {
+    title: "If it doesn't connect",
+    body: [
+      "Use Test connection: it shows whether the server answered, whether the sign-in worked, and whether the share opened.",
+      "“Did not answer on port 445” usually means the device is off, file sharing is turned off, or a firewall blocks it. On a Windows PC, “File and Printer Sharing” must be allowed through the firewall.",
+      "Shares ending in $ (such as C$) are administrative shares and need an administrator account on that PC.",
+    ],
+  },
+];
+
 export const HELP_SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "What you need",
@@ -55,6 +90,16 @@ export function hostKeyFileFor(algorithm: string): string {
   if (algorithm.startsWith("ecdsa")) return "/etc/ssh/ssh_host_ecdsa_key.pub";
   if (algorithm.includes("rsa")) return "/etc/ssh/ssh_host_rsa_key.pub";
   return "/etc/ssh/ssh_host_*_key.pub";
+}
+
+/** Parse "\\\\server\\share\\sub" (or smb://server/share/sub) into server + share path. */
+export function parseUncAddress(input: string): { host: string; share: string } | null {
+  let s = input.trim();
+  if (/^smb:\/\//i.test(s)) s = s.replace(/^smb:\/\//i, "\\\\").replace(/\//g, "\\");
+  if (!s.startsWith("\\\\")) return null;
+  const parts = s.slice(2).split(/[\\/]+/).filter(Boolean);
+  if (parts.length < 1 || /\s/.test(parts[0]!)) return null;
+  return { host: parts[0]!, share: parts.slice(1).join("\\") };
 }
 
 /** Parse "sftp://user@host:port/path" or "user@host:port". */

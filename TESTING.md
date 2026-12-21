@@ -5,7 +5,7 @@
 npx vitest run                          # frontend unit tests
 npx tsc --noEmit -p .                   # typecheck
 cd src-tauri; cargo test                # Rust unit + real-filesystem tests
-cd src-tauri; cargo test -- --ignored   # also touches the real Recycle Bin and Windows Credential Manager
+cd src-tauri; cargo test -- --ignored   # also touches the real Recycle Bin, Credential Manager, and this PC's SMB server (\\localhost\C$)
 # Real SFTP server on 127.0.0.1 for manual testing (new host key each run; user "nexus", password "nexus-dev"):
 cd src-tauri; cargo run --example dev_sftp_server --features dev-sftp-server -- <folder> [port] [authorized_key.pub]
 npm run tauri dev                       # run the app
@@ -56,6 +56,13 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 | Disconnect → pane shows "Not connected" + Connect → reconnects without prompting | Pass |
 | Server restarted with a new host key → "identity has changed", both fingerprints, did not connect | Pass |
 | Password prompt dialog, "remember" in Credential Manager | Not verified (automation can't type passwords; sandbox has no credential vault) |
+
+## Manual verification log — SMB (2026-12-20, `\\localhost\E$\nexus-sandbox`)
+- Quick connect with a UNC path switched the dialog to SMB and filled server + share. ✅
+- Test connection: Connect (::1:445), Sign in (Windows account), Open share — all passed. ✅
+- Save and connect opened the share; sidebar shows "SMB · \\localhost\E$". ✅
+- At the share root, Up is disabled; Delete is listed as permanent (no Recycle Bin). ✅
+- Not checked on screen: copy onto the share (covered by the live test), password prompt, a NAS.
 
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md

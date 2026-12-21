@@ -10,7 +10,7 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks) done. Layouts/history in SQLite outstanding. |
 | 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts, accent colors, settings UI outstanding. |
 | 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
-| 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager and real SFTP with host-key verification done. SMB outstanding. |
+| 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
 | 6 | Storage analyzer | ⬜ | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
 | 7 | Archives | ⬜ | ZIP browse/extract/create via `safe_join`. |
@@ -32,7 +32,7 @@ not implemented (the context menu covers it).
 
 ## Next
 - Phase 4 remainder: verify password prompt and Credential Manager by hand; test against a real
-  OpenSSH server / NAS; SSH agent; then authenticated SMB (#6).
+  OpenSSH server / NAS; SSH agent; SMB against a NAS or second PC.
 - Real-mouse check of drag-and-drop (local and across providers).
 - Phase 1 remainder: layouts and transfer history in SQLite.
 - Phase 3 remainder: previews (image/text/markdown/JSON/PDF), list & grid views, checksums.

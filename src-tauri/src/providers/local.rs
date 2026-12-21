@@ -149,7 +149,7 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::ReadFile => Support::planned("Built-in file previews are not implemented yet."),
             Capability::WriteFile => Support::planned("Creating and editing file contents is not implemented yet."),
             Capability::Upload | Capability::Download => {
-                Support::unsupported("Local storage is accessed directly. Use Copy or Move instead.")
+                Support::unsupported("Files here are opened directly, like a drive. Use Copy or Move instead.")
             }
             Capability::ServerSideCopy => Support::unsupported("Not applicable: local copies are performed by Windows directly."),
             Capability::ResumableTransfers => Support::planned("Interrupted copies restart from the beginning of the file for now."),

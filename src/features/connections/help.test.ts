@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hostKeyFileFor, parseQuickAddress } from "./help";
+import { hostKeyFileFor, parseQuickAddress, parseUncAddress } from "./help";
+import { connectionIdOf, usesWindowsPaths } from "../../types/nexus";
 
 describe("parseQuickAddress", () => {
   it("reads user, host, port and path", () => {
@@ -20,5 +21,29 @@ describe("hostKeyFileFor", () => {
     expect(hostKeyFileFor("ssh-ed25519")).toBe("/etc/ssh/ssh_host_ed25519_key.pub");
     expect(hostKeyFileFor("ecdsa-sha2-nistp256")).toBe("/etc/ssh/ssh_host_ecdsa_key.pub");
     expect(hostKeyFileFor("rsa-sha2-512")).toBe("/etc/ssh/ssh_host_rsa_key.pub");
+  });
+});
+
+describe("parseUncAddress", () => {
+  it("splits server and share path", () => {
+    expect(parseUncAddress("\\\\nas\\media")).toEqual({ host: "nas", share: "media" });
+    expect(parseUncAddress("  \\\\192.168.1.20\\media\\films\\ ")).toEqual({ host: "192.168.1.20", share: "media\\films" });
+    expect(parseUncAddress("smb://nas/media/films")).toEqual({ host: "nas", share: "media\\films" });
+    expect(parseUncAddress("\\\\nas")).toEqual({ host: "nas", share: "" });
+  });
+  it("ignores things that are not network paths", () => {
+    expect(parseUncAddress("user@server")).toBeNull();
+    expect(parseUncAddress("C:\\Users")).toBeNull();
+    expect(parseUncAddress("\\\\")).toBeNull();
+  });
+});
+
+describe("connection provider ids", () => {
+  it("recognises SFTP and SMB connections", () => {
+    expect(connectionIdOf("sftp:3")).toBe(3);
+    expect(connectionIdOf("smb:12")).toBe(12);
+    expect(connectionIdOf("local")).toBeNull();
+    expect(usesWindowsPaths("smb:12")).toBe(true);
+    expect(usesWindowsPaths("sftp:3")).toBe(false);
   });
 });

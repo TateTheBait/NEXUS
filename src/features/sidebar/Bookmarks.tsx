@@ -1,4 +1,4 @@
-import { Download, FileText, Folder, Globe, Home, Server, Image, Monitor, Music, Plus, RotateCcw, Video, X, type LucideIcon } from "lucide-react";
+import { Download, FileText, Folder, Globe, HardDrive, Home, Server, Image, Monitor, Music, Plus, RotateCcw, Video, X, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { IconButton } from "../../components/ui";
 import { api } from "../../lib/ipc";
@@ -117,7 +117,7 @@ export function BookmarksSection({ isActive }: { isActive: (p: string) => boolea
           </li>
         )}
         {bookmarks.map((b, i) => {
-          const Icon = b.providerId.startsWith("sftp:") ? Server : b.providerId !== "local" ? Globe : (b.defaultId && DEFAULT_ICONS[b.defaultId]) || Folder;
+          const Icon = b.providerId.startsWith("sftp:") ? Server : b.providerId.startsWith("smb:") ? HardDrive : b.providerId !== "local" ? Globe : (b.defaultId && DEFAULT_ICONS[b.defaultId]) || Folder;
           const active = b.providerId === "local" && isActive(b.path);
           return (
             <li

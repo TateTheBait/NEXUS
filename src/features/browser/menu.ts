@@ -2,7 +2,7 @@ import { api } from "../../lib/ipc";
 import { baseName, samePath } from "../../lib/paths";
 import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
-import { isContainer, type Capability, type Entry } from "../../types/nexus";
+import { isContainer, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
 import { addBrowserPane } from "../workspace/dock";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
@@ -44,7 +44,7 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       "sep",
       { label: "Refresh", shortcut: "F5", onSelect: c.refresh },
       { label: "Bookmark this folder", shortcut: "Ctrl+D", onSelect: () => addBookmarkCurrent(c.providerId, c.path) },
-      { label: "Open in Windows Explorer", onSelect: () => api.revealInExplorer(c.path).catch((e) => toastError(e)), disabled: why(c.providerId === "local", notHere) },
+      { label: "Open in Windows Explorer", onSelect: () => api.revealInExplorer(c.path).catch((e) => toastError(e)), disabled: why(usesWindowsPaths(c.providerId), notHere) },
     ];
   }
 
@@ -85,6 +85,6 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       : []),
     "sep",
     ...(folder ? [{ label: "Add to bookmarks", onSelect: () => addBookmark(c.providerId, folder.path, folder.name) } as MenuEntry] : []),
-    ...(single ? [{ label: "Show in Windows Explorer", onSelect: () => api.revealInExplorer(single.path).catch((e) => toastError(e)), disabled: why(c.providerId === "local", notHere) } as MenuEntry] : []),
+    ...(single ? [{ label: "Show in Windows Explorer", onSelect: () => api.revealInExplorer(single.path).catch((e) => toastError(e)), disabled: why(usesWindowsPaths(c.providerId), notHere) } as MenuEntry] : []),
   ];
 }

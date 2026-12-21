@@ -197,12 +197,13 @@ export interface Bookmark {
 
 // ---- Connections (SFTP) ----
 
-export type AuthMethod = "password" | "private_key";
+export type AuthMethod = "password" | "private_key" | "windows";
+export type Protocol = "sftp" | "smb";
 
 /** A saved connection. Never contains a password or passphrase. */
 export interface ConnectionProfile {
   id: number;
-  protocol: "sftp";
+  protocol: Protocol;
   name: string;
   host: string;
   port: number;
@@ -252,6 +253,8 @@ export interface TestReport {
 
 export const isRemote = (providerId: string) => providerId !== "local";
 export const connectionIdOf = (providerId: string): number | null => {
-  const m = /^sftp:(\d+)$/.exec(providerId);
+  const m = /^(?:sftp|smb):(\d+)$/.exec(providerId);
   return m ? Number(m[1]) : null;
 };
+/** Providers whose paths are ordinary Windows paths (drive or \\server\share). */
+export const usesWindowsPaths = (providerId: string) => providerId === "local" || providerId.startsWith("smb:");

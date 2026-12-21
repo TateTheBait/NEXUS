@@ -61,6 +61,12 @@ Sidebar/Connect button → `connections/connect.ts` → `connection_connect` →
 `host_key_unknown`, `host_key_changed`, `needs_secret` are answered by dialogs (`ConnectionDialogs`)
 and the call repeats. `connection_test` runs the same path with a step trail and keeps nothing.
 
+SMB profiles take the same commands. `SftpManager` hands them to `smb.rs`: a TCP check on port
+445, then `WNetAddConnection2W` (temporary, no drive letter; current Windows sign-in or a supplied
+account), then opening the share. The live connection registers `smb:<id>`, an `SmbProvider` that
+wraps the local provider but refuses any path outside `\\server\share`; transfers use `LocalFs`
+for it. Disconnect cancels the Windows connection only when NEXUS created it.
+
 ## Frontend state
 - `stores/workspace` (persisted): panes, history, sort, selection, theme, density.
 - `stores/transfers`: job snapshots mirrored from backend events.

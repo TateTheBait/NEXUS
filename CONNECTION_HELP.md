@@ -46,6 +46,29 @@ timing, so you can see where it stops:
 | additional verification (one-time code) | Two-factor prompts are not supported yet. |
 | Signed in, but SFTP did not start | The account is limited to a shell, or SFTP is disabled on the server. |
 
+## SMB (Windows shares and NAS)
+Choose **SMB** in New connection, or paste `\\server\share` into Quick connect.
+
+- **Server address**: the PC or NAS name or IP address, without backslashes.
+- **Share**: the name the folder is shared under, optionally with a sub-folder (`media\films`).
+  It is the share name, not a path on the server's disk.
+- **Sign in with**: *My Windows account* (works for PCs and domains that know your account) or
+  *User name and password* (an account on that device; `DOMAIN\name` for domain accounts).
+  The password is kept in memory only unless you choose to save it in Credential Manager.
+
+NEXUS asks Windows to sign in the same way File Explorer does: no drive letter is created, and the
+sign-in ends when you disconnect (only if NEXUS made it).
+
+| Message | Usual cause |
+|---|---|
+| did not answer on the file-sharing port (445) | Device off, SMB turned off, or a firewall blocks it ("File and Printer Sharing" on Windows). |
+| already connected … with a different account | Windows allows one account per server name. Use the IP address instead, or disconnect the other connection (e.g. a mapped drive). |
+| has no share named … | Check the share name; it is not a disk path. |
+| did not accept your Windows account | Choose *User name and password* and use an account that exists on the server. |
+| not allowed to sign in over the network | Accounts without a password, or with sign-in restrictions, are often refused remotely. |
+
+Shares ending in `$` (such as `C$`) are administrative shares and need an administrator account.
+
 ## Not available yet
-SMB/NAS connections with credentials, FTP/FTPS (plain FTP will carry an unencrypted-connection
+FTP/FTPS (plain FTP will carry an unencrypted-connection
 warning), WebDAV, cloud and object storage. No help is shown for them until they exist.

@@ -187,6 +187,7 @@ fn auth_failed(p: &ConnectionProfile, methods: &[MethodKind]) -> NexusError {
         AuthMethod::PrivateKey if !methods.contains(&MethodKind::PublicKey) => "This server does not accept key authentication.".to_string(),
         AuthMethod::Password => "Check the user name and password. Passwords are case-sensitive.".to_string(),
         AuthMethod::PrivateKey => "Check the user name, and that this key's public half is in ~/.ssh/authorized_keys on the server.".to_string(),
+        AuthMethod::Windows => "SFTP can't use your Windows sign-in.".to_string(),
     };
     NexusError::new(ErrorKind::AuthenticationFailed, format!("The server rejected the login for \"{}\".", p.username))
         .with_detail(format!("Server accepts: {}", if offered.is_empty() { "(none listed)".into() } else { offered.join(", ") }))

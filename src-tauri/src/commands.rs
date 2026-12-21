@@ -169,7 +169,7 @@ pub fn bookmarks_list(store: State<'_, std::sync::Arc<Store>>) -> NexusResult<Ve
 
 #[tauri::command]
 pub fn bookmark_add(store: State<'_, std::sync::Arc<Store>>, provider_id: String, path: String, label: String) -> NexusResult<Bookmark> {
-    let path = if provider_id == LOCAL_PROVIDER_ID {
+    let path = if provider_id == LOCAL_PROVIDER_ID || provider_id.starts_with("smb:") {
         normalize_local_path(&path)?.to_string_lossy().into_owned()
     } else if provider_id.starts_with("sftp:") {
         crate::sftp::provider::normalize(&path)?

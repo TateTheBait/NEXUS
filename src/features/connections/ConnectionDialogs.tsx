@@ -4,10 +4,10 @@ import { btn, DialogFrame } from "../../components/DialogHost";
 import { Tip } from "../../components/ui";
 import { api } from "../../lib/ipc";
 import { toastError } from "../../stores/ui";
-import type { AuthMethod, ConnectionProfile, NexusError, TestReport } from "../../types/nexus";
+import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } from "../../types/nexus";
 import { useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
-import { FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, parseQuickAddress } from "./help";
+import { FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, parseQuickAddress, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
 const input =
@@ -106,6 +106,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const { data: connections = [] } = useConnections();
   const existing = d.initial ? connections.find((c) => c.id === d.initial!.id) : undefined;
   const [f, setF] = useState(() => ({
+    protocol: (d.initial?.protocol ?? "sftp") as Protocol,
     name: d.initial?.name ?? "",
     host: d.initial?.host ?? "",
     port: String(d.initial?.port ?? 22),
@@ -129,26 +130,40 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     setReport(null);
     setError(null);
   };
-  const portNum = Number(f.port);
-  const portError = !/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535 ? "Enter a port from 1 to 65535." : null;
-  const ready = f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.keyPath.trim());
+  const smb = f.protocol === "smb";
+  const portNum = smb ? 445 : Number(f.port);
+  const portError = !smb && (!/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535) ? "Enter a port from 1 to 65535." : null;
+  const ready = smb
+    ? f.host.trim() && f.startPath.trim() && (f.auth === "windows" || f.username.trim())
+    : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || (f.auth === "private_key" && f.keyPath.trim()));
+  const setProtocol = (p: Protocol) => {
+    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : "22", startPath: "" }));
+    setReport(null);
+    setError(null);
+  };
   const savedSecretNote = existing?.hasSavedSecret ? "Saved in Windows Credential Manager. Leave empty to keep it." : undefined;
 
   const profile = (): ConnectionProfile => ({
     id: d.initial?.id ?? 0,
-    protocol: "sftp",
+    protocol: f.protocol,
     name: f.name.trim(),
     host: f.host.trim(),
     port: portNum,
-    username: f.username.trim(),
+    username: smb && f.auth === "windows" ? "" : f.username.trim(),
     auth: f.auth,
-    keyPath: f.auth === "private_key" ? f.keyPath.trim() || null : null,
+    keyPath: !smb && f.auth === "private_key" ? f.keyPath.trim() || null : null,
     startPath: f.startPath.trim() || null,
-    rememberSecret: f.rememberSecret,
+    rememberSecret: f.auth !== "windows" && f.rememberSecret,
   });
 
   const applyQuick = (v: string) => {
     setQuick(v);
+    const u = parseUncAddress(v);
+    if (u) {
+      setF((x) => ({ ...x, protocol: "smb", auth: x.protocol === "smb" ? x.auth : "windows", port: "445", host: u.host, startPath: u.share }));
+      setReport(null);
+      return;
+    }
     const q = parseQuickAddress(v);
     if (!q) return;
     setF((x) => ({ ...x, host: q.host, port: q.port ? String(q.port) : x.port, username: q.username ?? x.username, startPath: q.startPath ?? x.startPath }));
@@ -194,9 +209,73 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     }
   };
 
-  const secretLabel = f.auth === "password" ? "Password" : "Key passphrase";
+  const secretLabel = f.auth === "private_key" ? "Key passphrase" : "Password";
+  const helpSections = smb ? SMB_HELP_SECTIONS : HELP_SECTIONS;
+  const smbForm = (
+    <>
+      <Field label="Server address" help={SMB_FIELD_HELP.host} htmlFor="c-host">
+        <input id="c-host" ref={hostRef} className={input} placeholder="nas or 192.168.1.20" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+      </Field>
+      <Field label="Share" help={SMB_FIELD_HELP.share} htmlFor="c-share">
+        <input id="c-share" className={`${input} font-mono`} placeholder="media  or  media\films" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
+      </Field>
+      <fieldset>
+        <div className="mb-0.5 flex items-center gap-1">
+          <legend className="text-fg-2">Sign in with</legend>
+          <Tip label={SMB_FIELD_HELP.auth} side="right">
+            <button type="button" aria-label="About signing in" className="text-fg-3 hover:text-fg-1">
+              <Info size={11} />
+            </button>
+          </Tip>
+        </div>
+        <div className="flex gap-4">
+          {(["windows", "password"] as const).map((a) => (
+            <label key={a} className="flex cursor-pointer items-center gap-1.5 text-fg-1">
+              <input type="radio" name="c-auth" className="accent-[var(--accent)]" checked={f.auth === a} onChange={() => set("auth", a)} />
+              {a === "windows" ? "My Windows account" : "User name and password"}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {f.auth === "password" && (
+        <>
+          <Field label="User name" help={SMB_FIELD_HELP.username} htmlFor="c-user">
+            <input id="c-user" className={input} placeholder="name  or  DOMAIN\name" spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
+          </Field>
+          <Field label="Password" help={SMB_FIELD_HELP.password} htmlFor="c-secret">
+            <input
+              id="c-secret"
+              type="password"
+              className={input}
+              autoComplete="new-password"
+              placeholder={savedSecretNote ?? "Asked when you connect if left empty"}
+              value={secret}
+              onChange={(e) => {
+                setSecret(e.target.value);
+                setReport(null);
+              }}
+            />
+          </Field>
+          <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
+            <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
+            <span>
+              Remember the password in Windows Credential Manager
+              <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
+            </span>
+          </label>
+        </>
+      )}
+      <Field label="Name" help={SMB_FIELD_HELP.name} htmlFor="c-name">
+        <input id="c-name" className={input} placeholder={f.host && f.startPath ? `\\\\${f.host}\\${f.startPath.split(/[\\/]/)[0]}` : "My NAS"} value={f.name} onChange={(e) => set("name", e.target.value)} />
+      </Field>
+    </>
+  );
   return (
-    <DialogFrame title={d.initial ? `Edit ${d.initial.name}` : "New SFTP connection"} onClose={close} width={showHelp ? 860 : 520}>
+    <DialogFrame
+      title={d.initial ? `Edit ${d.initial.name}` : smb ? "New SMB connection" : "New SFTP connection"}
+      onClose={close}
+      width={showHelp ? 860 : 520}
+    >
       <div className="flex gap-4">
         <form
           className="min-w-0 flex-1 space-y-2.5"
@@ -206,10 +285,41 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
           }}
         >
           {!d.initial && (
-            <Field label="Quick connect" help={FIELD_HELP.quick} htmlFor="c-quick">
-              <input id="c-quick" className={`${input} font-mono`} placeholder="user@server:22" value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />
+            <div role="radiogroup" aria-label="Connection type" className="flex rounded-[3px] border border-line-strong p-0.5">
+              {(
+                [
+                  ["sftp", "SFTP", "Linux servers, web hosts, NAS with SSH"],
+                  ["smb", "SMB", "Windows shares and NAS"],
+                ] as const
+              ).map(([p, label, sub]) => (
+                <button
+                  key={p}
+                  type="button"
+                  role="radio"
+                  aria-checked={f.protocol === p}
+                  className={`flex-1 rounded-[2px] px-2 py-1 text-left ${f.protocol === p ? "bg-accent-soft text-fg-1" : "text-fg-2 hover:bg-bg-3"}`}
+                  onClick={() => setProtocol(p)}
+                >
+                  <span className="block text-[12.5px] font-medium">{label}</span>
+                  <span className="block text-[11px] text-fg-3">{sub}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!d.initial && (
+            <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
+              <input
+                id="c-quick"
+                className={`${input} font-mono`}
+                placeholder={smb ? "\\\\server\\share" : "user@server:22  or  \\\\server\\share"}
+                value={quick}
+                spellCheck={false}
+                onChange={(e) => applyQuick(e.target.value)}
+              />
             </Field>
           )}
+          {smb ? smbForm : (
+          <>
           <div className="grid grid-cols-[1fr_88px] gap-2">
             <Field label="Server address" help={FIELD_HELP.host} htmlFor="c-host">
               <input id="c-host" ref={hostRef} className={input} placeholder="files.example.com" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
@@ -273,6 +383,8 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               <input id="c-start" className={`${input} font-mono`} placeholder="Home folder" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
             </Field>
           </div>
+          </>
+          )}
 
           {portError && f.port !== "" && <div className="text-[11.5px] text-danger">{portError}</div>}
           {error && <ErrorBox error={error} />}
@@ -304,7 +416,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
         </form>
         {showHelp && (
           <aside aria-label="Connection help" className="w-[300px] shrink-0 space-y-3 overflow-y-auto border-l border-line pl-4 text-[12px] leading-snug" style={{ maxHeight: 520 }}>
-            {HELP_SECTIONS.map((s) => (
+            {helpSections.map((s) => (
               <section key={s.title}>
                 <h3 className="mb-1 font-semibold text-fg-1">{s.title}</h3>
                 {s.body.map((b, i) => (

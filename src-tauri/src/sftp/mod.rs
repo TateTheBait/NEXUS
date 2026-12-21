@@ -1,6 +1,6 @@
-//! SFTP connections: saved profiles (SQLite, no secrets), secrets (Windows
-//! Credential Manager), host-key trust, and live sessions registered as
-//! `sftp:<id>` providers.
+//! Saved connections (SQLite, no secrets), secrets (Windows Credential
+//! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
+//! or `smb:<id>` providers. SMB specifics live in `crate::smb`.
 
 pub mod provider;
 pub mod session;
@@ -11,6 +11,7 @@ use crate::db::{AuthMethod, ConnectionProfile, Store};
 use crate::error::{ErrorKind, NexusError, NexusResult};
 use crate::providers::ProviderRegistry;
 use crate::transfer::vfs::Vfs;
+use crate::smb;
 use crate::vault;
 use provider::{SftpConn, SftpFs, SftpProvider};
 use serde::Serialize;
@@ -64,16 +65,25 @@ pub struct SftpManager {
     store: Arc<Store>,
     registry: Arc<ProviderRegistry>,
     conns: Mutex<HashMap<i64, Arc<SftpConn>>>,
+    smb: Mutex<HashMap<i64, Arc<smb::SmbConn>>>,
     /// Keys presented by servers the user has not decided about yet, by "host:port".
     pending: Mutex<HashMap<String, PendingKey>>,
 }
 
-fn secret_target(id: i64) -> String {
+fn secret_target(protocol: &str, id: i64) -> String {
     // Tests use their own namespace so they can never touch a real saved secret.
     if cfg!(test) {
-        vault::target("test-sftp", &id.to_string())
+        vault::target(&format!("test-{protocol}"), &id.to_string())
     } else {
-        vault::target("sftp", &id.to_string())
+        vault::target(protocol, &id.to_string())
+    }
+}
+
+pub fn provider_id_for(p: &ConnectionProfile) -> String {
+    if p.protocol == "smb" {
+        smb::provider_id(p.id)
+    } else {
+        provider::provider_id(p.id)
     }
 }
 
@@ -83,8 +93,13 @@ fn pending_key(host: &str, port: u16) -> String {
 
 pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
     let bad = |m: &str| Err(NexusError::new(ErrorKind::InvalidPath, m.to_string()).op("save_connection"));
-    if p.protocol != "sftp" {
-        return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP connections are available so far.").op("save_connection"));
+    match p.protocol.as_str() {
+        "sftp" => {}
+        "smb" => return smb::validate(p),
+        _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP and SMB connections are available so far.").op("save_connection")),
+    }
+    if p.auth == AuthMethod::Windows {
+        return bad("SFTP can't use your Windows sign-in. Choose a password or a private key.");
     }
     let host = p.host.trim();
     if host.is_empty() {
@@ -110,7 +125,7 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
 
 impl SftpManager {
     pub fn new(store: Arc<Store>, registry: Arc<ProviderRegistry>) -> Self {
-        Self { store, registry, conns: Mutex::new(HashMap::new()), pending: Mutex::new(HashMap::new()) }
+        Self { store, registry, conns: Mutex::new(HashMap::new()), smb: Mutex::new(HashMap::new()), pending: Mutex::new(HashMap::new()) }
     }
 
     fn live(&self, id: i64) -> Option<Arc<SftpConn>> {
@@ -132,9 +147,9 @@ impl SftpManager {
         Ok(profiles
             .into_iter()
             .map(|p| {
-                let connected = self.live(p.id).is_some();
-                let has_saved_secret = p.remember_secret && vault::load(&secret_target(p.id)).ok().flatten().is_some();
-                ConnectionState { provider_id: provider::provider_id(p.id), connected, has_saved_secret, profile: p }
+                let connected = if p.protocol == "smb" { self.smb.lock().unwrap().contains_key(&p.id) } else { self.live(p.id).is_some() };
+                let has_saved_secret = p.remember_secret && vault::load(&secret_target(&p.protocol, p.id)).ok().flatten().is_some();
+                ConnectionState { provider_id: provider_id_for(&p), connected, has_saved_secret, profile: p }
             })
             .collect())
     }
@@ -142,17 +157,32 @@ impl SftpManager {
     /// Save a profile. `secret` (if given) is stored in Credential Manager only when
     /// `remember_secret` is on; turning it off removes any stored secret.
     pub fn save(&self, mut p: ConnectionProfile, secret: Option<String>) -> NexusResult<ConnectionProfile> {
-        p.protocol = "sftp".into();
+        if p.protocol != "smb" {
+            p.protocol = "sftp".into();
+        }
         p.host = p.host.trim().to_string();
         p.username = p.username.trim().to_string();
-        if p.name.trim().is_empty() {
-            p.name = format!("{}@{}", p.username, p.host);
+        if p.protocol == "smb" {
+            p.port = 445;
+            p.key_path = None;
+            if p.auth == AuthMethod::Windows {
+                p.username.clear();
+                p.remember_secret = false;
+            }
+            p.start_path = p.start_path.map(|s| s.trim().replace('/', "\\").trim_matches('\\').to_string());
+            if p.name.trim().is_empty() {
+                p.name = smb::unc_root(&p).unwrap_or_else(|_| p.host.clone());
+            }
+        } else {
+            if p.name.trim().is_empty() {
+                p.name = format!("{}@{}", p.username, p.host);
+            }
+            p.start_path = p.start_path.filter(|s| !s.trim().is_empty()).map(|s| provider::normalize(&s)).transpose()?;
+            p.key_path = p.key_path.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string());
         }
-        p.start_path = p.start_path.filter(|s| !s.trim().is_empty()).map(|s| provider::normalize(&s)).transpose()?;
-        p.key_path = p.key_path.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string());
         validate_profile(&p)?;
         let saved = self.store.save_connection(&p)?;
-        let target = secret_target(saved.id);
+        let target = secret_target(&saved.protocol, saved.id);
         if !saved.remember_secret {
             vault::delete(&target)?;
         } else if let Some(s) = secret.filter(|s| !s.is_empty()) {
@@ -163,11 +193,16 @@ impl SftpManager {
 
     pub fn delete(&self, id: i64) -> NexusResult<()> {
         self.disconnect(id);
-        vault::delete(&secret_target(id))?;
+        let protocol = self.store.get_connection(id).map(|p| p.protocol).unwrap_or_else(|_| "sftp".into());
+        vault::delete(&secret_target(&protocol, id))?;
         self.store.delete_connection(id)
     }
 
     pub fn disconnect(&self, id: i64) {
+        if let Some(c) = self.smb.lock().unwrap().remove(&id) {
+            self.registry.remove(&c.pid);
+            smb::close(&c);
+        }
         let conn = self.conns.lock().unwrap().remove(&id);
         self.registry.remove(&provider::provider_id(id));
         if let Some(c) = conn {
@@ -204,6 +239,9 @@ impl SftpManager {
     /// is true and the connection succeeds, it is saved to Credential Manager.
     pub async fn connect(&self, id: i64, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
         let profile = self.store.get_connection(id)?;
+        if profile.protocol == "smb" {
+            return self.connect_smb(profile, secret, remember).await;
+        }
         let start = |home: &str| profile.start_path.clone().unwrap_or_else(|| home.to_string());
         if let Some(c) = self.live(id) {
             return Ok(ConnectOutcome::Connected { provider_id: c.provider_id(), start_path: start(&c.home), home: c.home.clone() });
@@ -211,7 +249,7 @@ impl SftpManager {
         let from_vault = secret.is_none();
         let secret = match secret {
             Some(s) => Some(s),
-            None if profile.remember_secret => vault::load(&secret_target(id))?,
+            None if profile.remember_secret => vault::load(&secret_target("sftp", id))?,
             None => None,
         };
         let known = self.store.known_hosts_for(&profile.host, profile.port)?;
@@ -225,7 +263,7 @@ impl SftpManager {
         };
         if remember {
             if let Some(s) = secret.as_deref().filter(|_| !from_vault) {
-                vault::store(&secret_target(id), &profile.username, s)?;
+                vault::store(&secret_target("sftp", id), &profile.username, s)?;
                 if !profile.remember_secret {
                     let mut p = profile.clone();
                     p.remember_secret = true;
@@ -249,6 +287,44 @@ impl SftpManager {
         Ok(ConnectOutcome::Connected { provider_id: conn.provider_id(), start_path: start(&opened.home), home: opened.home })
     }
 
+    async fn connect_smb(&self, profile: ConnectionProfile, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
+        let id = profile.id;
+        let start = smb::start_path(&profile)?;
+        if let Some(c) = self.smb.lock().unwrap().get(&id) {
+            return Ok(ConnectOutcome::Connected { provider_id: c.pid.clone(), home: c.root.clone(), start_path: c.start.clone() });
+        }
+        let from_vault = secret.is_none();
+        let secret = match secret {
+            Some(s) => Some(s),
+            None if profile.remember_secret && profile.auth == AuthMethod::Password => vault::load(&secret_target("smb", id))?,
+            None => None,
+        };
+        let p2 = profile.clone();
+        let s2 = secret.clone();
+        let created = match smb_blocking(move || smb::open(&p2, s2.as_deref(), None)).await? {
+            Ok(c) => c,
+            Err(smb::SmbOpenError::NeedsSecret { rejected }) => {
+                return Ok(ConnectOutcome::NeedsSecret { what: "password".into(), rejected: rejected || (from_vault && secret.is_some()) })
+            }
+            Err(smb::SmbOpenError::Failed(e)) => return Err(e),
+        };
+        if remember && profile.auth == AuthMethod::Password {
+            if let Some(s) = secret.as_deref().filter(|_| !from_vault) {
+                vault::store(&secret_target("smb", id), &profile.username, s)?;
+                if !profile.remember_secret {
+                    let mut p = profile.clone();
+                    p.remember_secret = true;
+                    self.store.save_connection(&p)?;
+                }
+            }
+        }
+        let conn = Arc::new(smb::SmbConn { id, pid: smb::provider_id(id), name: profile.name.clone(), root: smb::unc_root(&profile)?, start: start.clone(), created });
+        self.registry.register(Arc::new(smb::SmbProvider(conn.clone())));
+        self.smb.lock().unwrap().insert(id, conn.clone());
+        let _ = self.store.touch_connection(id);
+        Ok(ConnectOutcome::Connected { provider_id: conn.pid.clone(), home: conn.root.clone(), start_path: start })
+    }
+
     /// Try a profile (saved or not) without keeping the session.
     pub async fn test(&self, profile: ConnectionProfile, secret: Option<String>) -> TestReport {
         let mut steps = Vec::new();
@@ -257,9 +333,12 @@ impl SftpManager {
         }
         let secret = match secret {
             Some(s) if !s.is_empty() => Some(s),
-            _ if profile.id > 0 && profile.remember_secret => vault::load(&secret_target(profile.id)).ok().flatten(),
+            _ if profile.id > 0 && profile.remember_secret => vault::load(&secret_target(&profile.protocol, profile.id)).ok().flatten(),
             _ => None,
         };
+        if profile.protocol == "smb" {
+            return self.test_smb(profile, secret).await;
+        }
         let known = match self.store.known_hosts_for(&profile.host, profile.port) {
             Ok(k) => k,
             Err(e) => return TestReport { ok: false, steps, outcome: None, error: Some(e) },
@@ -274,6 +353,33 @@ impl SftpManager {
                 Ok(outcome) => TestReport { ok: false, steps, outcome: Some(outcome), error: None },
                 Err(err) => TestReport { ok: false, steps, outcome: None, error: Some(err) },
             },
+        }
+    }
+
+    async fn test_smb(&self, profile: ConnectionProfile, secret: Option<String>) -> TestReport {
+        // If NEXUS already holds this share open, testing must not tear that connection down.
+        let keep = profile.id > 0 && self.smb.lock().unwrap().contains_key(&profile.id);
+        let p2 = profile.clone();
+        let r = smb_blocking(move || {
+            let mut steps = Vec::new();
+            let r = smb::open(&p2, secret.as_deref(), Some(&mut steps));
+            if let Ok(true) = r {
+                if !keep {
+                    if let Ok(root) = smb::unc_root(&p2) {
+                        smb::close(&smb::SmbConn { id: 0, pid: String::new(), name: String::new(), root, start: String::new(), created: true });
+                    }
+                }
+            }
+            (r, steps)
+        })
+        .await;
+        match r {
+            Ok((Ok(_), steps)) => TestReport { ok: true, steps, outcome: None, error: None },
+            Ok((Err(smb::SmbOpenError::NeedsSecret { rejected }), steps)) => {
+                TestReport { ok: false, steps, outcome: Some(ConnectOutcome::NeedsSecret { what: "password".into(), rejected }), error: None }
+            }
+            Ok((Err(smb::SmbOpenError::Failed(e)), steps)) => TestReport { ok: false, steps, outcome: None, error: Some(e) },
+            Err(e) => TestReport { ok: false, steps: vec![], outcome: None, error: Some(e) },
         }
     }
 
@@ -297,6 +403,16 @@ impl SftpManager {
     }
 
     pub fn vfs(&self, provider_id: &str) -> NexusResult<Arc<dyn Vfs>> {
+        if let Some(id) = provider_id.strip_prefix("smb:").and_then(|s| s.parse::<i64>().ok()) {
+            // SMB paths are ordinary \\server\share paths once Windows has signed in.
+            return if self.smb.lock().unwrap().contains_key(&id) {
+                Ok(Arc::new(crate::transfer::vfs::LocalFs))
+            } else {
+                Err(NexusError::new(ErrorKind::NotConnected, "This share is not connected.")
+                    .provider(provider_id)
+                    .hint("Connect to it from Remote & Cloud in the sidebar, then try again."))
+            };
+        }
         let id: i64 = provider_id.strip_prefix("sftp:").and_then(|s| s.parse().ok()).ok_or_else(|| {
             NexusError::new(ErrorKind::UnknownProvider, format!("No storage provider named \"{provider_id}\" is available."))
         })?;
@@ -311,3 +427,13 @@ impl SftpManager {
 
 #[cfg(test)]
 mod tests;
+
+/// Windows networking calls block (sometimes for a long time on an unreachable
+/// server), so they run off the async runtime with an upper bound.
+async fn smb_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> NexusResult<T> {
+    match tokio::time::timeout(std::time::Duration::from_secs(45), tokio::task::spawn_blocking(f)).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(NexusError::new(ErrorKind::Internal, "The connection attempt failed unexpectedly.").with_detail(e.to_string())),
+        Err(_) => Err(NexusError::new(ErrorKind::Timeout, "Windows did not finish connecting within 45 seconds.").op("connect").provider("smb")),
+    }
+}

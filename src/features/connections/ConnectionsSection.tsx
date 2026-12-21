@@ -1,4 +1,4 @@
-import { Loader2, Plus, Server } from "lucide-react";
+import { HardDrive, Loader2, Plus, Server } from "lucide-react";
 import { useState } from "react";
 import { IconButton } from "../../components/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
@@ -20,6 +20,10 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
     }
   };
   const status = busy ? "Connecting…" : c.connected ? "Connected" : "Not connected";
+  const where =
+    c.protocol === "smb"
+      ? `\\\\${c.host}\\${(c.startPath ?? "").split(/[\\/]/)[0]}${c.auth === "password" ? ` as ${c.username}` : ""}`
+      : `${c.username}@${c.host}${c.port === 22 ? "" : `:${c.port}`}`;
   return (
     <li>
       <BrowserMenu
@@ -29,14 +33,14 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
           { label: "Disconnect", onSelect: () => disconnect(c.id), disabled: c.connected ? false : "Not connected." },
           "sep",
           { label: "Edit connection…", onSelect: () => openConnectionEditor(c) },
-          { label: "Forget saved server key…", onSelect: () => forgetHostKey(c.host, c.port) },
+          ...(c.protocol === "sftp" ? [{ label: "Forget saved server key…", onSelect: () => forgetHostKey(c.host, c.port) }] : []),
           "sep",
           { label: "Delete connection…", danger: true, onSelect: () => deleteConnection(c) },
         ]}
       >
         <button
           type="button"
-          title={`${c.username}@${c.host}${c.port === 22 ? "" : `:${c.port}`} — ${status}`}
+          title={`${where} — ${status}`}
           aria-current={active ? "location" : undefined}
           aria-busy={busy}
           className={`flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-bg-3 ${active ? "bg-accent-soft text-fg-1 shadow-[inset_2px_0_0_var(--accent)]" : "text-fg-2"}`}
@@ -44,7 +48,13 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
           onAuxClick={(e) => e.button === 1 && open(true)}
         >
           <span className="relative shrink-0">
-            {busy ? <Loader2 size={15} className="animate-spin text-network" aria-hidden /> : <Server size={15} strokeWidth={1.75} className="text-network" aria-hidden />}
+            {busy ? (
+              <Loader2 size={15} className="animate-spin text-network" aria-hidden />
+            ) : c.protocol === "smb" ? (
+              <HardDrive size={15} strokeWidth={1.75} className="text-network" aria-hidden />
+            ) : (
+              <Server size={15} strokeWidth={1.75} className="text-network" aria-hidden />
+            )}
             <span
               aria-hidden
               className={`absolute -bottom-0.5 -right-0.5 h-[7px] w-[7px] rounded-full border border-bg-1 ${c.connected ? "bg-success" : "bg-fg-3"}`}
@@ -53,7 +63,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
           <span className="min-w-0 flex-1">
             <span className="block truncate">{c.name}</span>
             <span className="block truncate text-[10.5px] text-fg-3">
-              SFTP · {c.username}@{c.host}
+              {c.protocol === "smb" ? "SMB" : "SFTP"} · {where}
               <span className="sr-only">, {status}</span>
             </span>
           </span>
@@ -71,7 +81,7 @@ export function ConnectionsSection() {
     <section className="mb-2" aria-label="Remote and cloud">
       <div className="flex h-6 items-center justify-between pl-3 pr-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3">
         <h2>Remote &amp; cloud</h2>
-        <IconButton label="New SFTP connection" className="h-5 w-5" onClick={() => openConnectionEditor()}>
+        <IconButton label="New connection" className="h-5 w-5" onClick={() => openConnectionEditor()}>
           <Plus size={13} />
         </IconButton>
       </div>
@@ -81,9 +91,9 @@ export function ConnectionsSection() {
         {!isPending && data.length === 0 && (
           <li className="px-3 py-1 text-[11.5px] leading-snug text-fg-3">
             <button type="button" className="text-accent hover:underline" onClick={() => openConnectionEditor()}>
-              Add an SFTP server
+              Add a server or network share
             </button>{" "}
-            to browse it like a drive. SMB shares, FTP and cloud storage come later.
+            (SFTP or SMB) to browse it like a drive. FTP and cloud storage come later.
           </li>
         )}
         {data.map((c) => (
