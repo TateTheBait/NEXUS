@@ -353,7 +353,8 @@ export const isOpenableArchive = (providerId: string, e: { kind: string; name: s
 
 /** A bounded, read-only file preview. */
 export type FilePreviewData =
-  | { kind: "text"; text: string; truncated: boolean; format: "json" | "markdown" | "code" | "plain" }
+  | { kind: "text"; text: string; truncated: boolean; format: "json" | "markdown" | "code" | "plain" | "document" }
+  | { kind: "table"; sheets: string[]; sheet: string; rows: string[][]; truncated: boolean }
   | { kind: "image"; mime: string; data: string }
   | { kind: "media"; media: "pdf" | "video" | "audio"; mime: string; url: string }
   | { kind: "unsupported"; reason: string };

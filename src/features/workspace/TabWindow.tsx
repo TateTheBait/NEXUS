@@ -44,9 +44,9 @@ export function TabWindow({ initial }: { initial: TabPayload }) {
   const current = (): TabPayload => {
     if (initial.component === "browser") {
       const pane = useWorkspace.getState().panes[PANE_ID];
-      return { component: "browser", params: { providerId: pane?.providerId ?? params.current.providerId, path: currentPath(pane) ?? params.current.path }, title };
+      return { component: "browser", params: { providerId: pane?.providerId ?? params.current.providerId, path: currentPath(pane) ?? params.current.path }, title, near: initial.near };
     }
-    return { component: "analyzer", params: { ...params.current, autoStart: params.current.scanId == null }, title };
+    return { component: "analyzer", params: { ...params.current, autoStart: params.current.scanId == null }, title, near: initial.near };
   };
   const currentRef = useRef(current);
   currentRef.current = current;

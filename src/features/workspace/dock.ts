@@ -83,12 +83,12 @@ export function openSearch(providerId: string, path: string, query?: string) {
 export const movingPanels = new Set<string>();
 
 /** Open a storage analysis of a folder as a tab next to the active pane. */
-export function openAnalyzer(providerId: string, path: string, scanId?: number) {
+export function openAnalyzer(providerId: string, path: string, scanId?: number, near?: string) {
   if (!dockApi) {
     if (isTabWindow) sendToMain({ component: "analyzer", params: { providerId, path, autoStart: scanId == null, scanId }, title: `Analyze ${baseName(path) || path}` });
     return;
   }
-  const ref = useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
+  const ref = (near && dockApi.getPanel(near) ? near : null) ?? useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
   const params: AnalyzerParams = { providerId, path, autoStart: scanId == null, scanId };
   const panel = dockApi.addPanel({
     id: `analyzer-${Date.now().toString(36)}-${(counter++).toString(36)}`,
@@ -191,13 +191,14 @@ function payloadFor(panelId: string): TabPayload | null {
   const component = p.view.contentComponent as TabComponent;
   if (!MOVABLE.includes(component)) return null;
   const params = (p.params ?? {}) as TabPayload["params"];
+  const near = p.group.panels.find((x) => x.id !== panelId)?.id;
   if (component === "browser") {
     const pane = useWorkspace.getState().panes[panelId];
     const path = currentPath(pane) ?? params.path;
-    return { component, params: { providerId: pane?.providerId ?? params.providerId, path }, title: p.title ?? path };
+    return { component, params: { providerId: pane?.providerId ?? params.providerId, path }, title: p.title ?? path, near };
   }
   // The scan lives in the backend; the new window shows the same one.
-  return { component, params: { providerId: params.providerId, path: params.path, scanId: params.scanId, autoStart: params.scanId == null }, title: p.title ?? params.path };
+  return { component, params: { providerId: params.providerId, path: params.path, scanId: params.scanId, autoStart: params.scanId == null }, title: p.title ?? params.path, near };
 }
 
 /** Move a tab into a new window, optionally placed at a screen point (CSS pixels). */
@@ -224,11 +225,12 @@ export async function moveToNewWindow(panelId: string, at?: { x: number; y: numb
   }
 }
 
-/** A tab coming back from its own window (or a location sent from one). */
+/** A tab coming back from its own window (or a location sent from one): back into the group it left, when that still exists. */
 export function receiveTab(payload: TabPayload) {
   if (!dockApi) return;
-  if (payload.component === "analyzer") openAnalyzer(payload.params.providerId, payload.params.path, payload.params.scanId);
-  else addBrowserPane({ providerId: payload.params.providerId, path: payload.params.path });
+  const near = payload.near && dockApi.getPanel(payload.near) ? payload.near : undefined;
+  if (payload.component === "analyzer") openAnalyzer(payload.params.providerId, payload.params.path, payload.params.scanId, near);
+  else addBrowserPane({ providerId: payload.params.providerId, path: payload.params.path }, { reference: near });
 }
 
 /** The current arrangement as JSON for a named layout. Scan ids are dropped: they only live for one run. */

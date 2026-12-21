@@ -2740,6 +2740,7 @@ dependencies = [
  "flate2",
  "lzma-rust2 0.15.8",
  "png",
+ "quick-xml",
  "rand",
  "rusqlite",
  "russh",

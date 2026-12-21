@@ -11,6 +11,7 @@ pub mod shell_icon;
 pub mod search;
 pub mod media;
 pub mod edit;
+pub mod office;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -43,6 +44,17 @@ pub fn run() {
                 let transfers = app.state::<transfer::TransferManager>();
                 responder.respond(media::handle(&token, &request, |id| transfers.vfs(id).ok()));
             });
+        })
+        // Tab windows can't do anything without the main window: closing it closes them too (and so the app).
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                for (label, w) in window.app_handle().webview_windows() {
+                    if label.starts_with("tab-") {
+                        let _ = w.destroy();
+                    }
+                }
+            }
         })
         .setup(move |app| {
             use tauri::{Emitter, Manager};

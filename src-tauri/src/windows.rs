@@ -78,6 +78,19 @@ pub async fn request_dock(app: AppHandle, label: String) -> NexusResult<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Tab windows listen for close requests (to end their analysis), and Tauri then
+    /// finishes the close from the page with `destroy()`. Without this permission
+    /// the window can't be closed or docked back.
+    #[test]
+    fn windows_may_finish_closing_themselves() {
+        let caps: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let perms: Vec<&str> = caps["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect();
+        assert!(perms.contains(&"core:window:allow-destroy"));
+        assert!(perms.contains(&"core:window:allow-close"));
+        let windows: Vec<&str> = caps["windows"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect();
+        assert!(windows.contains(&"tab-*"));
+    }
+
     #[test]
     fn encodes_query_safely() {
         assert_eq!(super::percent_encode(r#"{"a":"C:\\x y&z"}"#), "%7B%22a%22%3A%22C%3A%5C%5Cx%20y%26z%22%7D");

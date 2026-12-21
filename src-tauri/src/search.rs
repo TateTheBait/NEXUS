@@ -1,9 +1,11 @@
 //! Find files and folders by name under a folder, on any provider (this PC,
 //! shares, SFTP, archives) through the transfer engine's `Vfs`.
 //!
-//! Only names are compared; no file is opened, so online-only cloud files are
-//! never downloaded. Links are listed but never followed (no loops). The walk
-//! runs on its own thread; the view polls for new results.
+//! Name search compares names only. Content search also reads files (text,
+//! and the text of .docx/.xlsx/.pptx): binaries, files over 50 MB and
+//! online-only cloud files are skipped, so a search never downloads them.
+//! Links are listed but never followed (no loops). The walk runs on its own
+//! thread; the view polls for new results.
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
 use crate::transfer::vfs::{VKind, Vfs};
@@ -14,6 +16,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_LIMIT: usize = 10_000;
+/// Files larger than this are not read by content search.
+pub const CONTENT_LIMIT: u64 = 50 * 1024 * 1024;
+const SNIPPET: usize = 160;
+
+/// Types that are never text, skipped by content search without reading them.
+const NOT_TEXT: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic", "psd", "raw", "cr2", "nef", "mp4", "mkv", "mov", "avi", "wmv", "webm", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "zip", "7z",
+    "rar", "gz", "tgz", "bz2", "xz", "zst", "tar", "iso", "img", "vhd", "vhdx", "vmdk", "exe", "dll", "sys", "msi", "cab", "bin", "dat", "db", "sqlite", "pdf", "doc", "xls", "ppt", "ttf", "otf", "woff", "woff2", "class",
+    "jar", "pyc", "o", "obj", "lib", "a", "so", "dylib", "pdb", "apk", "dmg",
+];
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +46,9 @@ pub struct SearchOptions {
     pub kind: KindFilter,
     /// Stop after this many matches (default 10,000).
     pub limit: Option<usize>,
+    /// Text to find inside files. With it, `query` is an optional name filter.
+    #[serde(default)]
+    pub content: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -45,6 +60,13 @@ pub struct SearchHit {
     pub is_link: bool,
     pub size: Option<u64>,
     pub modified: Option<i64>,
+    /// Content search: first matching line (1-based), that line, and how many lines match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matches: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -67,6 +89,9 @@ pub struct SearchUpdate {
     pub items: u64,
     /// Folders that could not be read (no permission, gone, ...).
     pub unreadable: u64,
+    /// Content search: files whose text was read, and files skipped (too large, online-only, unreadable).
+    pub files_read: u64,
+    pub files_skipped: u64,
     pub current: Option<String>,
     pub elapsed_ms: u64,
     pub error: Option<NexusError>,
@@ -131,6 +156,8 @@ struct Search {
     folders: AtomicU64,
     items: AtomicU64,
     unreadable: AtomicU64,
+    files_read: AtomicU64,
+    files_skipped: AtomicU64,
     current: Mutex<Option<String>>,
     state: Mutex<(SearchStatus, Option<NexusError>, Option<u64>)>,
     hits: Mutex<Vec<SearchHit>>,
@@ -155,7 +182,12 @@ impl SearchManager {
     }
 
     pub fn start(&self, fs: Arc<dyn Vfs>, root: String, opts: SearchOptions) -> NexusResult<u64> {
-        let matcher = Matcher::new(&opts.query, opts.match_case).ok_or_else(|| NexusError::new(ErrorKind::InvalidPath, "Type part of a name to search for.").op("search"))?;
+        let content = opts.content.as_deref().map(str::trim).filter(|c| !c.is_empty());
+        let matcher = match (Matcher::new(&opts.query, opts.match_case), content) {
+            (Some(m), _) => m,
+            (None, Some(_)) => Matcher::Glob(vec!['*']),
+            (None, None) => return Err(NexusError::new(ErrorKind::InvalidPath, "Type part of a name, or text to find inside files.").op("search")),
+        };
         let root = fs.normalize(&root).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("search"))?;
         match fs.lstat(&root) {
             Ok(Some(st)) if st.kind == VKind::Dir => {}
@@ -169,6 +201,8 @@ impl SearchManager {
             folders: AtomicU64::new(0),
             items: AtomicU64::new(0),
             unreadable: AtomicU64::new(0),
+            files_read: AtomicU64::new(0),
+            files_skipped: AtomicU64::new(0),
             current: Mutex::new(None),
             state: Mutex::new((SearchStatus::Running, None, None)),
             hits: Mutex::new(Vec::new()),
@@ -199,6 +233,8 @@ impl SearchManager {
             folders: s.folders.load(Ordering::Relaxed),
             items: s.items.load(Ordering::Relaxed),
             unreadable: s.unreadable.load(Ordering::Relaxed),
+            files_read: s.files_read.load(Ordering::Relaxed),
+            files_skipped: s.files_skipped.load(Ordering::Relaxed),
             current,
             elapsed_ms: finished.unwrap_or_else(|| s.started.elapsed().as_millis() as u64),
             error,
@@ -233,6 +269,7 @@ impl SearchManager {
 
 fn walk(s: &Search, fs: &dyn Vfs, root: String, m: &Matcher, opts: &SearchOptions) {
     let limit = opts.limit.unwrap_or(DEFAULT_LIMIT).max(1);
+    let content = opts.content.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(|c| if opts.match_case { c.to_string() } else { c.to_lowercase() });
     let mut stack = vec![root];
     let mut outcome = SearchStatus::Completed;
     'outer: while let Some(dir) = stack.pop() {
@@ -258,22 +295,39 @@ fn walk(s: &Search, fs: &dyn Vfs, root: String, m: &Matcher, opts: &SearchOption
             if is_dir {
                 subdirs.push(path.clone());
             }
-            let kind_ok = match opts.kind {
-                KindFilter::All => true,
-                KindFilter::Files => !is_dir,
-                KindFilter::Folders => is_dir,
+            let kind_ok = match (opts.kind, &content) {
+                (_, Some(_)) => st.kind == VKind::File,
+                (KindFilter::All, None) => true,
+                (KindFilter::Files, None) => !is_dir,
+                (KindFilter::Folders, None) => is_dir,
             };
             let cmp = if opts.match_case { std::borrow::Cow::Borrowed(name.as_str()) } else { std::borrow::Cow::Owned(name.to_lowercase()) };
-            if kind_ok && m.is_match(&cmp) {
-                found.push(SearchHit {
-                    path,
-                    is_dir,
-                    is_link: st.kind == VKind::Link,
-                    size: (st.kind == VKind::File).then_some(st.size),
-                    modified: st.modified,
-                    name,
-                });
+            if !(kind_ok && m.is_match(&cmp)) {
+                continue;
             }
+            let mut hit = SearchHit { path, is_dir, is_link: st.kind == VKind::Link, size: (st.kind == VKind::File).then_some(st.size), modified: st.modified, name, line: None, snippet: None, matches: None };
+            if let Some(needle) = &content {
+                if s.cancel.load(Ordering::Relaxed) {
+                    outcome = SearchStatus::Cancelled;
+                    break 'outer;
+                }
+                match find_in_file(fs, &hit.path, &hit.name, st.size, needle, opts.match_case) {
+                    Look::Found(line, snippet, count) => {
+                        s.files_read.fetch_add(1, Ordering::Relaxed);
+                        (hit.line, hit.snippet, hit.matches) = (Some(line), Some(snippet), Some(count));
+                    }
+                    Look::NotFound => {
+                        s.files_read.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    Look::NotText => continue,
+                    Look::Skipped => {
+                        s.files_skipped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                }
+            }
+            found.push(hit);
         }
         {
             let mut hits = s.hits.lock().unwrap();
@@ -291,6 +345,89 @@ fn walk(s: &Search, fs: &dyn Vfs, root: String, m: &Matcher, opts: &SearchOption
     }
     *s.current.lock().unwrap() = None;
     *s.state.lock().unwrap() = (outcome, None, Some(s.started.elapsed().as_millis() as u64));
+}
+
+enum Look {
+    /// First matching line, the line itself (shortened), number of matching lines.
+    Found(u64, String, u32),
+    NotFound,
+    /// A binary type: not searched and not counted.
+    NotText,
+    /// Too large, online-only or unreadable.
+    Skipped,
+}
+
+/// The matching line, shortened around the match.
+fn snippet(line: &str, at: usize) -> String {
+    let line = line.trim_end_matches('\r');
+    if line.chars().count() <= SNIPPET {
+        return line.trim().to_string();
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let at_char = line[..at.min(line.len())].chars().count();
+    let start = at_char.saturating_sub(SNIPPET / 3);
+    let end = (start + SNIPPET).min(chars.len());
+    let mut s: String = chars[start..end].iter().collect();
+    if start > 0 {
+        s = format!("…{}", s.trim_start());
+    }
+    if end < chars.len() {
+        s.push('…');
+    }
+    s
+}
+
+fn find_in_file(fs: &dyn Vfs, path: &str, name: &str, size: u64, needle: &str, match_case: bool) -> Look {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    if NOT_TEXT.contains(&ext.as_str()) {
+        return Look::NotText;
+    }
+    if size > CONTENT_LIMIT {
+        return Look::Skipped;
+    }
+    // Reading an online-only cloud file would download it.
+    let real = fs.provider_id() == "local" || fs.provider_id().starts_with("smb:");
+    if real && std::fs::symlink_metadata(path).map(|m| crate::providers::local::online_only(&m)).unwrap_or(false) {
+        return Look::Skipped;
+    }
+    let mut bytes = Vec::new();
+    match fs.open_read(path) {
+        Ok(r) => {
+            use std::io::Read;
+            if r.take(CONTENT_LIMIT).read_to_end(&mut bytes).is_err() {
+                return Look::Skipped;
+            }
+        }
+        Err(_) => return Look::Skipped,
+    }
+    let text = if crate::office::is_office(&ext) {
+        match crate::office::text(&bytes, &ext) {
+            Some(t) => t,
+            None => return Look::NotText,
+        }
+    } else {
+        match crate::preview::decode(&bytes) {
+            Some(t) => t,
+            None => return Look::NotText,
+        }
+    };
+    let mut first = None;
+    let mut count = 0u32;
+    for (i, line) in text.lines().enumerate() {
+        let hay = if match_case { std::borrow::Cow::Borrowed(line) } else { std::borrow::Cow::Owned(line.to_lowercase()) };
+        if let Some(at) = hay.find(needle) {
+            count = count.saturating_add(1);
+            if first.is_none() {
+                // Lower-casing can change byte offsets; fall back to the start of the line.
+                let at = if match_case || hay.len() == line.len() { at } else { 0 };
+                first = Some((i as u64 + 1, snippet(line, at)));
+            }
+        }
+    }
+    match first {
+        Some((l, s)) => Look::Found(l, s, count),
+        None => Look::NotFound,
+    }
 }
 
 #[cfg(test)]
@@ -311,7 +448,7 @@ mod tests {
     }
 
     fn opts(q: &str) -> SearchOptions {
-        SearchOptions { query: q.into(), match_case: false, kind: KindFilter::All, limit: None }
+        SearchOptions { query: q.into(), match_case: false, kind: KindFilter::All, limit: None, content: None }
     }
 
     #[test]
@@ -365,5 +502,43 @@ mod tests {
         assert!(m.start(Arc::new(LocalFs), format!("{root}\\missing"), opts("x")).is_err());
         m.close(id);
         assert!(m.update(id, 0).is_err());
+    }
+
+    #[test]
+    fn content_search_reads_text_and_office_files_only() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir(d.path().join("logs")).unwrap();
+        fs::write(d.path().join("logs").join("app.log"), "start\nERROR disk full on /dev/sda1\nok\nerror again\n").unwrap();
+        fs::write(d.path().join("notes.txt"), "nothing to see").unwrap();
+        fs::write(d.path().join("photo.jpg"), "ERROR disk full").unwrap(); // never read: not a text type
+        fs::write(d.path().join("blob.dat2"), [b'E', 0, b'R']).unwrap(); // binary by sniffing
+        fs::write(d.path().join("report.docx"), crate::office::tests::sample_docx("Disk full warning")).unwrap();
+        let long = format!("{}disk full{}", "a".repeat(300), "b".repeat(300));
+        fs::write(d.path().join("long.md"), long).unwrap();
+        let m = SearchManager::new();
+        let mut o = opts("");
+        o.content = Some("Disk Full".into());
+        let id = m.start(Arc::new(LocalFs), d.path().to_string_lossy().into_owned(), o.clone()).unwrap();
+        let u = wait(&m, id);
+        let mut names: Vec<_> = u.hits.iter().map(|h| h.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["app.log", "long.md", "report.docx"]);
+        let log = u.hits.iter().find(|h| h.name == "app.log").unwrap();
+        assert_eq!((log.line, log.matches), (Some(2), Some(1)));
+        assert_eq!(log.snippet.as_deref(), Some("ERROR disk full on /dev/sda1"));
+        let md = u.hits.iter().find(|h| h.name == "long.md").unwrap();
+        let sn = md.snippet.as_deref().unwrap();
+        assert!(sn.starts_with('…') && sn.ends_with('…') && sn.contains("disk full"), "{sn}");
+        assert_eq!(u.files_read, 4, "log, notes, docx, md are searched; the jpg and the binary are not counted");
+
+        // A name filter narrows which files are read; match case is honoured.
+        o.query = "*.log".into();
+        o.match_case = true;
+        o.content = Some("error".into());
+        let id = m.start(Arc::new(LocalFs), d.path().to_string_lossy().into_owned(), o).unwrap();
+        let u = wait(&m, id);
+        assert_eq!(u.hits.len(), 1);
+        assert_eq!(u.hits[0].line, Some(4));
+        assert!(m.start(Arc::new(LocalFs), d.path().to_string_lossy().into_owned(), opts("  ")).is_err());
     }
 }

@@ -28,6 +28,7 @@ sha2 = "0.10"
 # Only for the localhost SFTP test server (tests and the dev example).
 rand = { version = "0.10", features = ["thread_rng"], optional = true }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
 flate2 = "1"
 crc32fast = "1"
 base64 = "0.22"

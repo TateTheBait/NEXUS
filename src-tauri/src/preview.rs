@@ -35,6 +35,14 @@ pub enum Preview {
         mime: String,
         url: String,
     },
+    /// A worksheet from an Excel workbook.
+    Table {
+        sheets: Vec<String>,
+        sheet: String,
+        rows: Vec<Vec<String>>,
+        /// More rows or columns than shown.
+        truncated: bool,
+    },
     Unsupported {
         reason: String,
     },
@@ -59,7 +67,6 @@ const CODE: &[&str] = &[
     "yaml", "yml", "ini", "cfg", "conf", "gradle", "cmake", "vue", "svelte", "dart", "r", "pl", "zig",
 ];
 const PLAIN: &[&str] = &["txt", "log", "csv", "tsv", "env", "gitignore", "editorconfig", "properties", "srt", "nfo", "rtf"];
-const LATER: &[&str] = &["docx", "xlsx", "pptx", "doc", "xls", "ppt"];
 
 fn text_format(ext: &str) -> Option<&'static str> {
     match ext {
@@ -84,7 +91,7 @@ fn read_up_to(fs: &dyn Vfs, path: &str, limit: usize) -> NexusResult<Vec<u8>> {
 
 /// Decode text: UTF-8 (with or without BOM), UTF-16 with BOM; anything else is
 /// shown with replacement characters. `None` if it looks binary.
-fn decode(bytes: &[u8]) -> Option<String> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<String> {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         return Some(String::from_utf16_lossy(&units));
@@ -117,6 +124,11 @@ pub fn image_bytes(fs: &dyn Vfs, path: &str) -> NexusResult<Vec<u8>> {
 }
 
 pub fn preview(fs: &dyn Vfs, path: &str) -> NexusResult<Preview> {
+    preview_sheet(fs, path, None)
+}
+
+/// Like `preview`; for workbooks, `sheet` picks the worksheet (default: the first).
+pub fn preview_sheet(fs: &dyn Vfs, path: &str, sheet: Option<&str>) -> NexusResult<Preview> {
     let st = fs
         .lstat(path)
         .map_err(|e| NexusError::from_io(&e, path).op("preview"))?
@@ -133,8 +145,36 @@ pub fn preview(fs: &dyn Vfs, path: &str) -> NexusResult<Preview> {
         let bytes = read_up_to(fs, path, IMAGE_LIMIT as usize)?;
         return Ok(Preview::Image { mime: mime.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes) });
     }
-    if LATER.contains(&ext.as_str()) {
-        return Ok(Preview::Unsupported { reason: format!("Previews of .{ext} files are not implemented yet. Open it with its app instead.") });
+    if crate::office::is_legacy_office(&ext) {
+        return Ok(Preview::Unsupported { reason: format!("Older .{ext} files can't be previewed (only the .docx/.xlsx/.pptx formats). Open it with its app instead.") });
+    }
+    if crate::office::is_office(&ext) {
+        if st.size > crate::office::FILE_LIMIT {
+            return Ok(Preview::Unsupported { reason: format!("This file is larger than {} MB, too large to preview.", crate::office::FILE_LIMIT / 1_048_576) });
+        }
+        let bytes = read_up_to(fs, path, crate::office::FILE_LIMIT as usize)?;
+        let broken = || Preview::Unsupported { reason: "This file couldn't be read as an Office document. It may be damaged or password-protected.".into() };
+        if ext.starts_with("xls") {
+            return Ok(match crate::office::workbook(&bytes, sheet) {
+                Some(s) => Preview::Table { sheets: s.names, sheet: s.name, rows: s.rows, truncated: s.truncated },
+                None => broken(),
+            });
+        }
+        return Ok(match crate::office::text(&bytes, &ext) {
+            Some(text) => {
+                let truncated = text.len() > TEXT_LIMIT;
+                let mut text = text;
+                if truncated {
+                    let mut cut = TEXT_LIMIT;
+                    while !text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    text.truncate(cut);
+                }
+                Preview::Text { text, truncated, format: "document".into() }
+            }
+            None => broken(),
+        });
     }
     // Known text types, and unknown types that turn out to be text.
     let bytes = read_up_to(fs, path, TEXT_LIMIT)?;
@@ -173,6 +213,14 @@ mod tests {
         assert!(matches!(preview(&fs_, &p(d.path(), "big.log")).unwrap(), Preview::Text { truncated: true, text, .. } if text.len() == TEXT_LIMIT));
         assert_eq!(preview(&fs_, &p(d.path(), "pic.png")).unwrap(), Preview::Image { mime: "image/png".into(), data: "iVBORw==".into() });
         assert!(matches!(preview(&fs_, &p(d.path(), "w.txt")).unwrap(), Preview::Text { text, .. } if text == "hé"));
+        fs::write(d.path().join("r.docx"), crate::office::tests::sample_docx("Hi")).unwrap();
+        assert!(matches!(preview(&fs_, &p(d.path(), "r.docx")).unwrap(), Preview::Text { format, text, .. } if format == "document" && text.starts_with("Quarterly report")));
+        fs::write(d.path().join("b.xlsx"), crate::office::tests::sample_xlsx()).unwrap();
+        assert!(matches!(preview_sheet(&fs_, &p(d.path(), "b.xlsx"), Some("Notes")).unwrap(), Preview::Table { sheet, rows, .. } if sheet == "Notes" && rows[0][0] == "hello"));
+        fs::write(d.path().join("bad.pptx"), "nope").unwrap();
+        assert!(matches!(preview(&fs_, &p(d.path(), "bad.pptx")).unwrap(), Preview::Unsupported { .. }));
+        fs::write(d.path().join("old.doc"), "x").unwrap();
+        assert!(matches!(preview(&fs_, &p(d.path(), "old.doc")).unwrap(), Preview::Unsupported { .. }));
         assert!(matches!(preview(&fs_, &p(d.path(), "dir")).unwrap(), Preview::Unsupported { .. }));
         assert_eq!(preview(&fs_, &p(d.path(), "gone.txt")).unwrap_err().kind, ErrorKind::NotFound);
     }

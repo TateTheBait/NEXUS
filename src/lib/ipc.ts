@@ -54,7 +54,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export const api = {
   archiveOpen: (providerId: string, path: string) => call<ArchiveInfo>("archive_open", { providerId, path }),
   archivesList: () => call<ArchiveInfo[]>("archives_list"),
-  previewFile: (providerId: string, path: string) => call<FilePreviewData>("preview_file", { providerId, path }),
+  previewFile: (providerId: string, path: string, sheet?: string) => call<FilePreviewData>("preview_file", { providerId, path, sheet }),
   /** PNG bytes of the Windows icon (empty when there is none). */
   systemIcon: (providerId: string, path: string, isDir: boolean, size: number) => call<ArrayBuffer>("system_icon", { providerId, path, isDir, size }),
   /** Raw bytes of an image file, for thumbnails. */

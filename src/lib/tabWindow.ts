@@ -7,6 +7,8 @@ export interface TabPayload {
   component: TabComponent;
   params: { providerId: string; path: string; autoStart?: boolean; scanId?: number };
   title: string;
+  /** A tab that stayed in the group this one left, so it can go back to the same place. */
+  near?: string;
 }
 
 export const MAIN_PREFS_KEY = "nexus.workspace.v1";
