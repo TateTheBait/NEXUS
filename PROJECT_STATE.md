@@ -4,6 +4,8 @@ _Last updated: 2026-12-21 · All work committed. Phases 1–8 built; what remain
 
 ## Summary
 
+Public repository: https://github.com/TateTheBait/NEXUS (default branch `master`).
+
 NEXUS is a Windows-first universal file management workstation (Tauri 2 + React + Rust).
 Source of truth: the *NEXUS — Master Development Prompt* (phases 1–9, MVP priority order) plus the
 *Master Prompt Addendum*. Phase mapping lives in DEVELOPMENT_ROADMAP.md.

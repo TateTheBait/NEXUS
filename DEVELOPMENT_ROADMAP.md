@@ -15,7 +15,7 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 6 | Storage analyzer | ✅ | Map, largest files and file types verified on a 926k-file scan; duplicate search seen running. | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
 | 7 | Archives | 🟡 browse, extract, create (ZIP, 7z, TAR + gz/bz2/xz/zst) done | ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst) and single compressed files: read-only browsing and verified extraction. Passwords: classic and AES ZIP, RAR, 7z (incl. encrypted file lists). Multi-part archives outstanding. |
 | 8 | Automation & search | ✅ | Name search, content search (text and Office files), saved searches, folder rules (move/copy by name, by hand or on a schedule), folder comparison, monitoring (live folder refresh) and scheduled one-way sync done. |
-| 9 | Polish & delivery | 🟡 **← current** | Lint pass, docs, NSIS installer done. Code signing (needs a certificate), README screenshots, on-screen demo run-through and the public repository (owner's decision) outstanding. |
+| 9 | Polish & delivery | 🟡 **← current** | Lint pass, docs, NSIS installer done. Public repository published (github.com/TateTheBait/NEXUS). Code signing (needs a certificate), README screenshots and an on-screen demo run-through outstanding. |
 
 ## Current milestone — Phase 3 local file operations (with the transfer engine core)
 1. Rust transfer engine: job queue, bounded concurrency, progress events, cancel, conflict policy

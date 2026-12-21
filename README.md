@@ -2,6 +2,8 @@
 
 **Universal File Management Workstation — Everything connected. Everything accessible.**
 
+Repository: https://github.com/TateTheBait/NEXUS
+
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
 across local drives, network shares, remote servers, cloud storage and archives from one workspace.
 
@@ -34,6 +36,8 @@ across local drives, network shares, remote servers, cloud storage and archives 
 Requirements: Windows 10/11, Node 20+, Rust (stable MSVC), Visual Studio Build Tools, WebView2.
 
 ```powershell
+git clone https://github.com/TateTheBait/NEXUS.git
+cd NEXUS
 npx npm@10.9.4 install
 npm run tauri dev
 ```
