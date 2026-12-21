@@ -167,7 +167,7 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
                 Support::unsupported("Files here are opened directly, like a drive. Use Copy or Move instead.")
             }
             Capability::ServerSideCopy => Support::unsupported("Not applicable: local copies are performed by Windows directly."),
-            Capability::ResumableTransfers => Support::planned("Interrupted copies restart from the beginning of the file for now."),
+            Capability::ResumableTransfers => Support::managed("A copy that fails part-way keeps what it wrote; Retry continues from there after checking the end of it against the source."),
             Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
             Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text) and images. PDF and media previews are not implemented yet."),
             Capability::FileWatching => Support::planned("Live folder refresh is not implemented yet; NEXUS refreshes after its own operations."),

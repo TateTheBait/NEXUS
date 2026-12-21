@@ -63,7 +63,7 @@ pub const MIN_INTERVAL: u32 = 5;
 pub const MAX_PER_RUN: usize = 5_000;
 
 /// Unfinished downloads and lock files: never moved, whatever the pattern says.
-const PARTIAL: &[&str] = &["crdownload", "part", "partial", "download", "opdownload", "tmp", "!ut", "aria2"];
+const PARTIAL: &[&str] = &["crdownload", "part", "partial", "download", "opdownload", "tmp", "!ut", "aria2", "nexus-partial"];
 
 fn invalid(msg: impl Into<String>) -> NexusError {
     NexusError::new(ErrorKind::InvalidPath, msg).op("automation")
@@ -350,5 +350,15 @@ mod tests {
         // Nothing left to do: no transfer is queued.
         let again = run(&t, &Rule { pattern: "a.pdf".into(), ..r }, now).unwrap();
         assert!(again.job_id.is_none());
+    }
+
+    #[test]
+    fn unfinished_files_are_recognised() {
+        for n in ["a.pdf.crdownload", "~$Report.docx", "movie.mkv.PART", "big.bin.2dc6c0-18f.nexus-partial"] {
+            assert!(is_partial(n), "{n}");
+        }
+        for n in ["report.pdf", "part.txt", "notes"] {
+            assert!(!is_partial(n), "{n}");
+        }
     }
 }

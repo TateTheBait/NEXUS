@@ -15,10 +15,10 @@ use russh::client::Handle;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::{File as RemoteFile, Metadata};
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{FileAttributes, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::runtime::Handle as Rt;
 
 pub struct SftpConn {
@@ -202,7 +202,7 @@ pub fn capabilities() -> CapabilitySet {
         Capability::QuotaInformation => Support::planned("Free-space reporting (statvfs@openssh.com) is not implemented yet."),
         Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
         Capability::MetadataModification => Support::planned("Editing timestamps and permissions is not implemented yet."),
-        Capability::ResumableTransfers => Support::planned("Interrupted transfers restart the file from the beginning for now."),
+        Capability::ResumableTransfers => Support::managed("An upload or download that fails part-way (e.g. the connection drops) keeps what arrived; Retry continues from there after checking it against the source."),
     })
 }
 
@@ -491,8 +491,25 @@ impl Vfs for SftpFs {
         Ok(Box::new(RemoteReader { file, rt: self.0.rt.clone() }))
     }
 
+    fn open_read_at(&self, path: &str, offset: u64) -> io::Result<Box<dyn Read + Send>> {
+        let mut file = self.block(self.0.sftp.open(path))?;
+        self.0.rt.block_on(file.seek(io::SeekFrom::Start(offset)))?;
+        Ok(Box::new(RemoteReader { file, rt: self.0.rt.clone() }))
+    }
+
     fn create(&self, path: &str) -> io::Result<Box<dyn VWrite>> {
         let file = self.block(self.0.sftp.create(path))?;
+        Ok(Box::new(RemoteWriter { file: Some(file), conn: self.0.clone(), path: path.to_string() }))
+    }
+
+    fn append(&self, path: &str, offset: u64) -> io::Result<Box<dyn VWrite>> {
+        // WRITE without TRUNCATE, then write at an explicit offset: servers differ on APPEND.
+        let mut file = self.block(self.0.sftp.open_with_flags(path, OpenFlags::WRITE))?;
+        let size = self.block(file.metadata())?.size;
+        if size != Some(offset) {
+            return Err(io::Error::other("the partial file changed size"));
+        }
+        self.0.rt.block_on(file.seek(io::SeekFrom::Start(offset)))?;
         Ok(Box::new(RemoteWriter { file: Some(file), conn: self.0.clone(), path: path.to_string() }))
     }
 }

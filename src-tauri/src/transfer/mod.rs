@@ -7,6 +7,9 @@
 //!   (or uses an atomic same-volume rename).
 //! - Links are never followed; they are skipped and reported.
 //! - Cancel leaves already-completed files in place and removes the partial one.
+//! - A copy that fails part-way keeps its partial file (named after the source's
+//!   size and date), and a retry continues from it once its last bytes have been
+//!   checked against the source. Anything that doesn't match starts over.
 //!
 //! The engine runs on the `Vfs` interface (see vfs.rs), so the same rules
 //! apply to every pair of providers (local, SFTP, ...).
@@ -16,7 +19,7 @@ pub mod vfs;
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::io::{self, Read};
 use vfs::{VKind, VStat, Vfs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -109,6 +112,8 @@ pub struct JobSnapshot {
     /// Files whose destination size was checked against the source after writing.
     pub verified_files: u64,
     pub skipped_files: u64,
+    /// Files continued from a partial copy left by an earlier attempt.
+    pub resumed_files: u64,
     pub current: Option<String>,
     pub bytes_per_sec: f64,
     pub errors: Vec<ItemIssue>,
@@ -277,6 +282,7 @@ impl TransferManager {
             done_files: 0,
             verified_files: 0,
             skipped_files: 0,
+            resumed_files: 0,
             current: None,
             bytes_per_sec: 0.0,
             errors: vec![],
@@ -772,21 +778,48 @@ impl Runner {
     fn copy_file(&mut self, src: &str, dst: &str, replace: bool) -> Result<bool, String> {
         let src_fs = self.src_fs.clone();
         let dst_fs = self.dst_fs.clone();
-        let name = dst_fs.file_name(dst).unwrap_or_default();
-        let parent = dst_fs.parent(dst).unwrap_or_default();
-        let tmp = dst_fs.join(&parent, &format!("{name}.nexus-partial"));
         let src_st = match src_fs.lstat(src) {
             Ok(Some(st)) => st,
             Ok(None) => return Err("It no longer exists.".into()),
             Err(e) => return Err(io_msg(&e, src)),
         };
-        let mut input = src_fs.open_read(src).map_err(|e| io_msg(&e, src))?;
-        let mut out = dst_fs.create(&tmp).map_err(|e| io_msg(&e, dst))?;
+        let tmp = partial_path(dst_fs.as_ref(), dst, &src_st);
         let cleanup = || {
             let _ = dst_fs.remove_file(&tmp);
         };
+
+        // Continue an earlier attempt when its partial file still matches the source.
+        let mut written: u64 = resumable(src_fs.as_ref(), src, dst_fs.as_ref(), &tmp, src_st.size).unwrap_or(0);
+        let opened = if written > 0 {
+            match (src_fs.open_read_at(src, written), dst_fs.append(&tmp, written)) {
+                (Ok(i), Ok(o)) => Some((i, o)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (mut input, mut out) = match opened {
+            Some(pair) => {
+                self.mgr.update(self.id, false, |s| s.resumed_files += 1);
+                self.progress(written, true);
+                pair
+            }
+            None => {
+                written = 0;
+                let input = src_fs.open_read(src).map_err(|e| io_msg(&e, src))?;
+                let out = dst_fs.create(&tmp).map_err(|e| io_msg(&e, dst))?;
+                (input, out)
+            }
+        };
+        // A failure part-way keeps what was copied so a retry can continue from it.
+        let kept = |written: u64, msg: String| -> String {
+            if written > 0 {
+                format!("{msg} The part already copied was kept next to the destination; Retry continues from there.")
+            } else {
+                msg
+            }
+        };
         let mut buf = vec![0u8; 1 << 20];
-        let mut written: u64 = 0;
         loop {
             self.wait_if_paused();
             if self.cancelled() {
@@ -799,15 +832,20 @@ impl Runner {
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    drop(out);
-                    cleanup();
-                    return Err(io_msg(&e, src));
+                    let _ = out.finish(None);
+                    if written == 0 {
+                        cleanup();
+                    }
+                    return Err(kept(written, io_msg(&e, src)));
                 }
             };
             if let Err(e) = out.write_all(&buf[..n]) {
                 drop(out);
-                cleanup();
-                return Err(io_msg(&e, dst));
+                // How much reached the disk is unknown; the next attempt re-checks the tail.
+                if written == 0 {
+                    cleanup();
+                }
+                return Err(kept(written, io_msg(&e, dst)));
             }
             written += n as u64;
             self.progress(n as u64, false);
@@ -834,6 +872,36 @@ impl Runner {
         }
         Ok(true)
     }
+}
+
+/// How many bytes compared when continuing a partial copy.
+const RESUME_CHECK: u64 = 256 * 1024;
+
+/// The temporary name for copying `src_st` to `dst`. It carries the source's size and
+/// date, so a partial file is only ever continued from the same version of the source.
+pub(crate) fn partial_path(fs: &dyn Vfs, dst: &str, src_st: &VStat) -> String {
+    let name = fs.file_name(dst).unwrap_or_default();
+    let parent = fs.parent(dst).unwrap_or_default();
+    let tag = format!("{:x}-{:x}", src_st.size, src_st.modified.unwrap_or(0));
+    fs.join(&parent, &format!("{name}.{tag}.nexus-partial"))
+}
+
+/// Bytes already copied that can be kept: the partial file's size, if it is a plain
+/// file no longer than the source and its last bytes equal the source at that spot.
+fn resumable(src_fs: &dyn Vfs, src: &str, dst_fs: &dyn Vfs, tmp: &str, src_size: u64) -> Option<u64> {
+    let st = dst_fs.lstat(tmp).ok()??;
+    if st.kind != VKind::File || st.size == 0 || st.size > src_size {
+        return None;
+    }
+    let check = st.size.min(RESUME_CHECK);
+    let from = st.size - check;
+    let read = |fs: &dyn Vfs, path: &str| -> Option<Vec<u8>> {
+        let mut v = Vec::with_capacity(check as usize);
+        let mut r = fs.open_read_at(path, from).ok()?;
+        (&mut r).take(check).read_to_end(&mut v).ok()?;
+        (v.len() as u64 == check).then_some(v)
+    };
+    (read(src_fs, src)? == read(dst_fs, tmp)?).then_some(st.size)
 }
 
 fn tree_size(fs: &dyn Vfs, p: &str) -> (u64, u64) {

@@ -11,7 +11,7 @@
 use crate::providers::local::normalize_local_path;
 use crate::volumes::volume_root;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -60,8 +60,23 @@ pub trait Vfs: Send + Sync {
     fn remove_file(&self, path: &str) -> io::Result<()>;
     fn remove_dir(&self, path: &str) -> io::Result<()>;
     fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>>;
+    /// Read from byte `offset` on. Providers that can seek override this;
+    /// the fallback reads and discards the first `offset` bytes.
+    fn open_read_at(&self, path: &str, offset: u64) -> io::Result<Box<dyn Read + Send>> {
+        let mut r = self.open_read(path)?;
+        let skipped = io::copy(&mut (&mut r).take(offset), &mut io::sink())?;
+        if skipped != offset {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file is shorter than expected"));
+        }
+        Ok(r)
+    }
     /// Create or truncate.
     fn create(&self, path: &str) -> io::Result<Box<dyn VWrite>>;
+    /// Open an existing file to continue writing at `offset` (its current size), for resuming.
+    /// Providers that can't do this keep the default, and copies start over.
+    fn append(&self, _path: &str, _offset: u64) -> io::Result<Box<dyn VWrite>> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "resuming is not supported here"))
+    }
 }
 
 pub fn ms(t: std::time::SystemTime) -> Option<i64> {
@@ -191,7 +206,22 @@ impl Vfs for LocalFs {
         Ok(Box::new(File::open(path)?))
     }
 
+    fn open_read_at(&self, path: &str, offset: u64) -> io::Result<Box<dyn Read + Send>> {
+        let mut f = File::open(path)?;
+        f.seek(SeekFrom::Start(offset))?;
+        Ok(Box::new(f))
+    }
+
     fn create(&self, path: &str) -> io::Result<Box<dyn VWrite>> {
         Ok(Box::new(LocalWriter(File::create(path)?)))
+    }
+
+    fn append(&self, path: &str, offset: u64) -> io::Result<Box<dyn VWrite>> {
+        let mut f = fs::OpenOptions::new().write(true).open(path)?;
+        if f.metadata()?.len() != offset {
+            return Err(io::Error::other("the partial file changed size"));
+        }
+        f.seek(SeekFrom::Start(offset))?;
+        Ok(Box::new(LocalWriter(f)))
     }
 }

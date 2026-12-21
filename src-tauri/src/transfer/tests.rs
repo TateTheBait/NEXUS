@@ -306,3 +306,162 @@ async fn compress_refuses_bad_targets() {
     assert_eq!(wait(&m, id).await.status, JobStatus::Failed);
     assert!(!d.path().join("m.zip").exists() && !d.path().join("m.zip.nexus-partial").exists());
 }
+
+/// This PC, except that reading a source fails after `FAIL_AFTER` bytes while `ARMED`.
+struct FlakyFs;
+static ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const FAIL_AFTER: u64 = 1_500_000;
+
+struct FlakyReader(Box<dyn std::io::Read + Send>, u64);
+impl std::io::Read for FlakyReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if ARMED.load(Ordering::SeqCst) && self.1 >= FAIL_AFTER {
+            return Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection lost"));
+        }
+        let room = if ARMED.load(Ordering::SeqCst) { (FAIL_AFTER - self.1) as usize } else { buf.len() };
+        let end = buf.len().min(room);
+        let n = self.0.read(&mut buf[..end])?;
+        self.1 += n as u64;
+        Ok(n)
+    }
+}
+
+impl vfs::Vfs for FlakyFs {
+    fn provider_id(&self) -> &str {
+        "flaky"
+    }
+    fn join(&self, d: &str, n: &str) -> String {
+        vfs::LocalFs.join(d, n)
+    }
+    fn file_name(&self, p: &str) -> Option<String> {
+        vfs::LocalFs.file_name(p)
+    }
+    fn parent(&self, p: &str) -> Option<String> {
+        vfs::LocalFs.parent(p)
+    }
+    fn same_path(&self, a: &str, b: &str) -> bool {
+        vfs::LocalFs.same_path(a, b)
+    }
+    fn is_within(&self, p: &str, a: &str) -> bool {
+        vfs::LocalFs.is_within(p, a)
+    }
+    fn normalize(&self, p: &str) -> std::io::Result<String> {
+        vfs::LocalFs.normalize(p)
+    }
+    fn can_rename(&self, _: &str, _: &str) -> bool {
+        false
+    }
+    fn lstat(&self, p: &str) -> std::io::Result<Option<VStat>> {
+        vfs::LocalFs.lstat(p)
+    }
+    fn list(&self, p: &str) -> std::io::Result<Vec<(String, VStat)>> {
+        vfs::LocalFs.list(p)
+    }
+    fn mkdir_all(&self, p: &str) -> std::io::Result<()> {
+        vfs::LocalFs.mkdir_all(p)
+    }
+    fn rename(&self, f: &str, t: &str, r: bool) -> std::io::Result<()> {
+        vfs::LocalFs.rename(f, t, r)
+    }
+    fn remove_file(&self, p: &str) -> std::io::Result<()> {
+        vfs::LocalFs.remove_file(p)
+    }
+    fn remove_dir(&self, p: &str) -> std::io::Result<()> {
+        vfs::LocalFs.remove_dir(p)
+    }
+    // No seeking: resuming must also work through the read-and-skip fallback.
+    fn open_read(&self, p: &str) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+        Ok(Box::new(FlakyReader(vfs::LocalFs.open_read(p)?, 0)))
+    }
+    fn create(&self, p: &str) -> std::io::Result<Box<dyn vfs::VWrite>> {
+        vfs::LocalFs.create(p)
+    }
+}
+
+fn flaky_mgr() -> TransferManager {
+    TransferManager::new(
+        Arc::new(|_| {}),
+        2,
+        Arc::new(|id: &str| match id {
+            "local" => Ok(Arc::new(vfs::LocalFs) as Arc<dyn vfs::Vfs>),
+            "flaky" => Ok(Arc::new(FlakyFs) as Arc<dyn vfs::Vfs>),
+            _ => Err(NexusError::new(ErrorKind::UnknownProvider, format!("No provider {id}"))),
+        }),
+    )
+}
+
+fn pattern(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 31 % 251) as u8).collect()
+}
+
+fn partials(dir: &Path) -> Vec<PathBuf> {
+    walk(dir).into_iter().filter(|p| s(p).ends_with(".nexus-partial")).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_move_keeps_the_part_and_retry_resumes_it() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("big.bin");
+    let data = pattern(4_000_000);
+    fs::write(&src, &data).unwrap();
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let m = flaky_mgr();
+
+    ARMED.store(true, Ordering::SeqCst);
+    let id = m.start(TransferKind::Move, "flaky", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    ARMED.store(false, Ordering::SeqCst);
+    assert_ne!(r.status, JobStatus::Completed, "{r:?}");
+    assert!(r.errors[0].message.contains("Retry continues"), "{:?}", r.errors);
+    assert!(src.exists(), "a failed move keeps the source");
+    assert!(!dst.join("big.bin").exists());
+    let left = partials(&dst);
+    assert_eq!(left.len(), 1, "the part is kept");
+    assert_eq!(fs::metadata(&left[0]).unwrap().len(), FAIL_AFTER);
+
+    let id2 = m.retry(id).unwrap();
+    let r2 = wait(&m, id2).await;
+    assert_eq!(r2.status, JobStatus::Completed, "{r2:?}");
+    assert_eq!(r2.resumed_files, 1);
+    assert_eq!(r2.done_bytes, data.len() as u64);
+    assert_eq!(fs::read(dst.join("big.bin")).unwrap(), data, "resumed copy is identical");
+    assert!(!src.exists(), "moved after the verified copy");
+    assert!(partials(&dst).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_partial_that_does_not_match_is_not_continued() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("f.bin");
+    let data = pattern(600_000);
+    fs::write(&src, &data).unwrap();
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let st = vfs::LocalFs.lstat(&s(&src)).unwrap().unwrap();
+    let part = partial_path(&vfs::LocalFs, &s(&dst.join("f.bin")), &st);
+    // Right name, wrong bytes (e.g. the disk lost the end of it).
+    let mut bad = data[..300_000].to_vec();
+    bad[299_000] ^= 0xff;
+    fs::write(&part, &bad).unwrap();
+    // A leftover from another version of the file is never picked up either.
+    let other = dst.join("f.bin.1-0.nexus-partial");
+    fs::write(&other, &data[..100]).unwrap();
+
+    let m = mgr();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(r.resumed_files, 0, "started over");
+    assert_eq!(fs::read(dst.join("f.bin")).unwrap(), data);
+    assert!(other.exists(), "other versions' partial files are left alone");
+
+    // A good partial of the same version is continued.
+    fs::remove_file(dst.join("f.bin")).unwrap();
+    fs::write(&part, &data[..400_000]).unwrap();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!((r.status, r.resumed_files), (JobStatus::Completed, 1), "{r:?}");
+    assert_eq!(fs::read(dst.join("f.bin")).unwrap(), data);
+    assert!(!Path::new(&part).exists());
+}

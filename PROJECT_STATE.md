@@ -129,7 +129,7 @@ See ARCHITECTURE.md. Additions this phase:
   verified menu/keyboard paths, but needs a real-mouse check.
 - Not yet verified on screen: bookmark reordering by drag, bookmark rename, middle/Ctrl-click to new tab,
   cross-drive move (unit-tested only), pause/resume on a large transfer, opening files with the default app.
-- Transfer history is in memory only (lost on restart). Resumable transfers are not implemented.
+- Transfer history is kept in SQLite (newest 500). Interrupted transfers resume on Retry (partial file kept, tail checked).
 - Directory listings return all entries in one response; streaming is planned for huge folders.
 - Workspace layout is still in localStorage (SQLite store exists; migrating layouts is planned).
 - Hot reload during development can leave Dockview in a stale state after a crash; reload the window.

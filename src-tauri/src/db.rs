@@ -832,6 +832,7 @@ mod tests {
             done_files: 0,
             verified_files: 0,
             skipped_files: 0,
+            resumed_files: 0,
             current: None,
             bytes_per_sec: 0.0,
             errors: (0..30).map(|i| ItemIssue { path: format!("f{i}"), message: "Access denied".into() }).collect(),

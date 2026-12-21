@@ -101,6 +101,11 @@ function JobRow({ j }: { j: TransferJob }) {
           </span>
         )}
         {j.skippedFiles > 0 && <span>{j.skippedFiles} skipped</span>}
+        {j.resumedFiles > 0 && (
+          <span title="Continued from the part an earlier attempt had already copied, after checking it still matches the source.">
+            {j.resumedFiles.toLocaleString()} resumed
+          </span>
+        )}
         {issues > 0 && (
           <button type="button" className={j.errors.length ? "text-danger hover:underline" : "text-warning hover:underline"} onClick={() => setOpen((v) => !v)}>
             {j.errors.length > 0 && `${j.errors.length} error${j.errors.length === 1 ? "" : "s"}`}

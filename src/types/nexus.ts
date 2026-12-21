@@ -178,6 +178,8 @@ export interface TransferJob {
   doneFiles: number;
   verifiedFiles: number;
   skippedFiles: number;
+  /** Files continued from a partial copy an earlier attempt left. */
+  resumedFiles: number;
   current: string | null;
   bytesPerSec: number;
   errors: ItemIssue[];

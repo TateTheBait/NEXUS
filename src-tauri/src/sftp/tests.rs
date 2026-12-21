@@ -287,3 +287,40 @@ async fn upload_download_and_move_between_local_and_sftp() {
     assert_eq!(wait(&t, id).await.status, JobStatus::Completed);
     assert!(e.root.join("archive/a.txt").exists() && !e.root.join("project/a.txt").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resumes_partial_uploads_and_downloads() {
+    use crate::transfer::{partial_path, vfs::LocalFs};
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    let t = transfers(&e);
+    let remote = e.mgr.vfs(&pid).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 % 253) as u8).collect();
+    let src = local.path().join("big.bin");
+    fs::write(&src, &big).unwrap();
+
+    // Upload: the first 1.2 MB are already on the server from an earlier attempt.
+    fs::create_dir(e.root.join("up")).unwrap();
+    let st = LocalFs.lstat(&src.to_string_lossy()).unwrap().unwrap();
+    let r2 = remote.clone();
+    let part = tokio::task::spawn_blocking(move || partial_path(r2.as_ref(), "/up/big.bin", &st)).await.unwrap();
+    fs::write(e.root.join(part.trim_start_matches('/')), &big[..1_200_000]).unwrap();
+    let id = t.start(TransferKind::Copy, "local", vec![src.to_string_lossy().into()], &pid, "/up", ConflictPolicy::Ask).unwrap();
+    let r = wait(&t, id).await;
+    assert_eq!((r.status, r.resumed_files), (JobStatus::Completed, 1), "{r:?}");
+    assert_eq!(fs::read(e.root.join("up/big.bin")).unwrap(), big, "upload continued correctly");
+
+    // Download: half of it is already here.
+    let down = local.path().join("down");
+    fs::create_dir(&down).unwrap();
+    let r2 = remote.clone();
+    let rst = tokio::task::spawn_blocking(move || r2.lstat("/up/big.bin").unwrap().unwrap()).await.unwrap();
+    let part = partial_path(&LocalFs, &down.join("big.bin").to_string_lossy(), &rst);
+    fs::write(&part, &big[..1_500_000]).unwrap();
+    let id = t.start(TransferKind::Copy, &pid, vec!["/up/big.bin".into()], "local", &down.to_string_lossy(), ConflictPolicy::Ask).unwrap();
+    let r = wait(&t, id).await;
+    assert_eq!((r.status, r.resumed_files), (JobStatus::Completed, 1), "{r:?}");
+    assert_eq!(fs::read(down.join("big.bin")).unwrap(), big, "download continued correctly");
+    assert!(!std::path::Path::new(&part).exists());
+}
