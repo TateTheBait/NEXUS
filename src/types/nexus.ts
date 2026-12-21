@@ -519,3 +519,36 @@ export interface AutomationRun {
   files: number;
   message: string;
 }
+
+// ---- Folder comparison ----
+
+export type Diff = "same" | "left_only" | "right_only" | "left_newer" | "right_newer" | "different" | "kind_mismatch" | "skipped";
+
+export interface CompareSide {
+  isDir: boolean;
+  size: number | null;
+  modified: number | null;
+}
+
+export interface CompareRow {
+  /** Relative path, "/"-separated. */
+  rel: string;
+  diff: Diff;
+  left: CompareSide | null;
+  right: CompareSide | null;
+  note: string | null;
+}
+
+export interface CompareUpdate {
+  id: number;
+  status: "running" | "done" | "cancelled" | "failed";
+  folders: number;
+  files: number;
+  bytesCompared: number;
+  unreadable: string[];
+  current: string | null;
+  elapsedMs: number;
+  error: NexusError | null;
+  total: number;
+  rows: CompareRow[];
+}

@@ -83,6 +83,27 @@ export function openSearch(providerId: string, path: string, spec: string | Omit
   panel.api.setActive();
 }
 
+export interface CompareParams {
+  left: { providerId: string; path: string };
+  right: { providerId: string; path: string };
+  content?: boolean;
+}
+
+/** Compare two folders side by side in a tab. */
+export function openCompare(left: CompareParams["left"], right: CompareParams["right"]) {
+  if (!dockApi) return;
+  const ref = useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
+  const params: CompareParams = { left, right };
+  const panel = dockApi.addPanel({
+    id: `compare-${Date.now().toString(36)}-${(counter++).toString(36)}`,
+    component: "compare",
+    title: `Compare ${baseName(left.path) || left.path} ↔ ${baseName(right.path) || right.path}`,
+    params,
+    position: ref && dockApi.getPanel(ref) ? { referencePanel: ref, direction: "within" } : undefined,
+  });
+  panel.api.setActive();
+}
+
 /** Tabs being moved to another window: removing them must not free their scan. */
 export const movingPanels = new Set<string>();
 

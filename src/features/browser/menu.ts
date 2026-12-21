@@ -3,7 +3,7 @@ import { baseName, samePath } from "../../lib/paths";
 import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
 import { isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
-import { addBrowserPane, openAnalyzer, openSearch } from "../workspace/dock";
+import { addBrowserPane, openAnalyzer, openCompare, openSearch } from "../workspace/dock";
 import { editFile, editorName, openFile } from "../edit/openFile";
 import { useEdits } from "../../stores/edits";
 import { useWorkspace } from "../../stores/workspace";
@@ -49,6 +49,11 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       { label: "Bookmark this folder", shortcut: "Ctrl+D", onSelect: () => addBookmarkCurrent(c.providerId, c.path) },
       { label: "Search this folder…", shortcut: "F3", onSelect: () => openSearch(c.providerId, c.path) },
       { label: "Analyze storage", onSelect: () => openAnalyzer(c.providerId, c.path), disabled: why(usesWindowsPaths(c.providerId), ANALYZE_UNSUPPORTED) },
+      {
+        label: "Compare with other pane",
+        onSelect: () => transferTarget && openCompare({ providerId: c.providerId, path: c.path }, transferTarget),
+        disabled: why(!!transferTarget, target ? "Both panes show this folder. Open another folder in the other pane." : "Open the folder to compare in a second pane (the Dual pane button in the title bar)."),
+      },
       { label: "Open in Windows Explorer", onSelect: () => api.revealInExplorer(c.path).catch((e) => toastError(e)), disabled: why(usesWindowsPaths(c.providerId), notHere) },
     ];
   }

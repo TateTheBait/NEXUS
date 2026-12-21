@@ -11,6 +11,7 @@ pub mod archive;
 pub mod preview;
 pub mod shell_icon;
 pub mod search;
+pub mod compare;
 pub mod media;
 pub mod edit;
 pub mod office;
@@ -139,6 +140,7 @@ pub fn run() {
             });
             app.manage(Arc::new(analyzer::Analyzer::new(progress)));
             app.manage(Arc::new(search::SearchManager::new()));
+            app.manage(Arc::new(compare::CompareManager::new()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -148,6 +150,10 @@ pub fn run() {
             commands::preview_file,
             commands::system_icon,
             commands::read_image,
+            commands::compare_start,
+            commands::compare_update,
+            commands::compare_cancel,
+            commands::compare_close,
             commands::search_start,
             commands::search_update,
             commands::search_cancel,

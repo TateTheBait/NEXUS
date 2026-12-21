@@ -724,6 +724,41 @@ pub fn checksum_cancel(jobs: State<'_, Arc<crate::checksum::Checksums>>, token: 
     jobs.cancel(&token);
 }
 
+// ---- Folder comparison -------------------------------------------------------
+
+type CompareState<'a> = State<'a, Arc<crate::compare::CompareManager>>;
+
+#[tauri::command]
+pub async fn compare_start(
+    transfers: State<'_, crate::transfer::TransferManager>,
+    compare: CompareState<'_>,
+    left_provider: String,
+    left_path: String,
+    right_provider: String,
+    right_path: String,
+    options: crate::compare::CompareOptions,
+) -> NexusResult<u64> {
+    let (l, r) = (transfers.vfs(&left_provider)?, transfers.vfs(&right_provider)?);
+    let c = compare.inner().clone();
+    off_main(move || c.start(l, left_path, r, right_path, options)).await
+}
+
+#[tauri::command]
+pub async fn compare_update(compare: CompareState<'_>, id: u64, from: usize) -> NexusResult<crate::compare::CompareUpdate> {
+    let c = compare.inner().clone();
+    off_main(move || c.update(id, from)).await
+}
+
+#[tauri::command]
+pub fn compare_cancel(compare: CompareState<'_>, id: u64) -> NexusResult<()> {
+    compare.cancel(id)
+}
+
+#[tauri::command]
+pub fn compare_close(compare: CompareState<'_>, id: u64) {
+    compare.close(id)
+}
+
 // ---- Search ----------------------------------------------------------------
 
 type SearchState<'a> = State<'a, Arc<crate::search::SearchManager>>;
