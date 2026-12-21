@@ -16,7 +16,7 @@ across local drives, network shares, remote servers, cloud storage and archives 
 - Copy, move, rename, delete (Recycle Bin), new folder, bookmarks; one verified transfer queue with
   conflicts, pause, cancel and retry
 - Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
-  Compress to ZIP with read-back verification
+  Compress to ZIP, 7z or TAR (.gz/.bz2/.xz/.zst) with read-back verification
 - Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256); act on results directly
 - Search by name (words or wildcards) across folders on any provider
 - Edit files from any location in VS Code or another editor; files on servers are uploaded each time you save, never overwriting changes made on the server

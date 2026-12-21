@@ -238,12 +238,12 @@ impl TransferManager {
         }
         if kind == TransferKind::Compress {
             if !(dst_provider == "local" || dst_provider.starts_with("smb:")) {
-                return Err(NexusError::new(ErrorKind::Unsupported, "ZIP archives can be made on this PC or an SMB share.")
+                return Err(NexusError::new(ErrorKind::Unsupported, "Archives can be made on this PC or an SMB share.")
                     .op("compress")
                     .hint("Make the archive here first, then copy it to the server."));
             }
-            if !destination.to_ascii_lowercase().ends_with(".zip") {
-                return Err(NexusError::new(ErrorKind::InvalidPath, "The archive name must end in .zip.").op("compress"));
+            if compress::out_format(destination).is_none() {
+                return Err(NexusError::new(ErrorKind::InvalidPath, compress::FORMATS_MSG).op("compress"));
             }
             if let Some(name) = destination.rsplit(['\\', '/']).next() {
                 crate::path_safety::validate_entry_name(name).map_err(|e| e.op("compress"))?;

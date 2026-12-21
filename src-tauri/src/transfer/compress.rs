@@ -1,8 +1,10 @@
-//! "Compress to ZIP" as a transfer job.
+//! "Compress" as a transfer job: ZIP, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST
+//! (chosen by the archive's name).
 //!
 //! Same guarantees as copies: the archive is written to `<name>.nexus-partial`,
-//! then verified by reading it back (every entry's name, size and CRC-32), and
-//! only then renamed into place. An existing archive is never replaced unless the
+//! then verified by reading it back (every entry's name and size, and every
+//! file's CRC-32 against the one computed while writing), and only then renamed
+//! into place. An existing archive is never replaced unless the
 //! user chose Replace. A source that can't be read fails the whole job rather than
 //! producing an archive that silently misses files. Links and special files are
 //! skipped and reported, as in copies.
@@ -10,7 +12,106 @@
 use super::*;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};
+use crate::archive::Format;
+use std::collections::HashMap;
 use zip::write::SimpleFileOptions;
+
+pub(crate) const FORMATS_MSG: &str = "The archive name must end in .zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz or .tar.zst.";
+
+/// The archive format NEXUS can create for this file name.
+pub(crate) fn out_format(name: &str) -> Option<Format> {
+    let leaf = name.rsplit(['\\', '/']).next().unwrap_or(name);
+    Format::detect(leaf).filter(|f| matches!(f, Format::Zip | Format::SevenZ | Format::Tar | Format::TarGz | Format::TarBz2 | Format::TarXz | Format::TarZst))
+}
+
+/// What was written for each file: size and CRC-32, compared when reading back.
+type Written = HashMap<String, (u64, u32)>;
+
+/// A source file as it is fed to an archive writer: counts, checksums, and
+/// fails if the file changes size; `tick` handles pause, cancel and progress.
+struct Feed<'a> {
+    inner: Box<dyn Read + Send>,
+    crc: crc32fast::Hasher,
+    read: u64,
+    size: u64,
+    src: &'a str,
+    tick: &'a mut dyn FnMut(usize) -> io::Result<()>,
+}
+
+impl Read for Feed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = loop {
+            match self.inner.read(buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                r => break r?,
+            }
+        };
+        self.read += n as u64;
+        if self.read > self.size || (n == 0 && self.read != self.size) {
+            return Err(io::Error::other(format!("\"{}\" changed size while it was being compressed ({} bytes listed, {} read).", self.src, self.size, self.read)));
+        }
+        self.crc.update(&buf[..n]);
+        (self.tick)(n)?;
+        Ok(n)
+    }
+}
+
+/// Marks the error a Feed returns when the user cancels.
+const CANCEL_MARK: &str = "nexus: cancelled";
+
+/// TAR compressors, each finished explicitly so a failed final write is never ignored.
+enum Enc {
+    Plain(BufWriter<File>),
+    Gz(flate2::write::GzEncoder<BufWriter<File>>),
+    Bz(bzip2::write::BzEncoder<BufWriter<File>>),
+    Xz(lzma_rust2::XzWriter<BufWriter<File>>),
+    Zst(zstd::stream::write::Encoder<'static, BufWriter<File>>),
+}
+
+impl Enc {
+    fn new(format: Format, f: BufWriter<File>) -> io::Result<Enc> {
+        Ok(match format {
+            Format::TarGz => Enc::Gz(flate2::write::GzEncoder::new(f, flate2::Compression::default())),
+            Format::TarBz2 => Enc::Bz(bzip2::write::BzEncoder::new(f, bzip2::Compression::default())),
+            Format::TarXz => Enc::Xz(lzma_rust2::XzWriter::new(f, lzma_rust2::XzOptions::with_preset(6))?),
+            Format::TarZst => Enc::Zst(zstd::stream::write::Encoder::new(f, 3)?),
+            _ => Enc::Plain(f),
+        })
+    }
+    fn w(&mut self) -> &mut dyn Write {
+        match self {
+            Enc::Plain(w) => w,
+            Enc::Gz(w) => w,
+            Enc::Bz(w) => w,
+            Enc::Xz(w) => w,
+            Enc::Zst(w) => w,
+        }
+    }
+    fn finish(self) -> io::Result<BufWriter<File>> {
+        match self {
+            Enc::Plain(w) => Ok(w),
+            Enc::Gz(w) => w.finish(),
+            Enc::Bz(w) => w.finish(),
+            Enc::Xz(w) => w.finish(),
+            Enc::Zst(w) => w.finish(),
+        }
+    }
+}
+
+impl Write for Enc {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.w().write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.w().flush()
+    }
+}
+
+/// Milliseconds since 1970 → Windows FILETIME ticks (as 7z stores times).
+fn nt_time(ms: i64) -> Option<sevenz_rust2::NtTime> {
+    let ticks = 116_444_736_000_000_000i64.checked_add(ms.checked_mul(10_000)?)?;
+    (ticks >= 0).then(|| sevenz_rust2::NtTime::from(ticks as u64))
+}
 
 const LARGE_FILE: u64 = 0xFFFF_FFFF;
 
@@ -137,9 +238,15 @@ impl Runner {
         };
         self.mgr.update(self.id, true, |s| s.destination = target.clone());
 
-        match self.write_zip(&items, &tmp) {
-            Ok(true) => {}
-            Ok(false) => {
+        let format = out_format(&target).unwrap_or(Format::Zip);
+        let written = match format {
+            Format::Zip => self.write_zip(&items, &tmp).map(|ok| ok.then(Written::new)),
+            Format::SevenZ => self.write_7z(&items, &tmp),
+            f => self.write_tar(f, &items, &tmp),
+        };
+        let written = match written {
+            Ok(Some(w)) => w,
+            Ok(None) => {
                 let _ = fs::remove_file(&tmp);
                 return self.mgr.finish(self.id, JobStatus::Cancelled, Some("Cancelled. No archive was made.".into()));
             }
@@ -147,8 +254,13 @@ impl Runner {
                 let _ = fs::remove_file(&tmp);
                 return self.mgr.finish(self.id, JobStatus::Failed, Some(format!("{msg} No archive was made.")));
             }
-        }
-        match self.verify_zip(&items, &tmp) {
+        };
+        let verified = match format {
+            Format::Zip => self.verify_zip(&items, &tmp),
+            Format::SevenZ => self.verify_7z(&items, &written, &tmp),
+            f => self.verify_tar(f, &items, &written, &tmp),
+        };
+        match verified {
             Ok(true) => {}
             Ok(false) => {
                 let _ = fs::remove_file(&tmp);
@@ -216,6 +328,206 @@ impl Runner {
         let mut w = zip.finish().map_err(|e| format!("Could not finish the archive: {e}."))?;
         w.flush().map_err(|e| io_msg(&e, &tmp.to_string_lossy()))?;
         w.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| io_msg(&e, &tmp.to_string_lossy()))?;
+        Ok(true)
+    }
+
+    /// The tick a Feed calls after each read: pause, cancel, progress.
+    fn feed_tick(&mut self) -> impl FnMut(usize) -> io::Result<()> + '_ {
+        move |n| {
+            self.wait_if_paused();
+            if self.cancelled() {
+                return Err(io::Error::other(CANCEL_MARK));
+            }
+            self.progress(n as u64, false);
+            Ok(())
+        }
+    }
+
+    fn open_feed_src(&self, it: &Item) -> Result<Box<dyn Read + Send>, String> {
+        self.src_fs.open_read(&it.src).map_err(|e| format!("Could not read \"{}\": {}.", it.src, io_msg(&e, &it.src)))
+    }
+
+    /// Ok(None) = cancelled.
+    fn write_7z(&mut self, items: &[Item], tmp: &std::path::Path) -> Result<Option<Written>, String> {
+        let tmp_s = tmp.to_string_lossy().into_owned();
+        let mut w = sevenz_rust2::ArchiveWriter::create(tmp).map_err(|e| format!("Could not create \"{tmp_s}\": {e}."))?;
+        let mut written = Written::new();
+        for it in items {
+            self.wait_if_paused();
+            if self.cancelled() {
+                return Ok(None);
+            }
+            let mut e = if it.is_dir { sevenz_rust2::ArchiveEntry::new_directory(&it.name) } else { sevenz_rust2::ArchiveEntry::new_file(&it.name) };
+            if let Some(t) = it.modified.and_then(nt_time) {
+                e.has_last_modified_date = true;
+                e.last_modified_date = t;
+            }
+            if it.is_dir {
+                // sevenz-rust2 0.20.2 writes the "anti item" (deletion marker) bitset inverted:
+                // it marks the entries that are NOT anti items, and writes the set only when
+                // one exists. Flagging folders here leaves the set out, so readers (7-Zip
+                // included) see ordinary folders. The version is pinned in Cargo.toml and the
+                // compress tests read the result back, so a library fix can't flip this unnoticed.
+                e.is_anti_item = true;
+                w.push_archive_entry::<&[u8]>(e, None).map_err(|e| format!("Could not add \"{}\": {e}.", it.name))?;
+                continue;
+            }
+            self.mgr.update(self.id, true, |s| s.current = Some(it.src.clone()));
+            let input = self.open_feed_src(it)?;
+            let src = it.src.clone();
+            let mut tick = self.feed_tick();
+            let mut feed = Feed { inner: input, crc: crc32fast::Hasher::new(), read: 0, size: it.size, src: &src, tick: &mut tick };
+            let res = w.push_archive_entry(e, Some(&mut feed)).map(|_| ());
+            let crc = feed.crc.clone().finalize();
+            drop(feed);
+            drop(tick);
+            if let Err(e) = res {
+                if self.cancelled() {
+                    return Ok(None);
+                }
+                return Err(format!("Could not add \"{}\": {e}.", it.name));
+            }
+            written.insert(it.name.clone(), (it.size, crc));
+            self.mgr.update(self.id, false, |s| s.done_files += 1);
+        }
+        let f = w.finish().map_err(|e| format!("Could not finish the archive: {e}."))?;
+        f.sync_all().map_err(|e| io_msg(&e, &tmp_s))?;
+        Ok(Some(written))
+    }
+
+    /// Ok(None) = cancelled.
+    fn write_tar(&mut self, format: Format, items: &[Item], tmp: &std::path::Path) -> Result<Option<Written>, String> {
+        let tmp_s = tmp.to_string_lossy().into_owned();
+        let file = BufWriter::new(File::create(tmp).map_err(|e| io_msg(&e, &tmp_s))?);
+        let mut tar = tar::Builder::new(Enc::new(format, file).map_err(|e| io_msg(&e, &tmp_s))?);
+        let mut written = Written::new();
+        for it in items {
+            self.wait_if_paused();
+            if self.cancelled() {
+                return Ok(None);
+            }
+            let mut h = tar::Header::new_gnu();
+            h.set_mtime(it.modified.map(|m| (m.max(0) / 1000) as u64).unwrap_or(0));
+            if it.is_dir {
+                h.set_entry_type(tar::EntryType::Directory);
+                h.set_mode(0o755);
+                h.set_size(0);
+                tar.append_data(&mut h, format!("{}/", it.name), io::empty()).map_err(|e| format!("Could not add \"{}\": {e}.", it.name))?;
+                continue;
+            }
+            h.set_entry_type(tar::EntryType::Regular);
+            h.set_mode(0o644);
+            h.set_size(it.size);
+            self.mgr.update(self.id, true, |s| s.current = Some(it.src.clone()));
+            let input = self.open_feed_src(it)?;
+            let src = it.src.clone();
+            let mut tick = self.feed_tick();
+            let mut feed = Feed { inner: input, crc: crc32fast::Hasher::new(), read: 0, size: it.size, src: &src, tick: &mut tick };
+            let res = tar.append_data(&mut h, &it.name, &mut feed);
+            let crc = feed.crc.clone().finalize();
+            drop(feed);
+            drop(tick);
+            if let Err(e) = res {
+                if self.cancelled() {
+                    return Ok(None);
+                }
+                return Err(format!("Could not add \"{}\": {e}.", it.name));
+            }
+            written.insert(it.name.clone(), (it.size, crc));
+            self.mgr.update(self.id, false, |s| s.done_files += 1);
+        }
+        let enc = tar.into_inner().map_err(|e| format!("Could not finish the archive: {e}."))?;
+        let mut f = enc.finish().map_err(|e| format!("Could not finish the archive: {e}."))?;
+        f.flush().map_err(|e| io_msg(&e, &tmp_s))?;
+        f.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| io_msg(&e, &tmp_s))?;
+        Ok(Some(written))
+    }
+
+    /// Compare what was read back with what was written: every item present once, sizes and CRC-32s equal.
+    fn check_read_back(items: &[Item], written: &Written, seen: &HashMap<String, (bool, u64, u32)>) -> Result<(), String> {
+        for it in items {
+            match seen.get(&it.name) {
+                None => return Err(format!("\"{}\" is missing from the archive.", it.name)),
+                Some((dir, _, _)) if *dir != it.is_dir => return Err(format!("\"{}\" has the wrong type in the archive.", it.name)),
+                Some((false, size, crc)) => {
+                    if Some(&(*size, *crc)) != written.get(&it.name) {
+                        return Err(format!("\"{}\" doesn't match what was written (size or CRC-32).", it.name));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Read every file back, computing its CRC-32. Ok(None) = cancelled.
+    fn read_back(&mut self, r: &mut dyn Read) -> Result<Option<(u64, u32)>, io::Error> {
+        let mut buf = vec![0u8; 1 << 20];
+        let (mut n_total, mut h) = (0u64, crc32fast::Hasher::new());
+        loop {
+            if self.cancelled() {
+                return Ok(None);
+            }
+            let n = r.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            n_total += n as u64;
+            self.progress(n as u64, false);
+        }
+        Ok(Some((n_total, h.finalize())))
+    }
+
+    fn verify_7z(&mut self, items: &[Item], written: &Written, tmp: &std::path::Path) -> Result<bool, String> {
+        let mut reader = sevenz_rust2::ArchiveReader::new(File::open(tmp).map_err(|e| e.to_string())?, sevenz_rust2::Password::empty()).map_err(|e| format!("the archive can't be read back ({e})."))?;
+        let mut seen = HashMap::new();
+        let mut cancelled = false;
+        let res = reader.for_each_entries(|e, r| {
+            if e.is_directory {
+                seen.insert(e.name.clone(), (true, 0, 0));
+                return Ok(true);
+            }
+            // The 7z reader also checks each file's own CRC while decoding.
+            match self.read_back(r)? {
+                Some((n, c)) => {
+                    seen.insert(e.name.clone(), (false, n, c));
+                    self.mgr.update(self.id, false, |s| s.verified_files += 1);
+                    Ok(true)
+                }
+                None => {
+                    cancelled = true;
+                    Ok(false)
+                }
+            }
+        });
+        if cancelled {
+            return Ok(false);
+        }
+        res.map_err(|e| format!("the archive can't be read back ({e})."))?;
+        Self::check_read_back(items, written, &seen)?;
+        Ok(true)
+    }
+
+    fn verify_tar(&mut self, format: Format, items: &[Item], written: &Written, tmp: &std::path::Path) -> Result<bool, String> {
+        let mut ar = tar::Archive::new(crate::archive::decoder(format, tmp).map_err(|e| e.to_string())?);
+        let mut seen = HashMap::new();
+        for e in ar.entries().map_err(|e| format!("the archive can't be read back ({e})."))? {
+            let mut e = e.map_err(|e| format!("the archive can't be read back ({e})."))?;
+            let name = String::from_utf8_lossy(&e.path_bytes()).trim_end_matches('/').to_string();
+            if e.header().entry_type().is_dir() {
+                seen.insert(name, (true, 0, 0));
+                continue;
+            }
+            match self.read_back(&mut e).map_err(|err| format!("\"{name}\" failed its check ({err})."))? {
+                Some((n, c)) => {
+                    seen.insert(name, (false, n, c));
+                    self.mgr.update(self.id, false, |s| s.verified_files += 1);
+                }
+                None => return Ok(false),
+            }
+        }
+        Self::check_read_back(items, written, &seen)?;
         Ok(true)
     }
 

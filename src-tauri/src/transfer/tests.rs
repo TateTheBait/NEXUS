@@ -292,12 +292,50 @@ async fn compresses_verifies_and_never_overwrites() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn compresses_to_7z_and_tar_formats_and_reads_them_back() {
+    use crate::archive::ArchiveManager;
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("project");
+    fs::create_dir_all(src.join("sub/empty")).unwrap();
+    let data: Vec<u8> = (0..400_000u32).map(|i| (i % 251) as u8).collect();
+    fs::write(src.join("sub/data.bin"), &data).unwrap();
+    fs::write(src.join("readme.txt"), b"hi").unwrap();
+    fs::write(src.join("zero.txt"), b"").unwrap();
+    let long = "a-rather-long-folder-name-that-goes-on-and-on-for-quite-a-while-indeed/and-a-file-name-that-is-also-quite-long-to-pass-100-bytes.txt";
+    fs::create_dir_all(src.join(long).parent().unwrap()).unwrap();
+    fs::write(src.join(long), b"long").unwrap();
+    let m = mgr();
+    let reg = Arc::new(crate::providers::ProviderRegistry::default());
+    reg.register(Arc::new(crate::providers::local::LocalProvider));
+    let archives = ArchiveManager::new(reg);
+    for ext in ["7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst"] {
+        let out = d.path().join(format!("out.{ext}"));
+        let id = m.start(TransferKind::Compress, "local", vec![s(&src)], "local", &s(&out), ConflictPolicy::Ask).unwrap();
+        let snap = wait(&m, id).await;
+        assert_eq!(snap.status, JobStatus::Completed, "{ext}: {snap:?}");
+        assert_eq!((snap.total_files, snap.done_files, snap.verified_files), (4, 4, 4), "{ext}");
+        assert!(!d.path().join(format!("out.{ext}.nexus-partial")).exists());
+        // For checking with other tools by hand: NEXUS_KEEP_ARCHIVES=<folder>.
+        if let Ok(keep) = std::env::var("NEXUS_KEEP_ARCHIVES") {
+            fs::copy(&out, Path::new(&keep).join(format!("out.{ext}"))).unwrap();
+        }
+        // NEXUS's own archive reader opens what it wrote, with the same contents.
+        let info = archives.open("local", &s(&out), None).await.unwrap();
+        assert_eq!((info.files, info.total_size, info.skipped_count), (4, 400_000 + 2 + 4, 0), "{ext}: {:?}", info.skipped);
+        let mut got = vec![];
+        archives.vfs(&info.provider_id).unwrap().open_read("/project/sub/data.bin").unwrap().read_to_end(&mut got).unwrap();
+        assert_eq!(got, data, "{ext}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn compress_refuses_bad_targets() {
     let d = tempfile::tempdir().unwrap();
     fs::write(d.path().join("a.txt"), b"a").unwrap();
     let m = mgr();
     let a = s(&d.path().join("a.txt"));
-    assert!(m.start(TransferKind::Compress, "local", vec![a.clone()], "local", &s(&d.path().join("a.7z")), ConflictPolicy::Ask).is_err());
+    assert!(m.start(TransferKind::Compress, "local", vec![a.clone()], "local", &s(&d.path().join("a.rar")), ConflictPolicy::Ask).is_err());
+    assert!(m.start(TransferKind::Compress, "local", vec![a.clone()], "local", &s(&d.path().join("a.gz")), ConflictPolicy::Ask).is_err());
     assert!(m.start(TransferKind::Compress, "local", vec![a.clone()], "sftp:1", "/x.zip", ConflictPolicy::Ask).is_err());
     // A folder can't be compressed into an archive inside itself.
     assert!(m.start(TransferKind::Compress, "local", vec![s(d.path())], "local", &s(&d.path().join("self.zip")), ConflictPolicy::Ask).is_err());

@@ -132,17 +132,21 @@ export async function startTransfer(kind: TransferKind, providerId: string, path
   }
 }
 
-/** Ask for an archive name, then compress the items into that ZIP in `folder` (a transfer job). */
-export async function compressToZip(providerId: string, folder: string, paths: string[]) {
+/** Archive types NEXUS can create; the name's ending picks one. */
+export const ARCHIVE_EXTS = [".zip", ".7z", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"];
+export const archiveExtOf = (name: string) => ARCHIVE_EXTS.filter((e) => name.trim().toLowerCase().endsWith(e)).sort((a, b) => b.length - a.length)[0] ?? null;
+
+/** Ask for an archive name, then compress the items into that archive in `folder` (a transfer job). */
+export async function compressItems(providerId: string, folder: string, paths: string[]) {
   if (paths.length === 0) return;
   const stem = paths.length === 1 ? baseName(paths[0]!).replace(/\.[^.]+$/, "") || baseName(paths[0]!) : baseName(folder) || "Archive";
   const name = await promptDialog({
-    title: "Compress to ZIP",
-    label: "Archive name",
+    title: "Compress",
+    label: "Archive name — the ending picks the type: .zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz or .tar.zst",
     initial: `${stem}.zip`,
     confirmLabel: "Compress",
     selectStem: true,
-    validate: (v) => validateName(v) ?? (/\.zip$/i.test(v.trim()) ? null : "The name must end in .zip."),
+    validate: (v) => validateName(v) ?? (archiveExtOf(v) ? null : "End the name with .zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz or .tar.zst."),
   });
   if (name == null) return;
   const sep = folder.endsWith("\\") ? "" : "\\";

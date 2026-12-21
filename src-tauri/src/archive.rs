@@ -422,7 +422,7 @@ fn list_7z(path: &Path, password: Option<&str>) -> Result<Vec<RawEntry>, ListErr
 }
 
 /// Open a (possibly compressed) stream of the archive file.
-fn decoder(format: Format, path: &Path) -> io::Result<Box<dyn Read>> {
+pub(crate) fn decoder(format: Format, path: &Path) -> io::Result<Box<dyn Read>> {
     let f = BufReader::new(File::open(path)?);
     Ok(match format {
         Format::Tar => Box::new(f),

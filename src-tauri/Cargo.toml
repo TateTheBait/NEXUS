@@ -38,13 +38,14 @@ base64 = "0.22"
 png = "0.18"
 unrar = "0.5"
 tar = "0.4"
-sevenz-rust2 = { version = "0.20", default-features = false, features = ["bzip2", "ppmd", "deflate", "aes256"] }
+# Pinned: compress.rs works around this version's inverted anti-item bitset when writing 7z.
+sevenz-rust2 = { version = "=0.20.2", default-features = false, features = ["bzip2", "ppmd", "deflate", "aes256", "compress"] }
 aes = { version = "0.9", features = ["zeroize"] }
 hmac = "0.13"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 bzip2 = "0.6"
 zstd = "0.14.5"
-lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz"] }
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz", "encoder"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -69,7 +70,7 @@ dev-sftp-server = ["dep:rand"]
 
 [dev-dependencies]
 lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz", "encoder"] }
-sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress", "util", "aes256"] }
+sevenz-rust2 = { version = "=0.20.2", default-features = false, features = ["compress", "util", "aes256"] }
 tempfile = "3"
 futures = "0.3"
 rand = { version = "0.10", features = ["thread_rng"] }

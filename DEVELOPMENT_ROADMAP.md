@@ -13,7 +13,7 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, Guided Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
 | 6 | Storage analyzer | ✅ | Map, largest files and file types verified on a 926k-file scan; duplicate search seen running. | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
-| 7 | Archives | 🟡 browse, extract and Compress to ZIP done | ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst) and single compressed files: read-only browsing and verified extraction. Passwords: classic and AES ZIP, RAR, 7z (incl. encrypted file lists). Multi-part archives outstanding. |
+| 7 | Archives | 🟡 browse, extract, create (ZIP, 7z, TAR + gz/bz2/xz/zst) done | ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst) and single compressed files: read-only browsing and verified extraction. Passwords: classic and AES ZIP, RAR, 7z (incl. encrypted file lists). Multi-part archives outstanding. |
 | 8 | Automation & search | ✅ | Name search, content search (text and Office files), saved searches and folder rules (move/copy by name, by hand or on a schedule) done. |
 | 9 | Polish & delivery | 🟡 | NSIS installer builds. Code signing, README screenshots, demo run-through outstanding. |
 
