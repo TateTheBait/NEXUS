@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../../lib/ipc";
 import type { Entry, NexusError } from "../../types/nexus";
 
@@ -42,6 +42,7 @@ export function FilePreview({ providerId, entry }: { providerId: string; entry: 
           <img src={`data:${q.data.mime};base64,${q.data.data}`} alt={`Preview of ${entry.name}`} className="max-h-64 max-w-full object-contain" />
         </div>
       )}
+      {q.data?.kind === "media" && <MediaPreview key={q.data.url} media={q.data.media} url={q.data.url} name={entry.name} />}
       {text && (
         <>
           <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-[3px] border border-line bg-bg-0 p-2 font-mono text-[11px] leading-[1.45] text-fg-1">{shown}</pre>
@@ -50,4 +51,24 @@ export function FilePreview({ providerId, entry }: { providerId: string; entry: 
       )}
     </section>
   );
+}
+
+/** PDF in the built-in viewer, video and audio in the built-in players; streamed by NEXUS. */
+function MediaPreview({ media, url, name }: { media: "pdf" | "video" | "audio"; url: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <p className="text-fg-3">This {media === "audio" ? "audio" : "video"} format can't be played here (the built-in player supports MP4/H.264, WebM, MP3, WAV, FLAC, Ogg and AAC). Open it with its app instead.</p>;
+  }
+  if (media === "pdf") {
+    return (
+      <div className="flex flex-col gap-1">
+        <iframe title={`Preview of ${name}`} src={url} className="h-[420px] w-full rounded-[3px] border border-line bg-white" />
+        <p className="text-[11px] text-fg-3">Scroll inside the page; the toolbar zooms and searches.</p>
+      </div>
+    );
+  }
+  if (media === "video") {
+    return <video src={url} controls preload="metadata" className="max-h-72 w-full rounded-[3px] border border-line bg-black" onError={() => setFailed(true)} />;
+  }
+  return <audio src={url} controls preload="metadata" className="w-full" onError={() => setFailed(true)} />;
 }

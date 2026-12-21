@@ -9,6 +9,7 @@ pub mod archive;
 pub mod preview;
 pub mod shell_icon;
 pub mod search;
+pub mod media;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -31,6 +32,17 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState { registry: registry.clone() })
+        .manage(media::MediaToken::new())
+        // PDF / video / audio previews stream through here (see media.rs).
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, |ctx, request, responder| {
+            use tauri::Manager;
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let token = app.state::<media::MediaToken>().0.clone();
+                let transfers = app.state::<transfer::TransferManager>();
+                responder.respond(media::handle(&token, &request, |id| transfers.vfs(id).ok()));
+            });
+        })
         .setup(move |app| {
             use tauri::{Emitter, Manager};
             let store = match app.path().app_data_dir() {

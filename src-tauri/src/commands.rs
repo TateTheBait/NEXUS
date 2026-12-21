@@ -352,11 +352,15 @@ pub fn archives_list(archives: State<'_, std::sync::Arc<crate::archive::ArchiveM
 // ---- Previews --------------------------------------------------------------
 
 #[tauri::command]
-pub async fn preview_file(transfers: State<'_, crate::transfer::TransferManager>, provider_id: String, path: String) -> NexusResult<crate::preview::Preview> {
+pub async fn preview_file(transfers: State<'_, crate::transfer::TransferManager>, token: State<'_, crate::media::MediaToken>, provider_id: String, path: String) -> NexusResult<crate::preview::Preview> {
     let fs = transfers.vfs(&provider_id)?;
     let path = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("preview"))?;
     if is_online_only(&provider_id, &path) {
         return Ok(crate::preview::Preview::Unsupported { reason: "This file is stored online only. NEXUS doesn't preview it, because reading it would download it.".into() });
+    }
+    if let Some((media, mime)) = crate::media::media_kind(&crate::media::ext_of(&path)) {
+        let url = crate::media::url(&token.0, &provider_id, &path);
+        return Ok(crate::preview::Preview::Media { media: media.into(), mime: mime.into(), url });
     }
     off_main(move || crate::preview::preview(fs.as_ref(), &path)).await
 }

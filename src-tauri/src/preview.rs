@@ -28,6 +28,13 @@ pub enum Preview {
         /// Base64 file contents.
         data: String,
     },
+    /// PDF, video or audio, streamed through the media scheme.
+    Media {
+        /// "pdf", "video" or "audio".
+        media: String,
+        mime: String,
+        url: String,
+    },
     Unsupported {
         reason: String,
     },
@@ -52,7 +59,7 @@ const CODE: &[&str] = &[
     "yaml", "yml", "ini", "cfg", "conf", "gradle", "cmake", "vue", "svelte", "dart", "r", "pl", "zig",
 ];
 const PLAIN: &[&str] = &["txt", "log", "csv", "tsv", "env", "gitignore", "editorconfig", "properties", "srt", "nfo", "rtf"];
-const LATER: &[&str] = &["pdf", "docx", "xlsx", "pptx", "mp4", "mkv", "mov", "mp3", "flac", "wav"];
+const LATER: &[&str] = &["docx", "xlsx", "pptx", "doc", "xls", "ppt"];
 
 fn text_format(ext: &str) -> Option<&'static str> {
     match ext {
