@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-21 · All work committed. Phases 6 and 8 done; 4, 7 and 9 have items that need hardware, downloads or the owner — see FEATURE_STATUS.md_
+_Last updated: 2026-12-21 · All work committed. Phases 1–8 built; what remains needs real hardware (a NAS, a two-factor server), hand checks on screen, or the owner's decision (code signing, public repository) — see FEATURE_STATUS.md_
 
 ## Summary
 
@@ -99,7 +99,14 @@ See ARCHITECTURE.md. Additions this phase:
 - SFTP sign-in through the SSH agent (`sftp/agent.rs`): Windows OpenSSH agent pipe, Pageant fallback.
 - F6 / Shift+F6 to the other pane; dialogs gain a close button; rotating tips bar in the sidebar.
 
-## Tests (2026-12-21)
+## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
+
+- Rust `cargo test --offline --lib`: **124 passed**, 5 ignored (same five as below). New since: folder
+  comparison, monitoring, scheduled sync, SFTP permissions/free space/analysis, Windows attributes and
+  access lists, 7z/TAR compression read back, SFTP two-factor questions, SSH host certificates.
+- Frontend `vitest`: **55 passed**. `tsc --noEmit` clean. Clippy: no errors; MSRV set to 1.95.
+
+## Tests (2026-12-21, earlier)
 
 - Rust `cargo test --offline --lib`: **106 passed**, 5 ignored (Recycle Bin, Credential Manager, three
   SMB tests that need this PC's SMB server or the network).
@@ -136,8 +143,8 @@ See ARCHITECTURE.md. Additions this phase:
 
 - Phase 4: the password prompt and "remember in Credential Manager" were not exercised on screen;
   SFTP has only been tested against NEXUS's own russh-based test server, not OpenSSH or a NAS yet.
-- SFTP: permissions, links, free space, two-factor prompts and host certificates are not implemented.
-  The SSH agent path is tested against a test agent, not yet the real Windows agent or Pageant.
+- SFTP: two-factor questions and host certificates are tested only against NEXUS's own test server.
+  Links are listed but not followed. The SSH agent path is tested against a test agent, not yet the real Windows agent or Pageant.
 - Not supported yet: multi-part RAR (no complete test set available). AES ZIP and encrypted 7z are
   unit-tested; their password prompt hasn't been tried on screen.
 
@@ -148,5 +155,5 @@ See ARCHITECTURE.md. Additions this phase:
   cross-drive move (unit-tested only), pause/resume on a large transfer, opening files with the default app.
 - Transfer history is kept in SQLite (newest 500). Interrupted transfers resume on Retry (partial file kept, tail checked).
 - Directory listings return all entries in one response; streaming is planned for huge folders.
-- Workspace layout is still in localStorage (SQLite store exists; migrating layouts is planned).
+- Named layouts are in SQLite; the live layout of the current session is restored from localStorage.
 - Hot reload during development can leave Dockview in a stale state after a crash; reload the window.

@@ -5,20 +5,25 @@
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
 across local drives, network shares, remote servers, cloud storage and archives from one workspace.
 
-> Status: early development. See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today.
-> Only local drives are supported right now; remote, cloud and archive providers are planned.
+> Status: pre-release (0.1.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
+> and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares and
+> archives. FTP, WebDAV, cloud and object storage are not built yet.
 
 ## Features (working today)
 - Dual-pane, dockable workspace: tabs (with a + for new tabs), split views, layout presets and restore;
   tabs can move to their own windows and back. NEXUS draws its own title bar and window controls.
-- This PC's drives, SFTP servers (host-key verification) and SMB shares; passwords only in Windows
-  Credential Manager
+- This PC's drives, SFTP servers and SMB shares. SFTP: host-key and host-certificate verification,
+  password / key / SSH-agent sign-in, two-factor questions (one-time codes), Unix permissions, free
+  space. Passwords only in Windows Credential Manager
 - Copy, move, rename, delete (Recycle Bin), new folder, bookmarks; one verified transfer queue with
   conflicts, pause, cancel and retry
 - Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
   Compress to ZIP, 7z or TAR (.gz/.bz2/.xz/.zst) with read-back verification
 - Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256); act on results directly
-- Search by name (words or wildcards) across folders on any provider
+- Search by name (words or wildcards) or by content (text and Office files); saved searches
+- Folder comparison (by date/size or content) with copy left/right; live folder refresh
+- Folder rules: move or copy by name, and one-way sync, by hand or on a schedule, with a preview first
+- Checksums (MD5, SHA-1, SHA-256); Windows read-only/hidden attributes and access list in Properties
 - Edit files from any location in VS Code or another editor; files on servers are uploaded each time you save, never overwriting changes made on the server
 - Transfer history and named layouts kept across restarts
 - PDF, video and audio previews
@@ -51,7 +56,7 @@ TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · rus
 ## Known limitations
 - No FTP, WebDAV, cloud or object storage yet. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
 - The installer is not code-signed, so Windows SmartScreen warns before running it.
-- Layout persistence uses browser storage until SQLite lands.
+- Tested automatically against NEXUS's own SFTP test server; not yet against OpenSSH on Linux or a NAS.
 
 ## Credits and disclosures
 Built with AI assistance (Claude Code). Uses open-source libraries listed in `package.json` and `src-tauri/Cargo.toml`. RAR extraction uses

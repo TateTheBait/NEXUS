@@ -10,12 +10,12 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 1 | Foundation | 🟡 | Scaffold, provider contract, docs, SQLite store (settings, bookmarks, connections, transfer history, named layouts) done. |
 | 2 | Workspace | 🟡 | Shell, sidebar, tabs, docking, split views, themes done. Saved named layouts, Settings dialog and accent colours done. |
 | 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews (text, code, JSON, images), grid view with thumbnails and Windows icons done. PDF, video and audio previews done (on-screen check pending). |
-| 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, Guided Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
+| 4 | Connections | 🟡 | Connection manager, Quick Connect, Guided Connect, tooltips, help panel, Test Connection, Credential Manager, connection states, SFTP (host keys and certificates, password / key / agent / two-factor sign-in, permissions, free space) and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
 | 6 | Storage analyzer | ✅ | Map, largest files and file types verified on a 926k-file scan; duplicate search seen running. | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
 | 7 | Archives | 🟡 browse, extract, create (ZIP, 7z, TAR + gz/bz2/xz/zst) done | ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst) and single compressed files: read-only browsing and verified extraction. Passwords: classic and AES ZIP, RAR, 7z (incl. encrypted file lists). Multi-part archives outstanding. |
 | 8 | Automation & search | ✅ | Name search, content search (text and Office files), saved searches, folder rules (move/copy by name, by hand or on a schedule), folder comparison, monitoring (live folder refresh) and scheduled one-way sync done. |
-| 9 | Polish & delivery | 🟡 | NSIS installer builds. Code signing, README screenshots, demo run-through outstanding. |
+| 9 | Polish & delivery | 🟡 **← current** | Lint pass, docs, NSIS installer done. Code signing (needs a certificate), README screenshots, on-screen demo run-through and the public repository (owner's decision) outstanding. |
 
 ## Current milestone — Phase 3 local file operations (with the transfer engine core)
 1. Rust transfer engine: job queue, bounded concurrency, progress events, cancel, conflict policy
