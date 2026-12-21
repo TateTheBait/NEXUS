@@ -323,3 +323,28 @@ export interface DuplicateReport {
   groups: { size: number; hash: string; paths: string[] }[];
   reclaimableBytes: number;
 }
+
+/** An opened archive (ZIP, RAR, 7z, TAR…), browsed as a read-only provider `archive:<n>`. */
+export interface ArchiveInfo {
+  providerId: string;
+  name: string;
+  /** Display label: "ZIP", "RAR", "7z", "TAR.GZ"… */
+  format: string;
+  containerProviderId: string;
+  archivePath: string;
+  files: number;
+  totalSize: number;
+  /** Null when the format doesn't report compressed sizes. */
+  compressedSize: number | null;
+  /** The first extraction unpacks the archive to a temporary folder. */
+  unpacksToTemp: boolean;
+  /** Entries NEXUS refused to expose (unsafe names, links, duplicates). */
+  skippedCount: number;
+  skipped: string[];
+}
+
+export const isArchiveProvider = (providerId: string) => providerId.startsWith("archive:");
+const ARCHIVE_NAME = /\.(zip|rar|7z|tar|tgz|tbz2?|txz|tzst|gz|bz2|xz|zst)$/i;
+/** Files NEXUS can open as a folder. */
+export const isOpenableArchive = (providerId: string, e: { kind: string; name: string }) =>
+  e.kind === "file" && ARCHIVE_NAME.test(e.name) && (providerId === "local" || providerId.startsWith("smb:"));

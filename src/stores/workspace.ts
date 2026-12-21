@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { isTabWindow, MAIN_PREFS_KEY, mainPrefs } from "../lib/tabWindow";
 import type { SortSpec } from "../lib/sort";
 
 /** Navigation state for one file-browser pane (keyed by its Dockview panel id). */
@@ -62,9 +63,10 @@ export const useWorkspace = create<WorkspaceStore>()(
       return {
         panes: {},
         activePaneId: null,
-        theme: "dark",
-        density: "default",
-        showHidden: false,
+        // Tab windows start from the main window's preferences.
+        theme: (isTabWindow && mainPrefs().theme) || "dark",
+        density: (isTabWindow && mainPrefs().density) || "default",
+        showHidden: (isTabWindow && mainPrefs().showHidden) || false,
 
         ensurePane: (id, providerId, path) =>
           set((s) =>
@@ -101,7 +103,10 @@ export const useWorkspace = create<WorkspaceStore>()(
       };
     },
     {
-      name: "nexus.workspace.v1",
+      // A tab window keeps its own pane state for its lifetime only, so it can
+      // never overwrite the main window's saved workspace.
+      name: isTabWindow ? "nexus.tabwindow" : MAIN_PREFS_KEY,
+      storage: createJSONStorage(() => (isTabWindow ? sessionStorage : localStorage)),
       version: 1,
       // Selection and filters are transient; only navigation + preferences persist.
       partialize: (s) => ({
@@ -116,3 +121,12 @@ export const useWorkspace = create<WorkspaceStore>()(
     },
   ),
 );
+
+// Keep tab windows in step when the main window changes theme, density or hidden items.
+if (isTabWindow && typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key !== MAIN_PREFS_KEY) return;
+    const p = mainPrefs();
+    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden }));
+  });
+}

@@ -12,8 +12,8 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
 | 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
-| 6 | Storage analyzer | 🟡 built, on-screen check pending | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
-| 7 | Archives | ⬜ | ZIP browse/extract/create via `safe_join`. |
+| 6 | Storage analyzer | 🟡 built; scan seen on screen, result views pending | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
+| 7 | Archives | 🟡 browse + extract done | ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst) and single compressed files: read-only browsing and verified extraction. Creating archives, encrypted and multi-part archives outstanding. |
 | 8 | Automation & search | ⬜ | Post-MVP unless time allows. |
 | 9 | Polish & delivery | ⬜ | Installer, README screenshots, demo run-through. |
 
@@ -36,4 +36,7 @@ not implemented (the context menu covers it).
 - Real-mouse check of drag-and-drop (local and across providers).
 - Phase 1 remainder: layouts and transfer history in SQLite.
 - Phase 3 remainder: previews (image/text/markdown/JSON/PDF), list & grid views, checksums.
-- Phase 6 analyzer (#8), Phase 7 ZIP (#9).
+- Phase 6: check the treemap, largest files, file types and duplicates views on screen.
+- Phase 7 remainder: create ZIP archives; encrypted archives (password prompt, never stored in plain text).
+- Real-mouse check of tab drag-out / drag-back between windows.
+- Phase 9 polish and packaging (#10).

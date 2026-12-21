@@ -324,3 +324,15 @@ pub fn analyzer_duplicates_cancel(analyzer: AnalyzerState<'_>, id: u64) -> Nexus
 pub fn analyzer_duplicates(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<DuplicateReport> {
     analyzer.duplicates(id)
 }
+
+// ---- ZIP archives ----------------------------------------------------------
+
+#[tauri::command]
+pub async fn archive_open(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>, provider_id: String, path: String) -> NexusResult<crate::archive::ArchiveInfo> {
+    archives.open(&provider_id, &path).await
+}
+
+#[tauri::command]
+pub fn archives_list(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>) -> Vec<crate::archive::ArchiveInfo> {
+    archives.list()
+}

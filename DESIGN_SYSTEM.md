@@ -36,6 +36,12 @@ Used for file icons and (later) analyzer charts. Never used to signal status.
 - Font: Inter Variable (bundled via `@fontsource-variable/inter`, features `cv11`, `ss01`), falling back to Segoe UI Variable / Segoe UI; mono: Cascadia Mono. Base 13 px.
 - Row heights: compact 22 px, default 26 px, comfortable 30 px (`--row-h`, density classes on `<html>`).
 
+## Title bar and logo
+- No system title bar: the 36 px top bar is the drag region and holds the logo (`/nexus.svg`, the app
+  icon), "NEXUS", the view toolbar and Windows-style controls (46 × 36 px; Close turns `#c42b1c` on hover).
+- Tab windows use the same bar with the tab's own chip, a "Back to main window" button and the controls.
+
 ## Dockview
 Theme class `dockview-theme-nexus` maps Dockview variables to tokens; the active tab gets a 2 px
-accent top line.
+accent top line. A `+` before the tabs opens a new tab at the home folder; an
+"open in new window" button sits at the right of each group's tab bar.

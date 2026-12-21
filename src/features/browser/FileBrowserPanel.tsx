@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -8,10 +8,10 @@ import { api } from "../../lib/ipc";
 import { baseName, parentOf, samePath } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { connectionIdOf, isAvailable, isContainer, usesWindowsPaths, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry, type NexusError } from "../../types/nexus";
 import { openAnalyzer } from "../workspace/dock";
 import { connect } from "../connections/connect";
-import { qk, useCapabilities, useConnections, useListing } from "../queries";
+import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
 import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer } from "./actions";
 import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
@@ -35,7 +35,10 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   const providerId = pane?.providerId ?? props.params.providerId;
   const qc = useQueryClient();
   const connections = useConnections();
-  const providerName = connections.data?.find((c) => c.providerId === providerId)?.name;
+  const archives = useArchives();
+  const archive = isArchiveProvider(providerId) ? archives.data?.find((a) => a.providerId === providerId) : undefined;
+  const providerName = archive?.name ?? connections.data?.find((c) => c.providerId === providerId)?.name;
+  const [opening, setOpening] = useState(false);
   const listing = useListing(providerId, path);
   const caps = useCapabilities(providerId, path);
   const clipboard = useUi((s) => s.clipboard);
@@ -68,15 +71,37 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   const hiddenCount = listing.data ? listing.data.entries.filter((e) => e.hidden || e.system).length : 0;
   const selectedEntries = visible.filter((e) => pane.selection.includes(e.path));
   const selectedBytes = selectedEntries.reduce((n, e) => n + (e.size ?? 0), 0);
-  const parent = parentOf(path);
+  // At the top of an archive, "up" leaves it for the folder that holds the ZIP file.
+  const archiveParent = archive && path === "/" ? parentOf(archive.archivePath) : null;
+  const parent = parentOf(path) ?? archiveParent;
 
   const go = (p: string) => ws.navigate(id, p);
-  const up = () => parent && go(parent);
+  // A drive path typed into a share, server or archive pane opens on this PC.
+  const goTyped = (p: string) => (/^[a-zA-Z]:([\\/]|$)/.test(p) && providerId !== "local" ? ws.navigate(id, p, "local") : go(p));
+  const up = () => {
+    if (archive && path === "/" && archiveParent) ws.navigate(id, archiveParent, archive.containerProviderId);
+    else if (parent) go(parent);
+  };
   const refresh = () => qc.invalidateQueries({ queryKey: qk.listing(providerId, path) });
 
   const open = async (e: Entry) => {
     if (isContainer(e)) {
       go(e.path);
+      return;
+    }
+    if (isOpenableArchive(providerId, e)) {
+      setOpening(true);
+      try {
+        const info = await api.archiveOpen(providerId, e.path);
+        await qc.invalidateQueries({ queryKey: qk.archives });
+        // Reopening shows the archive's current contents.
+        qc.removeQueries({ queryKey: ["listing", info.providerId] });
+        ws.navigate(id, "/", info.providerId);
+      } catch (err) {
+        setNotice(err as NexusError);
+      } finally {
+        setOpening(false);
+      }
       return;
     }
     try {
@@ -174,7 +199,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
           <RefreshCw size={13} className={listing.isFetching ? "animate-spin" : ""} />
         </IconButton>
         <div className="mx-1 flex min-w-0 flex-1">
-          <PathBar path={path} onNavigate={go} focusSignal={pathFocus} />
+          <PathBar path={path} onNavigate={goTyped} focusSignal={pathFocus} />
         </div>
         {filterOpen ? (
           <div className="flex h-6 w-44 items-center rounded-[3px] border border-line bg-bg-0 px-1.5 focus-within:border-accent">
@@ -221,6 +246,26 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         )}
       </div>
 
+      {archive && (
+        <div className="flex items-center gap-2 border-b border-line bg-bg-2 px-3 py-1 text-[12px] text-fg-2">
+          <Archive size={13} className="shrink-0 text-fg-3" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">
+            Read-only {archive.format} archive · {archive.files.toLocaleString()} files · {formatBytes(archive.totalSize)}
+            {archive.compressedSize != null && ` (${formatBytes(archive.compressedSize)} compressed)`}. Copy or drag items out to extract them
+            {archive.unpacksToTemp ? "; the first extraction unpacks the archive to a temporary folder." : "; each file is checked against the archive's CRC-32."}
+          </span>
+          {archive.skippedCount > 0 && (
+            <span className="shrink-0 text-warning" title={archive.skipped.join("\n")}>
+              {archive.skippedCount} unsafe {archive.skippedCount === 1 ? "entry" : "entries"} hidden
+            </span>
+          )}
+        </div>
+      )}
+      {opening && (
+        <div className="flex items-center gap-2 border-b border-line px-3 py-1 text-[12px] text-fg-2">
+          <Loader2 size={13} className="animate-spin" aria-hidden /> Opening archive…
+        </div>
+      )}
       {notice && (
         <div role="alert" className="flex items-start gap-2 border-b border-line bg-[color-mix(in_srgb,var(--danger)_12%,var(--bg-1))] px-3 py-1.5 text-[12px]">
           <AlertTriangle size={14} className="mt-px shrink-0 text-danger" aria-hidden />

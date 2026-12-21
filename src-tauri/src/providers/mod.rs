@@ -140,6 +140,9 @@ impl ProviderRegistry {
         if let Some(p) = self.providers.read().unwrap().get(id).cloned() {
             return Ok(p);
         }
+        if id.starts_with("archive:") {
+            return Err(NexusError::new(ErrorKind::NotConnected, "This archive is closed.").provider(id).hint("Open the archive file again from its folder."));
+        }
         if id.starts_with("sftp:") || id.starts_with("smb:") {
             return Err(NexusError::new(ErrorKind::NotConnected, if id.starts_with("smb:") { "This share is not connected." } else { "This server is not connected." })
                 .provider(id)

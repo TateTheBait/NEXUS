@@ -48,13 +48,35 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Rename, move up/down (context menu); drag to reorder; drag folders onto Bookmarks | 🟡 | Implemented; not verified on screen. |
 | Ctrl/middle-click opens in new tab | 🟡 | Not verified on screen. |
 
+## Workspace windows and title bar
+
+| Feature | Status | Notes |
+|---|---|---|
+| Integrated title bar: logo, NEXUS name, minimize / maximize-restore / close in the app's own top bar (no system title bar) | ✅ | Verified on screen. Drag the empty top-bar area to move the window; double-click toggles maximize. |
+| App logo (`src-tauri/icons/nexus.svg`) used in the top bar, tab windows and as the page icon | ✅ | Replaces the placeholder "N" box. |
+| `+` next to the tabs opens a new tab at the home folder | ✅ | Verified on screen. |
+| Move a tab to its own window (button next to the tabs, or drag the tab outside the main window) | 🟡 | Button verified on screen (the window shows only that tab). Dragging out needs a real-mouse check. |
+| Put a tab back in the main window (button in the tab window, or drag its tab chip onto the main window) | 🟡 | Button verified on screen. Drag back needs a real-mouse check. |
+| Tab windows follow the main window's theme, density and hidden-items settings | 🟡 | Implemented through the `storage` event; not checked on screen. |
+
+## Archives (Phase 7)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Open ZIP, RAR, 7z, TAR, TAR.GZ/TGZ, TAR.BZ2, TAR.XZ, TAR.ZST, and single .gz/.bz2/.xz/.zst files as read-only folders (double-click or "Open archive") | ✅ ZIP verified on screen; all formats unit-tested | 13 Rust tests, including a real WinRAR-made solid RAR5 fixture and a 7z made by the 7z library. |
+| Unsafe entry names (absolute, drive letters, `..`, reserved names), links, device files and duplicates are never exposed; counted and listed in the archive banner | ✅ | Unit-tested for ZIP and TAR. |
+| Extract by copying/dragging out through the transfer queue | ✅ | Unit-tested for every format. Moving out is refused (archives are read-only). |
+| Size check on every extracted file (stops "archive bombs"); ZIP CRC-32 check; RAR/7z/gzip/xz/zstd checksums verified by their decoders | ✅ | Unit-tested (damaged ZIP entry, inflation past declared size). |
+| Non-ZIP formats unpack once to `%TEMP%\NEXUS-archives\<process id>` after a free-space check; removed when the archive is replaced or NEXUS restarts | ✅ | Unit-tested; folders of NEXUS processes still running are never removed. |
+| Up from an archive's top folder returns to the folder that holds it | ✅ | Verified on screen. |
+| Encrypted archives, multi-part RAR, creating/editing archives, previews and search inside archives | ⬜ | Reported as unsupported with a reason. |
+
 ## Later phases (not started)
 
 | Feature | Status |
 |---|---|
 | SQLite for layouts/workspaces/history (store exists; settings + bookmarks use it) | 🟡 |
-| Storage analyzer (scan, treemap, largest files, file types, duplicates) | 🟡 Built and unit-tested (6 Rust tests incl. junction loop and true-duplicate checks); not yet verified on screen |
-| ZIP browsing / safe extraction | ⬜ |
+| Storage analyzer (scan, treemap, largest files, file types, duplicates) | 🟡 Unit-tested (6 Rust tests incl. junction loop and true-duplicate checks); a 212k-file scan of the home folder was seen progressing on screen; the finished treemap/duplicates views not yet seen. Scans now survive moving the tab to another window and are freed when the tab closes. |
 | Previews, grid view, search | ⬜ |
 | Packaging (NSIS/MSI) | ⬜ |
 

@@ -1,11 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { TabWindow } from "./features/workspace/TabWindow";
+import { tabPayload } from "./lib/tabWindow";
 import "@fontsource-variable/inter";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    {tabPayload ? <TabWindow initial={tabPayload} /> : <App />}
   </StrictMode>,
 );

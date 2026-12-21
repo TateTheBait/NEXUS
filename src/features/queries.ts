@@ -7,6 +7,7 @@ export const qk = {
   knownFolders: ["knownFolders"] as const,
   bookmarks: ["bookmarks"] as const,
   connections: ["connections"] as const,
+  archives: ["archives"] as const,
   listing: (providerId: string, path: string) => ["listing", providerId, path] as const,
   capabilities: (providerId: string, path: string) => ["capabilities", providerId, path] as const,
 };
@@ -42,6 +43,10 @@ export function useCapabilities(providerId: string, path: string | undefined) {
 
 export function useBookmarks() {
   return useQuery({ queryKey: qk.bookmarks, queryFn: api.bookmarksList });
+}
+
+export function useArchives() {
+  return useQuery({ queryKey: qk.archives, queryFn: api.archivesList });
 }
 
 export function useConnections() {

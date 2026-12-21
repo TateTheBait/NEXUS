@@ -64,6 +64,17 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 - At the share root, Up is disabled; Delete is listed as permanent (no Recycle Bin). ✅
 - Not checked on screen: copy onto the share (covered by the live test), password prompt, a NAS.
 
+## Manual verification log — windows, title bar, archives (2026-12-20)
+- Top bar shows the logo, NEXUS, and minimize / maximize / close; the system title bar is gone. ✅
+- `+` opened a new tab at C:\Users\maver. ✅
+- "Move tab to a new window" opened a window showing only that tab and removed it from the main window;
+  "Back to main window" closed it and the tab reappeared in the main window. ✅
+- Not checked: dragging a tab out of / back into the main window with a real mouse.
+- Typed a drive path into a pane that showed an SMB share → it switched to this PC (bug fixed this session). ✅
+- Double-clicked a ZIP: it opened as a folder with the read-only banner (format, file count, sizes);
+  Properties listed write operations as unsupported with the reason; Up returned to the containing folder. ✅
+- Not checked on screen: RAR/7z/TAR (covered by unit tests, including a real WinRAR-made RAR fixture).
+
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md
 without a real integration test or on-screen verification.

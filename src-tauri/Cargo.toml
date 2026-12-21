@@ -27,6 +27,15 @@ russh-sftp = "4"
 sha2 = "0.10"
 # Only for the localhost SFTP test server (tests and the dev example).
 rand = { version = "0.10", features = ["thread_rng"], optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+crc32fast = "1"
+unrar = "0.5"
+tar = "0.4"
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["bzip2", "ppmd", "deflate"] }
+bzip2 = "0.6"
+zstd = "0.14.5"
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -37,6 +46,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_NetworkManagement_WNet",
   "Win32_UI_Shell",
   "Win32_Security_Credentials",
+  "Win32_System_Threading",
 ] }
 
 [features]
@@ -44,6 +54,8 @@ windows-sys = { version = "0.59", features = [
 dev-sftp-server = ["dep:rand"]
 
 [dev-dependencies]
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz", "encoder"] }
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress", "util"] }
 tempfile = "3"
 rand = { version = "0.10", features = ["thread_rng"] }
 

@@ -47,24 +47,34 @@ function ItemActions({ providerId, path, isDir }: { providerId: string; path: st
 }
 
 export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
-  const { providerId, path, autoStart } = props.params;
+  const { providerId, path } = props.params;
   const [scanId, setScanId] = useState<number | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [startError, setStartError] = useState<NexusError | null>(null);
   const [tab, setTab] = useState<Tab>("map");
   const [scannedAt, setScannedAt] = useState<number | null>(null);
   const scanRef = useRef<number | null>(null);
+  const begun = useRef(false);
+
+  const attach = (id: number, p: ScanProgress) => {
+    scanRef.current = id;
+    setScanId(id);
+    setProgress(p);
+  };
 
   const start = async () => {
+    // An explicit new scan replaces this tab's previous one.
     if (scanRef.current != null) api.analyzerClose(scanRef.current).catch(() => {});
+    scanRef.current = null;
     setStartError(null);
     setProgress(null);
+    setScannedAt(null);
     try {
       const id = await api.analyzerStart(providerId, path);
-      scanRef.current = id;
-      setScanId(id);
-      setProgress(await api.analyzerProgress(id));
-      props.api.updateParameters({ ...props.params, autoStart: false });
+      // Remember the scan in the tab itself: the panel may be re-created (layout
+      // changes, moving to another window) and must find the same scan again.
+      props.api.updateParameters({ ...props.params, autoStart: false, scanId: id });
+      attach(id, await api.analyzerProgress(id));
     } catch (e) {
       setStartError(e as NexusError);
     }
@@ -77,10 +87,24 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
         if (ev.payload.status === "completed") setScannedAt((t) => t ?? Date.now());
       }
     });
-    if (autoStart) start();
+    if (!begun.current) {
+      begun.current = true;
+      const { scanId: existing, autoStart } = props.params;
+      if (existing != null) {
+        api.analyzerProgress(existing).then(
+          (p) => attach(existing, p),
+          // The scan is gone (e.g. NEXUS restarted): offer a new one, or start it if asked to.
+          () => {
+            if (autoStart) start();
+          },
+        );
+      } else if (autoStart) {
+        start();
+      }
+    }
+    // Scans are freed when the tab is closed (see Workspace), not when this view unmounts.
     return () => {
       un.then((f) => f());
-      if (scanRef.current != null) api.analyzerClose(scanRef.current).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

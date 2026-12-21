@@ -67,6 +67,21 @@ account), then opening the share. The live connection registers `smb:<id>`, an `
 wraps the local provider but refuses any path outside `\\server\share`; transfers use `LocalFs`
 for it. Disconnect cancels the Windows connection only when NEXUS created it.
 
+## Archives
+`archive.rs` opens an archive file into an in-memory index (names validated once, unsafe ones dropped
+and reported) and registers a read-only provider `archive:<n>` plus a `Vfs` for the transfer engine.
+ZIP entries are read in place (seek + inflate, size and CRC-32 checked). Other formats are decoded
+from the start once into `%TEMP%\NEXUS-archives\<pid>\archive-<n>` (free space checked first, every
+file size-checked) and read from there; the folder is deleted when the index is dropped, and folders of
+NEXUS processes that are no longer running are removed at start-up.
+
+## Windows
+The main window (`label: main`) is the control panel; `tab-<n>` windows each hold one tab. A tab moves
+between windows as a small JSON payload (component, provider, path, analyzer scan id) through the
+`open_tab_window`, `send_to_main` and `request_dock` commands; the backend state it refers to (a scan,
+an open archive, a connection) is shared, so nothing is redone. All windows use `decorations: false`
+with NEXUS's own window controls.
+
 ## Frontend state
 - `stores/workspace` (persisted): panes, history, sort, selection, theme, density.
 - `stores/transfers`: job snapshots mirrored from backend events.

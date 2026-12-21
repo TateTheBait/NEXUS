@@ -1,6 +1,7 @@
 // Typed wrappers around Tauri commands. Components never call `invoke` directly.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ArchiveInfo,
   Bookmark,
   CapabilitySet,
   ConflictAction,
@@ -42,6 +43,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export const api = {
+  archiveOpen: (providerId: string, path: string) => call<ArchiveInfo>("archive_open", { providerId, path }),
+  archivesList: () => call<ArchiveInfo[]>("archives_list"),
   analyzerStart: (providerId: string, path: string) => call<number>("analyzer_start", { providerId, path }),
   analyzerProgress: (id: number) => call<ScanProgress>("analyzer_progress", { id }),
   analyzerCancel: (id: number) => call<void>("analyzer_cancel", { id }),

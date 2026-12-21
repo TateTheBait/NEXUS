@@ -2,7 +2,7 @@ import { api } from "../../lib/ipc";
 import { baseName, samePath } from "../../lib/paths";
 import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
-import { isContainer, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
+import { isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
 import { addBrowserPane, openAnalyzer } from "../workspace/dock";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
@@ -52,7 +52,7 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
 
   const plural = c.selected.length > 1 ? ` ${c.selected.length} items` : "";
   return [
-    ...(single ? [{ label: "Open", shortcut: "Enter", onSelect: () => c.open(single) } as MenuEntry] : []),
+    ...(single ? [{ label: isOpenableArchive(c.providerId, single) ? "Open archive" : "Open", shortcut: "Enter", onSelect: () => c.open(single) } as MenuEntry] : []),
     ...(folder
       ? ([
           { label: "Open in new tab", onSelect: () => addBrowserPane({ providerId: c.providerId, path: folder.path }) },

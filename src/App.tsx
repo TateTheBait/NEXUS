@@ -12,6 +12,7 @@ import { queryClient } from "./lib/queryClient";
 import { startTransferSync, useTransfers } from "./stores/transfers";
 import { toast } from "./stores/ui";
 import { isFinished, type TransferJob } from "./types/nexus";
+import { WindowControls, Logo } from "./components/WindowControls";
 import { useEffect } from "react";
 import { IconButton } from "./components/ui";
 import { Sidebar } from "./features/sidebar/Sidebar";
@@ -52,12 +53,12 @@ function TopBar() {
   const ws = useWorkspace();
   const preset = async (p: "single" | "dual") => applyPreset(p, await defaultLocations());
   return (
-    <header className="flex h-9 shrink-0 items-center gap-1 border-b border-line bg-bg-0 px-3">
-      <div className="mr-3 flex items-center gap-2">
-        <div className="flex h-5 w-5 items-center justify-center rounded-[3px] bg-accent text-[11px] font-bold text-white" aria-hidden>
-          N
-        </div>
-        <span className="text-[12px] font-semibold tracking-[0.12em] text-fg-1">NEXUS</span>
+    <header data-tauri-drag-region className="flex h-9 shrink-0 select-none items-center gap-1 border-b border-line bg-bg-0 pl-3">
+      <div data-tauri-drag-region className="mr-3 flex items-center gap-2">
+        <Logo size={18} />
+        <span data-tauri-drag-region className="text-[12px] font-semibold tracking-[0.12em] text-fg-1">
+          NEXUS
+        </span>
       </div>
       <div className="flex items-center gap-0.5" role="toolbar" aria-label="Layout">
         <IconButton label="Single pane" onClick={() => preset("single")}>
@@ -71,7 +72,8 @@ function TopBar() {
         </IconButton>
         <TransfersButton />
       </div>
-      <div className="ml-auto flex items-center gap-0.5" role="toolbar" aria-label="View">
+      <div data-tauri-drag-region className="h-full flex-1" />
+      <div className="flex items-center gap-0.5" role="toolbar" aria-label="View">
         <label className="mr-2 flex cursor-pointer items-center gap-1.5 text-[12px] text-fg-2">
           <input type="checkbox" className="accent-[var(--accent)]" checked={ws.showHidden} onChange={(e) => ws.setShowHidden(e.target.checked)} />
           Hidden items
@@ -86,6 +88,7 @@ function TopBar() {
           {ws.theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
         </IconButton>
       </div>
+      <WindowControls />
     </header>
   );
 }

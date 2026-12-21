@@ -5,10 +5,12 @@ pub mod ops;
 pub mod path_safety;
 pub mod providers;
 pub mod analyzer;
+pub mod archive;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
 pub mod vault;
+pub mod windows;
 pub mod volumes;
 
 use providers::{local::LocalProvider, ProviderRegistry};
@@ -38,6 +40,9 @@ pub fn run() {
             let _ = store.seed_default_bookmarks(&commands::default_bookmarks());
             let store = Arc::new(store);
             let sftp = Arc::new(sftp::SftpManager::new(store.clone(), registry.clone()));
+            archive::ArchiveManager::clean_stale_cache();
+            let archives = Arc::new(archive::ArchiveManager::new(registry.clone()));
+            app.manage(archives.clone());
             app.manage(store);
             app.manage(sftp.clone());
 
@@ -48,6 +53,8 @@ pub fn run() {
             let resolver: transfer::Resolver = Arc::new(move |id: &str| -> error::NexusResult<Arc<dyn transfer::vfs::Vfs>> {
                 if id == providers::local::LOCAL_PROVIDER_ID {
                     Ok(Arc::new(transfer::vfs::LocalFs))
+                } else if id.starts_with("archive:") {
+                    archives.vfs(id)
                 } else {
                     sftp.vfs(id)
                 }
@@ -62,6 +69,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            windows::open_tab_window,
+            commands::archive_open,
+            commands::archives_list,
+            windows::send_to_main,
+            windows::request_dock,
             commands::analyzer_start,
             commands::analyzer_progress,
             commands::analyzer_cancel,

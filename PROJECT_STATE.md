@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-20 · Phase 4 (connections + SFTP) in progress — see FEATURE_STATUS.md_
+_Last updated: 2026-12-20 · Phases 4, 6 and 7 in progress — see FEATURE_STATUS.md_
 
 ## Summary
 
@@ -63,6 +63,22 @@ See ARCHITECTURE.md. Additions this phase:
   HardDrive icon, "Open in Windows Explorer" enabled for shares.
 - Tests: `cargo test --lib` 43 passed, 5 ignored (3 are live SMB tests, all passing when run with
   `--ignored` on this PC); vitest 25 passed.
+
+## Workspace windows, title bar, archives (2026-12-20)
+
+- Title bar integrated into the app (`decorations: false`); window controls in `src/components/WindowControls.tsx`.
+- Tab windows: `src-tauri/src/windows.rs` (`open_tab_window`, `send_to_main`, `request_dock`) and
+  `src/features/workspace/TabWindow.tsx`. A tab window holds one tab and its own workspace store in
+  sessionStorage; the main window stays the control panel.
+- Archives: `src-tauri/src/archive.rs` — one read-only provider `archive:<n>` per opened archive and a
+  `Vfs` so the transfer engine extracts with its usual temp-file → verify → rename rules.
+  Libraries: `zip`, `unrar` (RARLAB's UnRAR source, extract-only license), `sevenz-rust2`, `tar`,
+  `flate2`, `bzip2`, `lzma-rust2`, `zstd`.
+- Fixed: typing a drive path (`C:\…`) into a pane showing a share/server/archive now switches it to this PC
+  (before, it stayed on the share and showed "Not connected").
+- Fixed: the analyzer didn't start by itself when opened (React StrictMode closed the first scan);
+  scans are now kept in the tab's parameters and freed only when the tab closes.
+- Tests: `cargo test --lib` **63 passed**, 5 ignored; vitest 25 passed; `tsc` clean; `vite build` OK.
 
 ## Tests (2026-12-20, Phase 4)
 

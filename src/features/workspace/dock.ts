@@ -2,6 +2,15 @@ import type { DockviewApi } from "dockview-react";
 import { useWorkspace } from "../../stores/workspace";
 import type { BrowserParams } from "../browser/FileBrowserPanel";
 import { baseName } from "../../lib/paths";
+import { invoke } from "@tauri-apps/api/core";
+import { isTabWindow, type TabComponent, type TabPayload } from "../../lib/tabWindow";
+import { toastError } from "../../stores/ui";
+import { currentPath } from "../../stores/workspace";
+
+/** In a tab window there is no dock: places to open go to the main window. */
+export function sendToMain(payload: TabPayload, closeSource = false) {
+  return invoke("send_to_main", { payload: JSON.stringify(payload), closeSource }).catch((e) => toastError(e, "Couldn't reach the main window"));
+}
 
 let dockApi: DockviewApi | null = null;
 export const setDockApi = (api: DockviewApi | null) => {
@@ -13,7 +22,10 @@ let counter = 0;
 const newPaneId = () => `browser-${Date.now().toString(36)}-${(counter++).toString(36)}`;
 
 export function addBrowserPane(params: BrowserParams, opts: { direction?: "right" | "below" | "within"; reference?: string } = {}) {
-  if (!dockApi) return;
+  if (!dockApi) {
+    if (isTabWindow) sendToMain({ component: "browser", params, title: baseName(params.path) || params.path });
+    return;
+  }
   const ref = opts.reference ?? useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
   const position = ref && dockApi.getPanel(ref) ? { referencePanel: ref, direction: opts.direction ?? "within" } : undefined;
   const panel = dockApi.addPanel({ id: newPaneId(), component: "browser", title: params.path, params, position });
@@ -22,6 +34,10 @@ export function addBrowserPane(params: BrowserParams, opts: { direction?: "right
 
 /** Open a location in the active pane, or in a new pane if requested or none exists. */
 export function openLocation(providerId: string, path: string, newPane = false) {
+  if (!dockApi && isTabWindow) {
+    sendToMain({ component: "browser", params: { providerId, path }, title: baseName(path) || path });
+    return;
+  }
   const ws = useWorkspace.getState();
   const active = ws.activePaneId && ws.panes[ws.activePaneId] ? ws.activePaneId : Object.keys(ws.panes).find((id) => dockApi?.getPanel(id));
   if (!newPane && active && dockApi?.getPanel(active)) {
@@ -37,13 +53,21 @@ export interface AnalyzerParams {
   path: string;
   /** Start scanning when the panel opens (cleared once started, so a restored layout doesn't rescan by itself). */
   autoStart?: boolean;
+  /** The backend scan this tab shows. Freed when the tab is closed, kept when it moves between windows. */
+  scanId?: number;
 }
 
+/** Tabs being moved to another window: removing them must not free their scan. */
+export const movingPanels = new Set<string>();
+
 /** Open a storage analysis of a folder as a tab next to the active pane. */
-export function openAnalyzer(providerId: string, path: string) {
-  if (!dockApi) return;
+export function openAnalyzer(providerId: string, path: string, scanId?: number) {
+  if (!dockApi) {
+    if (isTabWindow) sendToMain({ component: "analyzer", params: { providerId, path, autoStart: scanId == null, scanId }, title: `Analyze ${baseName(path) || path}` });
+    return;
+  }
   const ref = useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
-  const params: AnalyzerParams = { providerId, path, autoStart: true };
+  const params: AnalyzerParams = { providerId, path, autoStart: scanId == null, scanId };
   const panel = dockApi.addPanel({
     id: `analyzer-${Date.now().toString(36)}-${(counter++).toString(36)}`,
     component: "analyzer",
@@ -127,4 +151,60 @@ export function toggleTransfers() {
   const p = dockApi.getPanel("transfers");
   if (p) dockApi.removePanel(p);
   else ensureTransfersPanel(true);
+}
+
+// ---- Tabs in their own windows ------------------------------------------------
+
+const MOVABLE: TabComponent[] = ["browser", "analyzer"];
+
+/** Can this panel be moved into its own window? (Properties and Transfers stay in the main window.) */
+export function isMovable(panelId: string): boolean {
+  const p = dockApi?.getPanel(panelId);
+  return !!p && MOVABLE.includes(p.view.contentComponent as TabComponent);
+}
+
+function payloadFor(panelId: string): TabPayload | null {
+  const p = dockApi?.getPanel(panelId);
+  if (!p) return null;
+  const component = p.view.contentComponent as TabComponent;
+  if (!MOVABLE.includes(component)) return null;
+  const params = (p.params ?? {}) as TabPayload["params"];
+  if (component === "browser") {
+    const pane = useWorkspace.getState().panes[panelId];
+    const path = currentPath(pane) ?? params.path;
+    return { component, params: { providerId: pane?.providerId ?? params.providerId, path }, title: p.title ?? path };
+  }
+  // The scan lives in the backend; the new window shows the same one.
+  return { component, params: { providerId: params.providerId, path: params.path, scanId: params.scanId, autoStart: params.scanId == null }, title: p.title ?? params.path };
+}
+
+/** Move a tab into a new window, optionally placed at a screen point (CSS pixels). */
+export async function moveToNewWindow(panelId: string, at?: { x: number; y: number }) {
+  const payload = payloadFor(panelId);
+  const panel = dockApi?.getPanel(panelId);
+  if (!payload || !panel) return;
+  const width = Math.max(820, Math.min(1200, panel.api.width || 960));
+  const height = Math.max(420, Math.min(800, (panel.group.api.height || 600) + 40));
+  try {
+    await invoke("open_tab_window", {
+      payload: JSON.stringify(payload),
+      title: payload.title,
+      x: at ? Math.round(at.x - 80) : null,
+      y: at ? Math.round(at.y - 14) : null,
+      width,
+      height,
+    });
+    movingPanels.add(panelId);
+    dockApi?.removePanel(panel);
+    movingPanels.delete(panelId);
+  } catch (e) {
+    toastError(e, "Couldn't open a new window");
+  }
+}
+
+/** A tab coming back from its own window (or a location sent from one). */
+export function receiveTab(payload: TabPayload) {
+  if (!dockApi) return;
+  if (payload.component === "analyzer") openAnalyzer(payload.params.providerId, payload.params.path, payload.params.scanId);
+  else addBrowserPane({ providerId: payload.params.providerId, path: payload.params.path });
 }
