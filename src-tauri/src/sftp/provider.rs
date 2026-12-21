@@ -193,7 +193,7 @@ pub fn capabilities() -> CapabilitySet {
         Capability::ServerSideCopy => Support::unsupported("SFTP version 3 has no copy command, so copies within the server pass through this PC."),
         Capability::FileWatching => Support::unsupported("SFTP cannot notify NEXUS about changes. Refresh with F5."),
         Capability::VersionHistory => Support::unsupported("SFTP has no file versions."),
-        Capability::ReadFile | Capability::FilePreview => Support::planned("Previews of server files are not implemented yet."),
+        Capability::ReadFile | Capability::FilePreview => Support::managed("Previews read up to 256 KB of text, or an image of up to 20 MB, from the server."),
         Capability::WriteFile => Support::planned("Editing server files in place is not implemented yet."),
         Capability::Permissions => Support::planned("Viewing and changing Unix permissions is not implemented yet."),
         Capability::SymbolicLinks => Support::planned("Links are listed but not followed or copied yet."),

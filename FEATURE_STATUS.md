@@ -77,9 +77,10 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Feature | Status |
 |---|---|
 | SQLite for layouts/workspaces/history (store exists; settings + bookmarks use it) | 🟡 |
-| Storage analyzer (scan, treemap, largest files, file types, duplicates) | 🟡 Unit-tested (6 Rust tests incl. junction loop and true-duplicate checks); a 212k-file scan of the home folder was seen progressing on screen; the finished treemap/duplicates views not yet seen. Scans now survive moving the tab to another window and are freed when the tab closes. |
-| Previews, grid view, search | ⬜ |
-| Packaging (NSIS/MSI) | ⬜ |
+| Storage analyzer (scan, treemap, largest files, file types, duplicates) | ✅ map, largest files, types seen on screen; duplicate search seen running (6,484 candidates) | Unit-tested (6 Rust tests incl. junction loop and true-duplicate checks); a 212k-file scan of the home folder was seen progressing on screen; the finished treemap/duplicates views not yet seen. Scans now survive moving the tab to another window and are freed when the tab closes. |
+| File previews in Properties (text, code, JSON pretty-printed, Markdown as text, images incl. SVG) for this PC, shares, SFTP and inside archives; bounded reads (256 KB text, 20 MB images), binary files detected | 🟡 | Code preview verified on screen; images and other providers unit-tested / not yet seen. PDF, Office and media previews not implemented. |
+| Grid view, search | ⬜ |
+| Packaging: NSIS installer (`npm run tauri build -- --bundles nsis`) | 🟡 | Builds `NEXUS_0.1.0_x64-setup.exe` (3.5 MB). Unsigned (Windows SmartScreen will warn); not yet installed and run on a clean PC. MSI not built. |
 
 ## Connections and SFTP (Phase 4)
 

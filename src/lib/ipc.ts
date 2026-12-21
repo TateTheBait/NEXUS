@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  FilePreviewData,
   Bookmark,
   CapabilitySet,
   ConflictAction,
@@ -45,6 +46,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export const api = {
   archiveOpen: (providerId: string, path: string) => call<ArchiveInfo>("archive_open", { providerId, path }),
   archivesList: () => call<ArchiveInfo[]>("archives_list"),
+  previewFile: (providerId: string, path: string) => call<FilePreviewData>("preview_file", { providerId, path }),
   analyzerStart: (providerId: string, path: string) => call<number>("analyzer_start", { providerId, path }),
   analyzerProgress: (id: number) => call<ScanProgress>("analyzer_progress", { id }),
   analyzerCancel: (id: number) => call<void>("analyzer_cancel", { id }),

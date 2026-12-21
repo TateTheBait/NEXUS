@@ -146,7 +146,7 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::Copy => Support::managed("NEXUS copies through its transfer queue: temporary file, then size verification, then rename into place."),
             Capability::Move => Support::managed("Instant rename on the same drive; across drives NEXUS copies, verifies, then deletes the source."),
             Capability::AtomicOperations => Support::Native,
-            Capability::ReadFile => Support::planned("Built-in file previews are not implemented yet."),
+            Capability::ReadFile => Support::managed("Read for previews: up to 256 KB of text, or an image of up to 20 MB."),
             Capability::WriteFile => Support::planned("Creating and editing file contents is not implemented yet."),
             Capability::Upload | Capability::Download => {
                 Support::unsupported("Files here are opened directly, like a drive. Use Copy or Move instead.")
@@ -154,7 +154,7 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::ServerSideCopy => Support::unsupported("Not applicable: local copies are performed by Windows directly."),
             Capability::ResumableTransfers => Support::planned("Interrupted copies restart from the beginning of the file for now."),
             Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
-            Capability::FilePreview => Support::planned("File previews are not implemented yet."),
+            Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text) and images. PDF and media previews are not implemented yet."),
             Capability::FileWatching => Support::planned("Live folder refresh is not implemented yet; NEXUS refreshes after its own operations."),
             Capability::Checksums => Support::planned("NEXUS will compute checksums by reading file contents."),
             Capability::MetadataModification => Support::planned("Editing timestamps and attributes is not implemented yet."),

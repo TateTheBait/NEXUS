@@ -348,3 +348,12 @@ pub async fn archive_open(archives: State<'_, std::sync::Arc<crate::archive::Arc
 pub fn archives_list(archives: State<'_, std::sync::Arc<crate::archive::ArchiveManager>>) -> Vec<crate::archive::ArchiveInfo> {
     archives.list()
 }
+
+// ---- Previews --------------------------------------------------------------
+
+#[tauri::command]
+pub async fn preview_file(transfers: State<'_, crate::transfer::TransferManager>, provider_id: String, path: String) -> NexusResult<crate::preview::Preview> {
+    let fs = transfers.vfs(&provider_id)?;
+    let path = fs.normalize(&path).map_err(|e| NexusError::new(ErrorKind::InvalidPath, e.to_string()).op("preview"))?;
+    off_main(move || crate::preview::preview(fs.as_ref(), &path)).await
+}

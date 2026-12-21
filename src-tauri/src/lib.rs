@@ -6,6 +6,7 @@ pub mod path_safety;
 pub mod providers;
 pub mod analyzer;
 pub mod archive;
+pub mod preview;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -72,6 +73,7 @@ pub fn run() {
             windows::open_tab_window,
             commands::archive_open,
             commands::archives_list,
+            commands::preview_file,
             windows::send_to_main,
             windows::request_dock,
             commands::analyzer_start,

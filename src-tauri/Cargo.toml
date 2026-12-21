@@ -30,6 +30,7 @@ rand = { version = "0.10", features = ["thread_rng"], optional = true }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
+base64 = "0.22"
 unrar = "0.5"
 tar = "0.4"
 sevenz-rust2 = { version = "0.20", default-features = false, features = ["bzip2", "ppmd", "deflate"] }

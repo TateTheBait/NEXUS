@@ -788,7 +788,7 @@ pub fn capabilities(format: Format) -> CapabilitySet {
         Capability::Checksums => Support::managed("The archive format's own checksums are verified while it is decoded."),
         Capability::CreateDirectory | Capability::Rename | Capability::Delete | Capability::Move | Capability::WriteFile | Capability::Upload | Capability::MetadataModification => Support::unsupported(ro),
         Capability::SymbolicLinks => Support::unsupported("Link entries are never extracted."),
-        Capability::ReadFile | Capability::FilePreview => Support::planned("Previews inside archives are not implemented yet."),
+        Capability::ReadFile | Capability::FilePreview => Support::managed("Previews of text and images inside the archive (non-ZIP archives are unpacked to the temporary folder first)."),
         Capability::Search | Capability::RecursiveScan => Support::planned("Search inside archives is not implemented yet."),
         _ => Support::unsupported("Not applicable to archives."),
     })

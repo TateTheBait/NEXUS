@@ -203,6 +203,11 @@ impl TransferManager {
         }
     }
 
+    /// The filesystem for a provider id, as transfers see it.
+    pub fn vfs(&self, provider_id: &str) -> NexusResult<Arc<dyn Vfs>> {
+        (self.inner.resolve)(provider_id)
+    }
+
     fn ctl(&self, id: u64) -> Option<Arc<JobControl>> {
         self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| j.ctl.clone())
     }

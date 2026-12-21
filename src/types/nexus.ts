@@ -348,3 +348,9 @@ const ARCHIVE_NAME = /\.(zip|rar|7z|tar|tgz|tbz2?|txz|tzst|gz|bz2|xz|zst)$/i;
 /** Files NEXUS can open as a folder. */
 export const isOpenableArchive = (providerId: string, e: { kind: string; name: string }) =>
   e.kind === "file" && ARCHIVE_NAME.test(e.name) && (providerId === "local" || providerId.startsWith("smb:"));
+
+/** A bounded, read-only file preview. */
+export type FilePreviewData =
+  | { kind: "text"; text: string; truncated: boolean; format: "json" | "markdown" | "code" | "plain" }
+  | { kind: "image"; mime: string; data: string }
+  | { kind: "unsupported"; reason: string };

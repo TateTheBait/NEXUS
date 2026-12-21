@@ -9,11 +9,17 @@ across local drives, network shares, remote servers, cloud storage and archives 
 > Only local drives are supported right now; remote, cloud and archive providers are planned.
 
 ## Features (working today)
-- Dual-pane, dockable workspace (tabs, split views, layout presets, layout restore)
-- Drive discovery with filesystem, capacity and removable status; per-filesystem capability reporting
-- Fast virtualized file lists with sorting, filtering, breadcrumbs and multi-selection
-- Properties panel showing what each location supports, and why
-- Dark and light themes
+- Dual-pane, dockable workspace: tabs (with a + for new tabs), split views, layout presets and restore;
+  tabs can move to their own windows and back. NEXUS draws its own title bar and window controls.
+- This PC's drives, SFTP servers (host-key verification) and SMB shares; passwords only in Windows
+  Credential Manager
+- Copy, move, rename, delete (Recycle Bin), new folder, bookmarks; one verified transfer queue with
+  conflicts, pause, cancel and retry
+- Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
+  Compress to ZIP with read-back verification
+- Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256)
+- File previews: text, code, JSON, images
+- Properties panel showing what each location supports, and why; dark and light themes
 
 ## Development
 Requirements: Windows 10/11, Node 20+, Rust (stable MSVC), Visual Studio Build Tools, WebView2.
@@ -24,9 +30,14 @@ npm run tauri dev
 ```
 Tests: see [TESTING.md](TESTING.md).
 
+Installer (NSIS, written to `src-tauri/target/release/bundle/nsis/`):
+```powershell
+npm run tauri build -- --bundles nsis
+```
+
 ## Technology
 Tauri 2 · Rust · React 19 · TypeScript · Vite · Tailwind CSS 4 · Radix UI · Lucide · Zustand ·
-TanStack Query/Virtual · Dockview. Planned: SQLite, Apache ECharts.
+TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · russh · zip / unrar / sevenz-rust2 / tar.
 
 ## Documentation
 [ARCHITECTURE](ARCHITECTURE.md) · [PROJECT_STATE](PROJECT_STATE.md) · [FEATURE_STATUS](FEATURE_STATUS.md) ·
@@ -34,8 +45,10 @@ TanStack Query/Virtual · Dockview. Planned: SQLite, Apache ECharts.
 [CONNECTION_HELP](CONNECTION_HELP.md) · [TESTING](TESTING.md)
 
 ## Known limitations
-- Local drives, SFTP servers and SMB shares. No FTP, cloud or archives yet.
+- No FTP, WebDAV, cloud or object storage yet. Encrypted and multi-part archives are not supported.
+- The installer is not code-signed, so Windows SmartScreen warns before running it.
 - Layout persistence uses browser storage until SQLite lands.
 
 ## Credits and disclosures
-Built with AI assistance (Claude Code). Uses open-source libraries listed in `package.json` and `src-tauri/Cargo.toml`.
+Built with AI assistance (Claude Code). Uses open-source libraries listed in `package.json` and `src-tauri/Cargo.toml`. RAR extraction uses
+RARLAB's UnRAR source under its license (extraction only; it may not be used to create RAR archives).

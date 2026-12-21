@@ -6,8 +6,9 @@ import { formatBytes, formatDate } from "../../lib/format";
 import { baseName } from "../../lib/paths";
 import { typeLabel } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import type { Capability, Entry, Support } from "../../types/nexus";
+import { isAvailable, type Capability, type Entry, type Support } from "../../types/nexus";
 import { useCapabilities, useListing, useVolumes } from "../queries";
+import { FilePreview } from "./FilePreview";
 
 const CAP_LABEL: Record<Capability, string> = {
   list_directory: "Browse folders",
@@ -117,6 +118,7 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
               <h3 className="truncate font-semibold text-fg-1">{selected[0]!.name}</h3>
             </div>
             <EntryDetails e={selected[0]!} />
+            {selected[0]!.kind === "file" && caps.data && isAvailable(caps.data.file_preview) && <div className="mt-3"><FilePreview providerId={providerId} entry={selected[0]!} /></div>}
           </>
         ) : selected.length > 1 ? (
           <>
