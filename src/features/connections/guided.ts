@@ -1,0 +1,134 @@
+// Guided Connect: start from what the user wants to reach, pick the protocol
+// for them, then walk through the fields one step at a time. Pure logic, so
+// it can be tested; the dialog renders it.
+import type { AuthMethod, Protocol } from "../../types/nexus";
+
+export type Goal = "nas" | "server" | "hosting" | "onedrive" | "google_drive" | "dropbox" | "s3" | "other";
+
+export const GOALS: { id: Goal; title: string; sub: string }[] = [
+  { id: "nas", title: "A NAS or network folder", sub: "A storage box at home or work, or a folder shared by another PC" },
+  { id: "server", title: "A remote server", sub: "A Linux server, VPS, Raspberry Pi or anything you reach with SSH" },
+  { id: "hosting", title: "A hosting account", sub: "The files of a website at a web host" },
+  { id: "onedrive", title: "OneDrive", sub: "Microsoft's cloud storage" },
+  { id: "google_drive", title: "Google Drive", sub: "Google's cloud storage" },
+  { id: "dropbox", title: "Dropbox", sub: "Dropbox cloud storage" },
+  { id: "s3", title: "S3-compatible storage", sub: "Amazon S3, Cloudflare R2, Backblaze B2, Wasabi…" },
+  { id: "other", title: "Something else", sub: "Not sure what it is" },
+];
+
+export interface GoalPlan {
+  /** The protocol NEXUS uses for this goal, or null when it can't connect to it directly. */
+  protocol: Protocol | null;
+  /** Plain-language explanation shown after choosing. */
+  intro: string[];
+}
+
+export function planFor(goal: Goal): GoalPlan {
+  switch (goal) {
+    case "nas":
+      return {
+        protocol: "smb",
+        intro: [
+          "Most NAS devices and Windows PCs share folders with SMB, also called Windows file sharing. NEXUS will connect that way.",
+          "If your NAS also has SSH turned on, you can connect it as a remote server instead; go back and choose that.",
+        ],
+      };
+    case "server":
+      return {
+        protocol: "sftp",
+        intro: [
+          "Servers are reached with SFTP, which sends files over an encrypted SSH connection. You need an account on the server that is allowed to use SSH.",
+        ],
+      };
+    case "hosting":
+      return {
+        protocol: "sftp",
+        intro: [
+          "Many web hosts offer SFTP as part of SSH access. Look for “SSH access” or “SFTP” in your hosting control panel or welcome email; it lists the server address, port and user name.",
+          "If your host offers only FTP, NEXUS can't connect to it yet. FTP support is planned.",
+        ],
+      };
+    case "onedrive":
+      return {
+        protocol: null,
+        intro: [
+          "NEXUS can't sign in to OneDrive directly yet.",
+          "If OneDrive is set up in Windows, your OneDrive folder is already on this PC, in your user folder, and NEXUS browses it like any other folder. Files that are online-only are marked, and browsing never downloads them.",
+        ],
+      };
+    case "google_drive":
+      return {
+        protocol: null,
+        intro: [
+          "NEXUS can't sign in to Google Drive directly yet.",
+          "If you use Google Drive for desktop, your Drive appears in Windows as its own drive, and NEXUS can browse it under This PC.",
+        ],
+      };
+    case "dropbox":
+      return {
+        protocol: null,
+        intro: ["NEXUS can't sign in to Dropbox directly yet.", "If you use the Dropbox desktop app, your Dropbox folder is on this PC already and NEXUS can browse it like any other folder."],
+      };
+    case "s3":
+      return { protocol: null, intro: ["S3-compatible storage isn't supported yet. It is planned, and will show buckets and object keys as they really are rather than pretending they are folders on a disk."] };
+    case "other":
+      return {
+        protocol: null,
+        intro: [
+          "If the folder opens in File Explorer with an address like \\\\server\\share, choose “A NAS or network folder”.",
+          "If you were given an SSH or SFTP login (a server address and a user name), choose “A remote server”.",
+          "If it already has a drive letter in Windows, it's under This PC in the sidebar; there's nothing to set up.",
+        ],
+      };
+  }
+}
+
+export type Step = "goal" | "where" | "signin" | "finish";
+export const STEPS: Step[] = ["goal", "where", "signin", "finish"];
+export const STEP_LABEL: Record<Step, string> = { goal: "What", where: "Where", signin: "Sign in", finish: "Check and save" };
+
+export interface GuidedFields {
+  protocol: Protocol;
+  host: string;
+  port: string;
+  username: string;
+  auth: AuthMethod;
+  keyPath: string;
+  startPath: string;
+}
+
+/** Why the server address can't be used as typed, or null if it looks fine. */
+export function hostProblem(host: string, protocol: Protocol): string | null {
+  const h = host.trim();
+  if (!h) return "Enter the server's address.";
+  if (/\s/.test(h)) return "The address can't contain spaces.";
+  if (h.includes("://")) return protocol === "smb" ? "Enter just the server name, without smb:// or a folder." : "Enter just the address, without sftp:// — for example files.example.com.";
+  if (protocol === "smb" && /[\\/]/.test(h)) return "Enter just the server name here; the shared folder goes in the next box.";
+  if (protocol === "sftp" && h.includes("/")) return "Enter just the address; the folder to open is asked for later.";
+  if (protocol === "sftp" && h.includes("@")) return "Enter the user name separately; here, only the part after @.";
+  return null;
+}
+
+export function portProblem(port: string): string | null {
+  const n = Number(port);
+  return !/^\d+$/.test(port) || n < 1 || n > 65535 ? "Enter a port from 1 to 65535 (usually 22)." : null;
+}
+
+/** The first thing that stops the user from leaving this step, or null. */
+export function stepProblem(step: Step, f: GuidedFields, goal: Goal | null): string | null {
+  switch (step) {
+    case "goal":
+      if (!goal) return "Choose what you want to connect.";
+      return planFor(goal).protocol ? null : "NEXUS can't connect to this directly yet (see above).";
+    case "where":
+      if (f.protocol === "smb") return hostProblem(f.host, "smb") ?? (f.startPath.trim() ? null : "Enter the name of the shared folder.");
+      return hostProblem(f.host, "sftp") ?? portProblem(f.port);
+    case "signin":
+      if (f.protocol === "smb") return f.auth === "windows" || f.username.trim() ? null : "Enter the user name of an account on the server.";
+      if (!f.username.trim()) return "Enter your user name on the server.";
+      if (f.auth === "private_key" && !f.keyPath.trim()) return "Enter where your private key file is.";
+      return null;
+    case "finish":
+      return null;
+  }
+}

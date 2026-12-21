@@ -8,6 +8,7 @@ import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } 
 import { useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
 import { FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, parseQuickAddress, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
+import { GOALS, planFor, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
 const input =
@@ -122,8 +123,21 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const [busy, setBusy] = useState<null | "test" | "save">(null);
   const [report, setReport] = useState<TestReport | null>(null);
   const [error, setError] = useState<NexusError | null>(null);
+  // Guided Connect for new connections (the last choice is remembered); both modes share the fields above.
+  const [mode, setMode] = useState<"guided" | "quick">(() => (d.initial ? "quick" : localStorage.getItem("nexus.connectMode") === "quick" ? "quick" : "guided"));
+  const [goal, setGoal] = useState<Goal | null>(null);
+  const [step, setStep] = useState<Step>("goal");
+  const changeMode = (m: "guided" | "quick") => {
+    setMode(m);
+    localStorage.setItem("nexus.connectMode", m);
+    // Coming back to Guided with fields filled in: skip the question already answered.
+    if (m === "guided" && step === "goal" && f.host.trim()) {
+      setGoal(f.protocol === "smb" ? "nas" : "server");
+      setStep("where");
+    }
+  };
   const hostRef = useRef<HTMLInputElement>(null);
-  useEffect(() => hostRef.current?.focus(), []);
+  useEffect(() => hostRef.current?.focus(), [step, mode]);
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((x) => ({ ...x, [k]: v }));
@@ -211,7 +225,32 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
 
   const secretLabel = f.auth === "private_key" ? "Key passphrase" : "Password";
   const helpSections = smb ? SMB_HELP_SECTIONS : HELP_SECTIONS;
-  const smbForm = (
+  const rememberBox = (
+    <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
+      <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
+      <span>
+        Remember the {smb ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
+        <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
+      </span>
+    </label>
+  );
+  const secretInput = (placeholder: string) => (
+    <input
+      id="c-secret"
+      type="password"
+      className={input}
+      autoComplete="new-password"
+      placeholder={savedSecretNote ?? placeholder}
+      value={secret}
+      onChange={(e) => {
+        setSecret(e.target.value);
+        setReport(null);
+      }}
+    />
+  );
+
+  // The fields, in groups: Quick Connect shows them all, Guided Connect one group per step.
+  const smbWhere = (
     <>
       <Field label="Server address" help={SMB_FIELD_HELP.host} htmlFor="c-host">
         <input id="c-host" ref={hostRef} className={input} placeholder="nas or 192.168.1.20" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
@@ -219,6 +258,10 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
       <Field label="Share" help={SMB_FIELD_HELP.share} htmlFor="c-share">
         <input id="c-share" className={`${input} font-mono`} placeholder="media  or  media\films" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
       </Field>
+    </>
+  );
+  const smbSignin = (
+    <>
       <fieldset>
         <div className="mb-0.5 flex items-center gap-1">
           <legend className="text-fg-2">Sign in with</legend>
@@ -243,36 +286,177 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
             <input id="c-user" className={input} placeholder="name  or  DOMAIN\name" spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
           </Field>
           <Field label="Password" help={SMB_FIELD_HELP.password} htmlFor="c-secret">
-            <input
-              id="c-secret"
-              type="password"
-              className={input}
-              autoComplete="new-password"
-              placeholder={savedSecretNote ?? "Asked when you connect if left empty"}
-              value={secret}
-              onChange={(e) => {
-                setSecret(e.target.value);
-                setReport(null);
-              }}
-            />
+            {secretInput("Asked when you connect if left empty")}
           </Field>
-          <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
-            <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
-            <span>
-              Remember the password in Windows Credential Manager
-              <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
-            </span>
-          </label>
+          {rememberBox}
         </>
       )}
-      <Field label="Name" help={SMB_FIELD_HELP.name} htmlFor="c-name">
-        <input id="c-name" className={input} placeholder={f.host && f.startPath ? `\\\\${f.host}\\${f.startPath.split(/[\\/]/)[0]}` : "My NAS"} value={f.name} onChange={(e) => set("name", e.target.value)} />
-      </Field>
     </>
   );
+  const smbFinish = (
+    <Field label="Name" help={SMB_FIELD_HELP.name} htmlFor="c-name">
+      <input id="c-name" className={input} placeholder={f.host && f.startPath ? `\\\\${f.host}\\${f.startPath.split(/[\\/]/)[0]}` : "My NAS"} value={f.name} onChange={(e) => set("name", e.target.value)} />
+    </Field>
+  );
+  const sftpWhere = (
+    <div className="grid grid-cols-[1fr_88px] gap-2">
+      <Field label="Server address" help={FIELD_HELP.host} htmlFor="c-host">
+        <input id="c-host" ref={hostRef} className={input} placeholder="files.example.com" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+      </Field>
+      <Field label="Port" help={FIELD_HELP.port} htmlFor="c-port">
+        <input id="c-port" className={input} inputMode="numeric" aria-invalid={!!portError} value={f.port} onChange={(e) => set("port", e.target.value)} />
+      </Field>
+    </div>
+  );
+  const sftpSignin = (
+    <>
+      <Field label="User name" help={FIELD_HELP.username} htmlFor="c-user">
+        <input id="c-user" className={input} spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
+      </Field>
+      <fieldset>
+        <div className="mb-0.5 flex items-center gap-1">
+          <legend className="text-fg-2">Sign in with</legend>
+          <Tip label={FIELD_HELP.auth} side="right">
+            <button type="button" aria-label="About signing in" className="text-fg-3 hover:text-fg-1">
+              <Info size={11} />
+            </button>
+          </Tip>
+        </div>
+        <div className="flex gap-4">
+          {(["password", "private_key", "agent"] as const).map((a) => (
+            <label key={a} className="flex cursor-pointer items-center gap-1.5 text-fg-1">
+              <input type="radio" name="c-auth" className="accent-[var(--accent)]" checked={f.auth === a} onChange={() => set("auth", a)} />
+              {a === "password" ? "Password" : a === "private_key" ? "Private key file" : "SSH agent"}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {f.auth === "private_key" && (
+        <Field label="Private key file" help={FIELD_HELP.keyPath} htmlFor="c-key">
+          <input id="c-key" className={`${input} font-mono`} placeholder="C:\Users\you\.ssh\id_ed25519" spellCheck={false} value={f.keyPath} onChange={(e) => set("keyPath", e.target.value)} />
+        </Field>
+      )}
+      {f.auth === "agent" ? (
+        <p className="text-[11.5px] text-fg-3">
+          The SSH agent signs in with the keys loaded in it (Windows' OpenSSH Authentication Agent, or Pageant). NEXUS stores no key or password for this connection.
+        </p>
+      ) : (
+        <>
+          <Field label={f.auth === "password" ? "Password" : "Key passphrase (if any)"} help={f.auth === "password" ? FIELD_HELP.password : FIELD_HELP.passphrase} htmlFor="c-secret">
+            {secretInput(f.auth === "password" ? "Asked when you connect if left empty" : "")}
+          </Field>
+          {rememberBox}
+        </>
+      )}
+    </>
+  );
+  const sftpFinish = (
+    <div className="grid grid-cols-2 gap-2">
+      <Field label="Name" help={FIELD_HELP.name} htmlFor="c-name">
+        <input id="c-name" className={input} placeholder={f.username && f.host ? `${f.username}@${f.host}` : "My server"} value={f.name} onChange={(e) => set("name", e.target.value)} />
+      </Field>
+      <Field label="Start folder" help={FIELD_HELP.startPath} htmlFor="c-start">
+        <input id="c-start" className={`${input} font-mono`} placeholder="Home folder" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
+      </Field>
+    </div>
+  );
+
+  const guidedOn = mode === "guided" && !d.initial;
+  const stepIndex = STEPS.indexOf(step);
+  const problem = stepProblem(step, f, goal);
+  const chooseGoal = (g: Goal) => {
+    setGoal(g);
+    const p = planFor(g).protocol;
+    if (p && p !== f.protocol) setProtocol(p);
+  };
+  const statusLine = (
+    <>
+      {portError && f.port !== "" && !guidedOn && <div className="text-[11.5px] text-danger">{portError}</div>}
+      {error && <ErrorBox error={error} />}
+      {busy === "test" && (
+        <div className="flex items-center gap-1.5 text-fg-2" role="status">
+          <Loader2 size={13} className="animate-spin" aria-hidden /> Testing — this can take up to 20 seconds if the server doesn't answer…
+        </div>
+      )}
+      {report && busy !== "test" && <TestResult report={report} onTrust={trustFromTest} />}
+    </>
+  );
+
+  const guided = (
+    <>
+      <ol aria-label="Steps" className="flex gap-1 text-[11px]">
+        {STEPS.map((s, i) => (
+          <li key={s} aria-current={s === step ? "step" : undefined} className={`flex-1 border-b-2 pb-0.5 ${i < stepIndex ? "border-accent text-fg-2" : s === step ? "border-accent font-semibold text-fg-1" : "border-line text-fg-3"}`}>
+            {i + 1}. {STEP_LABEL[s]}
+          </li>
+        ))}
+      </ol>
+      {step === "goal" && (
+        <>
+          <h3 className="text-[13px] font-semibold text-fg-1">What are you trying to connect?</h3>
+          <div role="radiogroup" aria-label="What are you trying to connect?" className="grid grid-cols-2 gap-1.5">
+            {GOALS.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                role="radio"
+                aria-checked={goal === g.id}
+                className={`rounded-[3px] border px-2 py-1.5 text-left ${goal === g.id ? "border-accent bg-accent-soft" : "border-line-strong hover:bg-bg-3"}`}
+                onClick={() => chooseGoal(g.id)}
+              >
+                <span className="block text-[12.5px] font-medium text-fg-1">{g.title}</span>
+                <span className="block text-[11px] text-fg-3">{g.sub}</span>
+              </button>
+            ))}
+          </div>
+          {goal && (
+            <div className="space-y-1 rounded-[3px] border border-line bg-bg-0 p-2 text-[12px] text-fg-2" role="status">
+              {planFor(goal).intro.map((t, i) => (
+                <p key={i}>{t}</p>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {step === "where" && (
+        <>
+          <h3 className="text-[13px] font-semibold text-fg-1">{smb ? "Where is the shared folder?" : "Where is the server?"}</h3>
+          <p className="text-[12px] text-fg-2">
+            {smb
+              ? "If you can open the folder in File Explorer, its address bar shows it as \\\\server\\share: the part after the first two backslashes is the server, the next part is the share. You can also paste that whole address here:"
+              : "Your server's administrator or host gives you its address, often in a welcome email or the hosting control panel. Paste a full address like user@server:22 here to fill everything in:"}
+          </p>
+          <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />
+          {smb ? smbWhere : sftpWhere}
+        </>
+      )}
+      {step === "signin" && (
+        <>
+          <h3 className="text-[13px] font-semibold text-fg-1">How do you sign in?</h3>
+          <p className="text-[12px] text-fg-2">
+            {smb
+              ? "Shares on your own network often accept your Windows account. A NAS usually needs an account created on the NAS itself."
+              : "Use the account on the server, which may differ from your email or your hosting account login. If you don't know your password or were given a key file instead, ask whoever runs the server."}
+          </p>
+          {smb ? smbSignin : sftpSignin}
+        </>
+      )}
+      {step === "finish" && (
+        <>
+          <h3 className="text-[13px] font-semibold text-fg-1">Check and save</h3>
+          <p className="text-[12px] text-fg-2">
+            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : `${f.username}@${f.host}${f.port !== "22" ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
+          </p>
+          {smb ? smbFinish : sftpFinish}
+        </>
+      )}
+      {problem && step !== "goal" && <div className="text-[11.5px] text-fg-3">{problem}</div>}
+    </>
+  );
+
   return (
     <DialogFrame
-      title={d.initial ? `Edit ${d.initial.name}` : smb ? "New SMB connection" : "New SFTP connection"}
+      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : "New SFTP connection"}
       onClose={close}
       width={showHelp ? 860 : 520}
     >
@@ -281,145 +465,115 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
           className="min-w-0 flex-1 space-y-2.5"
           onSubmit={(e) => {
             e.preventDefault();
+            if (guidedOn && step !== "finish") {
+              if (!problem) setStep(STEPS[stepIndex + 1]!);
+              return;
+            }
             if (ready && !busy) save(true);
           }}
         >
           {!d.initial && (
-            <div role="radiogroup" aria-label="Connection type" className="flex rounded-[3px] border border-line-strong p-0.5">
+            <div className="flex items-center justify-end gap-1 text-[11.5px]" role="radiogroup" aria-label="Setup mode">
               {(
                 [
-                  ["sftp", "SFTP", "Linux servers, web hosts, NAS with SSH"],
-                  ["smb", "SMB", "Windows shares and NAS"],
+                  ["guided", "Guided"],
+                  ["quick", "Quick"],
                 ] as const
-              ).map(([p, label, sub]) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="radio"
-                  aria-checked={f.protocol === p}
-                  className={`flex-1 rounded-[2px] px-2 py-1 text-left ${f.protocol === p ? "bg-accent-soft text-fg-1" : "text-fg-2 hover:bg-bg-3"}`}
-                  onClick={() => setProtocol(p)}
-                >
-                  <span className="block text-[12.5px] font-medium">{label}</span>
-                  <span className="block text-[11px] text-fg-3">{sub}</span>
+              ).map(([m, label]) => (
+                <button key={m} type="button" role="radio" aria-checked={mode === m} className={`rounded-[2px] px-2 py-0.5 ${mode === m ? "bg-accent-soft text-fg-1" : "text-fg-3 hover:bg-bg-3"}`} onClick={() => changeMode(m)}>
+                  {label}
                 </button>
               ))}
             </div>
           )}
-          {!d.initial && (
-            <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
-              <input
-                id="c-quick"
-                className={`${input} font-mono`}
-                placeholder={smb ? "\\\\server\\share" : "user@server:22  or  \\\\server\\share"}
-                value={quick}
-                spellCheck={false}
-                onChange={(e) => applyQuick(e.target.value)}
-              />
-            </Field>
-          )}
-          {smb ? smbForm : (
-          <>
-          <div className="grid grid-cols-[1fr_88px] gap-2">
-            <Field label="Server address" help={FIELD_HELP.host} htmlFor="c-host">
-              <input id="c-host" ref={hostRef} className={input} placeholder="files.example.com" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
-            </Field>
-            <Field label="Port" help={FIELD_HELP.port} htmlFor="c-port">
-              <input id="c-port" className={input} inputMode="numeric" aria-invalid={!!portError} value={f.port} onChange={(e) => set("port", e.target.value)} />
-            </Field>
-          </div>
-          <Field label="User name" help={FIELD_HELP.username} htmlFor="c-user">
-            <input id="c-user" className={input} spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
-          </Field>
-          <fieldset>
-            <div className="mb-0.5 flex items-center gap-1">
-              <legend className="text-fg-2">Sign in with</legend>
-              <Tip label={FIELD_HELP.auth} side="right">
-                <button type="button" aria-label="About signing in" className="text-fg-3 hover:text-fg-1">
-                  <Info size={11} />
-                </button>
-              </Tip>
-            </div>
-            <div className="flex gap-4">
-              {(["password", "private_key", "agent"] as const).map((a) => (
-                <label key={a} className="flex cursor-pointer items-center gap-1.5 text-fg-1">
-                  <input type="radio" name="c-auth" className="accent-[var(--accent)]" checked={f.auth === a} onChange={() => set("auth", a)} />
-                  {a === "password" ? "Password" : a === "private_key" ? "Private key file" : "SSH agent"}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {f.auth === "private_key" && (
-            <Field label="Private key file" help={FIELD_HELP.keyPath} htmlFor="c-key">
-              <input id="c-key" className={`${input} font-mono`} placeholder="C:\Users\you\.ssh\id_ed25519" spellCheck={false} value={f.keyPath} onChange={(e) => set("keyPath", e.target.value)} />
-            </Field>
-          )}
-          {f.auth === "agent" ? (
-            <p className="text-[11.5px] text-fg-3">
-              The SSH agent signs in with the keys loaded in it (Windows' OpenSSH Authentication Agent, or Pageant). NEXUS stores no key or password for this connection.
-            </p>
-          ) : (
+          {guidedOn ? guided : (
             <>
-          <Field label={f.auth === "password" ? "Password" : "Key passphrase (if any)"} help={f.auth === "password" ? FIELD_HELP.password : FIELD_HELP.passphrase} htmlFor="c-secret">
-            <input
-              id="c-secret"
-              type="password"
-              className={input}
-              autoComplete="new-password"
-              placeholder={savedSecretNote ?? (f.auth === "password" ? "Asked when you connect if left empty" : "")}
-              value={secret}
-              onChange={(e) => {
-                setSecret(e.target.value);
-                setReport(null);
-              }}
-            />
-          </Field>
-          <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
-            <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
-            <span>
-              Remember the {secretLabel.toLowerCase()} in Windows Credential Manager
-              <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
-            </span>
-          </label>
+              {!d.initial && (
+                <div role="radiogroup" aria-label="Connection type" className="flex rounded-[3px] border border-line-strong p-0.5">
+                  {(
+                    [
+                      ["sftp", "SFTP", "Linux servers, web hosts, NAS with SSH"],
+                      ["smb", "SMB", "Windows shares and NAS"],
+                    ] as const
+                  ).map(([p, label, sub]) => (
+                    <button
+                      key={p}
+                      type="button"
+                      role="radio"
+                      aria-checked={f.protocol === p}
+                      className={`flex-1 rounded-[2px] px-2 py-1 text-left ${f.protocol === p ? "bg-accent-soft text-fg-1" : "text-fg-2 hover:bg-bg-3"}`}
+                      onClick={() => setProtocol(p)}
+                    >
+                      <span className="block text-[12.5px] font-medium">{label}</span>
+                      <span className="block text-[11px] text-fg-3">{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!d.initial && (
+                <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
+                  <input
+                    id="c-quick"
+                    className={`${input} font-mono`}
+                    placeholder={smb ? "\\\\server\\share" : "user@server:22  or  \\\\server\\share"}
+                    value={quick}
+                    spellCheck={false}
+                    onChange={(e) => applyQuick(e.target.value)}
+                  />
+                </Field>
+              )}
+              {smb ? (
+                <>
+                  {smbWhere}
+                  {smbSignin}
+                  {smbFinish}
+                </>
+              ) : (
+                <>
+                  {sftpWhere}
+                  {sftpSignin}
+                  {sftpFinish}
+                </>
+              )}
             </>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="Name" help={FIELD_HELP.name} htmlFor="c-name">
-              <input id="c-name" className={input} placeholder={f.username && f.host ? `${f.username}@${f.host}` : "My server"} value={f.name} onChange={(e) => set("name", e.target.value)} />
-            </Field>
-            <Field label="Start folder" help={FIELD_HELP.startPath} htmlFor="c-start">
-              <input id="c-start" className={`${input} font-mono`} placeholder="Home folder" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
-            </Field>
-          </div>
-          </>
-          )}
 
-          {portError && f.port !== "" && <div className="text-[11.5px] text-danger">{portError}</div>}
-          {error && <ErrorBox error={error} />}
-          {busy === "test" && (
-            <div className="flex items-center gap-1.5 text-fg-2" role="status">
-              <Loader2 size={13} className="animate-spin" aria-hidden /> Testing — this can take up to 20 seconds if the server doesn't answer…
-            </div>
-          )}
-          {report && busy !== "test" && <TestResult report={report} onTrust={trustFromTest} />}
+          {(!guidedOn || step === "finish") && statusLine}
 
           <div className="flex items-center gap-2 pt-1">
             <button type="button" className={`${btn.secondary} flex items-center gap-1`} onClick={() => setShowHelp((v) => !v)} aria-expanded={showHelp}>
               <CircleHelp size={12} aria-hidden /> {showHelp ? "Hide help" : "Help"}
             </button>
-            <button type="button" className={btn.secondary} disabled={!ready || !!busy} onClick={test}>
-              Test connection
-            </button>
+            {(!guidedOn || step === "finish") && (
+              <button type="button" className={btn.secondary} disabled={!ready || !!busy} onClick={test}>
+                Test connection
+              </button>
+            )}
             <div className="flex-1" />
-            <button type="button" className={btn.secondary} onClick={close}>
-              Cancel
-            </button>
-            <button type="button" className={btn.secondary} disabled={!ready || !!busy} onClick={() => save(false)}>
-              Save
-            </button>
-            <button type="submit" className={btn.primary} disabled={!ready || !!busy}>
-              Save and connect
-            </button>
+            {guidedOn && stepIndex > 0 && (
+              <button type="button" className={btn.secondary} onClick={() => setStep(STEPS[stepIndex - 1]!)}>
+                Back
+              </button>
+            )}
+            {(!guidedOn || stepIndex === 0) && (
+              <button type="button" className={btn.secondary} onClick={close}>
+                Cancel
+              </button>
+            )}
+            {guidedOn && step !== "finish" ? (
+              <button type="submit" className={btn.primary} disabled={!!problem} title={problem ?? undefined}>
+                Next
+              </button>
+            ) : (
+              <>
+                <button type="button" className={btn.secondary} disabled={!ready || !!busy} onClick={() => save(false)}>
+                  Save
+                </button>
+                <button type="submit" className={btn.primary} disabled={!ready || !!busy}>
+                  Save and connect
+                </button>
+              </>
+            )}
           </div>
         </form>
         {showHelp && (

@@ -109,6 +109,7 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Saved connections in SQLite (no secrets) | ✅ | Integration-tested. |
 | Sidebar "Remote & cloud": list, status dot, connect on click, context menu (connect/disconnect/edit/forget key/delete) | ✅ | Verified on screen (connect, disconnect). Edit/delete not clicked on screen. |
 | Connection dialog: Quick connect parser, field tooltips, help panel | ✅ | Verified on screen; parser unit-tested. |
+| Guided Connect: “What are you trying to connect?” (NAS/network folder, remote server, hosting account, OneDrive, Google Drive, Dropbox, S3-compatible, something else) picks SMB or SFTP, or explains honestly that NEXUS can't connect to it directly yet (with the desktop-app alternative where one exists); then Where → Sign in → Check and save, each step validated with a plain-language reason (e.g. `sftp://` in the address). Guided/Quick switch keeps everything typed; the last choice is remembered | 🟡 | Step logic unit-tested (`guided.test.ts`). Not yet seen on screen. |
 | Test connection with step diagnostics | ✅ | Verified on screen; integration-tested (incl. unreachable port, wrong password). |
 | Host-key verification: confirm unknown, refuse changed, explicit forget | ✅ | Verified on screen and integration-tested. Fingerprint must match the one shown. |
 | Password sign-in, password prompt, "wrong password" retry | 🟡 | Integration-tested. The prompt dialog was not exercised on screen (automation can't type into password fields). |
