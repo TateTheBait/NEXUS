@@ -170,7 +170,7 @@ pub fn local_capabilities(fs_name: Option<&str>, read_only: bool, recycle_bin: b
             Capability::ResumableTransfers => Support::managed("A copy that fails part-way keeps what it wrote; Retry continues from there after checking the end of it against the source."),
             Capability::Search | Capability::RecursiveScan => Support::planned("Arrives with the storage analyzer milestone."),
             Capability::FilePreview => Support::managed("Text, code, JSON, Markdown (as text) and images. PDF and media previews are not implemented yet."),
-            Capability::FileWatching => Support::planned("Live folder refresh is not implemented yet; NEXUS refreshes after its own operations."),
+            Capability::FileWatching => Support::Native,
             Capability::Checksums => Support::planned("NEXUS will compute checksums by reading file contents."),
             Capability::MetadataModification => Support::planned("Editing timestamps and attributes is not implemented yet."),
             Capability::VersionHistory => Support::unsupported("Local drives don't keep file versions that NEXUS can read."),

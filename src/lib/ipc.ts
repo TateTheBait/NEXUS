@@ -89,6 +89,8 @@ export const api = {
   savedSearches: () => call<SavedSearch[]>("saved_searches_list"),
   savedSearchAdd: (search: Omit<SavedSearch, "id">) => call<SavedSearch>("saved_search_add", { search }),
   savedSearchDelete: (id: number) => call<void>("saved_search_delete", { id }),
+  watchStart: (providerId: string, path: string) => call<{ id: number; mode: "notify" | "poll" | "none" }>("watch_start", { providerId, path }),
+  watchStop: (id: number) => call<void>("watch_stop", { id }),
   compareStart: (leftProvider: string, leftPath: string, rightProvider: string, rightPath: string, options: { content: boolean }) =>
     call<number>("compare_start", { leftProvider, leftPath, rightProvider, rightPath, options }),
   compareUpdate: (id: number, from: number) => call<CompareUpdate>("compare_update", { id, from }),

@@ -192,7 +192,7 @@ pub fn capabilities() -> CapabilitySet {
         Capability::Upload | Capability::Download => Support::managed("Copy or move between this server and other storage through the transfer queue."),
         Capability::AtomicOperations => Support::managed("Replacing an existing file is atomic only if the server supports the posix-rename@openssh.com extension."),
         Capability::ServerSideCopy => Support::unsupported("SFTP version 3 has no copy command, so copies within the server pass through this PC."),
-        Capability::FileWatching => Support::unsupported("SFTP cannot notify NEXUS about changes. Refresh with F5."),
+        Capability::FileWatching => Support::managed("SFTP has no change notifications, so NEXUS re-reads an open folder every 5 seconds and refreshes it when something changed."),
         Capability::VersionHistory => Support::unsupported("SFTP has no file versions."),
         Capability::ReadFile | Capability::FilePreview => Support::managed("Previews read up to 256 KB of text, or an image of up to 20 MB, from the server."),
         Capability::WriteFile => Support::planned("Editing server files in place is not implemented yet."),

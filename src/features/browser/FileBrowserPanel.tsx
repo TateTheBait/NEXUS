@@ -17,6 +17,7 @@ import { qk, useArchives, useCapabilities, useConnections, useListing } from "..
 import { addBookmarkCurrent, buildMenu } from "./menu";
 import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane } from "./actions";
 import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
+import { useFolderWatch } from "./useFolderWatch";
 import { useUi } from "../../stores/ui";
 import { FileList } from "./FileList";
 import { PathBar } from "./PathBar";
@@ -43,6 +44,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   const [opening, setOpening] = useState(false);
   const listing = useListing(providerId, path);
   const caps = useCapabilities(providerId, path);
+  const watching = useFolderWatch(providerId, path, listing.isSuccess);
   const clipboard = useUi((s) => s.clipboard);
   const [bgDrop, setBgDrop] = useState(false);
   const [pathFocus, setPathFocus] = useState(0);
@@ -209,7 +211,16 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         <IconButton label="Up one level (Backspace)" disabled={!parent} onClick={up}>
           <ArrowUp size={14} />
         </IconButton>
-        <IconButton label="Refresh (F5)" onClick={refresh}>
+        <IconButton
+          label={
+            watching === "notify"
+              ? "Refresh (F5). This folder refreshes by itself when it changes."
+              : watching === "poll"
+                ? "Refresh (F5). This folder is checked for changes every 5 seconds."
+                : "Refresh (F5)"
+          }
+          onClick={refresh}
+        >
           <RefreshCw size={13} className={listing.isFetching ? "animate-spin" : ""} />
         </IconButton>
         <div className="mx-1 flex min-w-0 flex-1">

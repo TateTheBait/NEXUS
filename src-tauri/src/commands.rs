@@ -724,6 +724,27 @@ pub fn checksum_cancel(jobs: State<'_, Arc<crate::checksum::Checksums>>, token: 
     jobs.cancel(&token);
 }
 
+// ---- Folder monitoring -------------------------------------------------------
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchStarted {
+    id: u64,
+    mode: crate::watch::WatchMode,
+}
+
+#[tauri::command]
+pub async fn watch_start(transfers: State<'_, crate::transfer::TransferManager>, watch: State<'_, Arc<crate::watch::WatchManager>>, provider_id: String, path: String) -> NexusResult<WatchStarted> {
+    let fs = transfers.vfs(&provider_id)?;
+    let w = watch.inner().clone();
+    off_main(move || w.start(&provider_id, fs, &path).map(|(id, mode)| WatchStarted { id, mode })).await
+}
+
+#[tauri::command]
+pub fn watch_stop(watch: State<'_, Arc<crate::watch::WatchManager>>, id: u64) {
+    watch.stop(id)
+}
+
 // ---- Folder comparison -------------------------------------------------------
 
 type CompareState<'a> = State<'a, Arc<crate::compare::CompareManager>>;

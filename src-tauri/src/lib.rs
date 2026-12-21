@@ -12,6 +12,7 @@ pub mod preview;
 pub mod shell_icon;
 pub mod search;
 pub mod compare;
+pub mod watch;
 pub mod media;
 pub mod edit;
 pub mod office;
@@ -141,6 +142,11 @@ pub fn run() {
             app.manage(Arc::new(analyzer::Analyzer::new(progress)));
             app.manage(Arc::new(search::SearchManager::new()));
             app.manage(Arc::new(compare::CompareManager::new()));
+            // Folder monitoring: a pane's folder changed (by NEXUS or anything else).
+            let watch_app = app.handle().clone();
+            app.manage(Arc::new(watch::WatchManager::new(Arc::new(move |id| {
+                let _ = watch_app.emit("folder://changed", id);
+            }))));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -150,6 +156,8 @@ pub fn run() {
             commands::preview_file,
             commands::system_icon,
             commands::read_image,
+            commands::watch_start,
+            commands::watch_stop,
             commands::compare_start,
             commands::compare_update,
             commands::compare_cancel,
