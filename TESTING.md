@@ -66,7 +66,7 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 
 ## Manual verification log — windows, title bar, archives (2026-12-20)
 - Top bar shows the logo, NEXUS, and minimize / maximize / close; the system title bar is gone. ✅
-- `+` opened a new tab at C:\Users\maver. ✅
+- `+` opened a new tab at the user folder (C:\Users\<name>). ✅
 - "Move tab to a new window" opened a window showing only that tab and removed it from the main window;
   "Back to main window" closed it and the tab reappeared in the main window. ✅
 - Not checked: dragging a tab out of / back into the main window with a real mouse.
@@ -78,7 +78,7 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 ## Manual verification log — compress, analyzer (2026-12-20)
 - Right-click a folder → Compress to ZIP… → default name accepted → `zipdemo.zip` appeared; Transfers shows
   Completed, 3 / 3 files, 3 size-verified; toast "Created zipdemo.zip". ✅
-- Analyzer on C:\Users\maver: 181 GB, 926,719 files. Treemap and size list rendered; File types table
+- Analyzer on the user folder (C:\Users\<name>): 181 GB, 926,719 files. Treemap and size list rendered; File types table
   (Other, Programs and data, Archives, Code, Images…) with counts, sizes and shares. ✅
 - Largest files and Duplicates: see FEATURE_STATUS.md for their latest on-screen state.
 
