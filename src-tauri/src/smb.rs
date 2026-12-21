@@ -69,7 +69,7 @@ pub fn validate(p: &ConnectionProfile) -> NexusResult<()> {
         AuthMethod::Windows => {}
         AuthMethod::Password if p.username.trim().is_empty() => return bad("Enter the user name for this server."),
         AuthMethod::Password => {}
-        AuthMethod::PrivateKey => return bad("SMB shares can't use SSH keys. Choose your Windows account or a user name and password."),
+        AuthMethod::PrivateKey | AuthMethod::Agent => return bad("SMB shares can't use SSH keys. Choose your Windows account or a user name and password."),
     }
     Ok(())
 }
@@ -248,7 +248,7 @@ pub fn open(p: &ConnectionProfile, secret: Option<&str>, mut steps: Option<&mut 
                 }
             }
         }
-        AuthMethod::PrivateKey => return Err(SmbOpenError::Failed(validate(p).err().unwrap_or_else(|| NexusError::new(ErrorKind::Unsupported, "Unsupported sign-in method.")))),
+        AuthMethod::PrivateKey | AuthMethod::Agent => return Err(SmbOpenError::Failed(validate(p).err().unwrap_or_else(|| NexusError::new(ErrorKind::Unsupported, "Unsupported sign-in method.")))),
     };
 
     // 3. Open the share / start folder.

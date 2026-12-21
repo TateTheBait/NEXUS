@@ -8,6 +8,7 @@
 //! - A changed host key is refused outright.
 //! - Secrets are never included in errors, steps or logs.
 
+use super::agent;
 use crate::db::{AuthMethod, ConnectionProfile, KnownHost};
 use crate::error::{ErrorKind, NexusError};
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
@@ -188,6 +189,8 @@ fn auth_failed(p: &ConnectionProfile, methods: &[MethodKind]) -> NexusError {
         AuthMethod::Password => "Check the user name and password. Passwords are case-sensitive.".to_string(),
         AuthMethod::PrivateKey => "Check the user name, and that this key's public half is in ~/.ssh/authorized_keys on the server.".to_string(),
         AuthMethod::Windows => "SFTP can't use your Windows sign-in.".to_string(),
+        AuthMethod::Agent if !methods.contains(&MethodKind::PublicKey) => "This server does not accept key authentication.".to_string(),
+        AuthMethod::Agent => "None of the keys in the SSH agent is accepted for this user. Check the user name, and that the key's public half is in ~/.ssh/authorized_keys on the server.".to_string(),
     };
     NexusError::new(ErrorKind::AuthenticationFailed, format!("The server rejected the login for \"{}\".", p.username))
         .with_detail(format!("Server accepts: {}", if offered.is_empty() { "(none listed)".into() } else { offered.join(", ") }))
@@ -259,10 +262,41 @@ pub async fn open(profile: &ConnectionProfile, secret: Option<&str>, known: Vec<
                     .into());
             }
         }
+    } else if p.auth == AuthMethod::Agent {
+        None
     } else {
         if secret.is_none() {
             return Err(OpenError::NeedsSecret { what: "password", rejected: false });
         }
+        None
+    };
+    // Reach the agent before the network too, so "agent not running" is reported plainly.
+    let mut agent = if p.auth == AuthMethod::Agent {
+        match agent::connect().await {
+            Ok((mut a, fallback)) => match a.request_identities().await {
+                Ok(ids) if !ids.is_empty() => {
+                    st.record("SSH agent", true, format!("{} key{} available", ids.len(), if ids.len() == 1 { "" } else { "s" }));
+                    Some((a, ids))
+                }
+                Ok(_) => {
+                    st.record("SSH agent", false, "The agent has no keys");
+                    return Err(agent::no_keys().into());
+                }
+                Err(e) => {
+                    let detail = match fallback {
+                        Some(why) => format!("{why}; Pageant: not running ({e})"),
+                        None => e.to_string(),
+                    };
+                    st.record("SSH agent", false, detail.clone());
+                    return Err(agent::unreachable(Some(detail)).into());
+                }
+            },
+            Err(e) => {
+                st.record("SSH agent", false, e.detail.clone().unwrap_or_else(|| e.message.clone()));
+                return Err(e.into());
+            }
+        }
+    } else {
         None
     };
 
@@ -305,6 +339,22 @@ pub async fn open(profile: &ConnectionProfile, secret: Option<&str>, known: Vec<
 
     // Authenticate.
     let auth = async {
+        if let Some((client, ids)) = agent.as_mut() {
+            // Offer each key the agent holds until one is accepted (as OpenSSH does).
+            let hash = handle.best_supported_rsa_hash().await?.flatten();
+            let mut last = None;
+            for id in ids.iter() {
+                let key = id.public_key().into_owned();
+                match handle.authenticate_publickey_with(&p.username, key, hash, client).await {
+                    Ok(AuthResult::Success) => return Ok((AuthResult::Success, None)),
+                    Ok(r) => last = Some(r),
+                    // The agent declined to sign (e.g. a confirm-required key was refused); try the next.
+                    Err(_) => continue,
+                }
+            }
+            let r = last.unwrap_or(AuthResult::Failure { remaining_methods: russh::MethodSet::empty(), partial_success: false });
+            return Ok((r, None));
+        }
         match &key {
             Some(k) => {
                 let hash = handle.best_supported_rsa_hash().await?.flatten();

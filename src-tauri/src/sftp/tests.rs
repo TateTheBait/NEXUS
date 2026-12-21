@@ -324,3 +324,64 @@ async fn resumes_partial_uploads_and_downloads() {
     assert_eq!(fs::read(down.join("big.bin")).unwrap(), big, "download continued correctly");
     assert!(!std::path::Path::new(&part).exists());
 }
+
+/// An SSH agent on a private named pipe, as the Windows OpenSSH agent would be.
+#[cfg(windows)]
+fn start_agent(pipe: &str) {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let first = ServerOptions::new().first_pipe_instance(true).create(pipe).unwrap();
+    let listener = futures::stream::unfold((first, pipe.to_string()), |(srv, name)| async move {
+        srv.connect().await.ok()?;
+        let next = ServerOptions::new().create(&name).ok()?;
+        Some((Ok::<_, std::io::Error>(srv), (next, name)))
+    });
+    tokio::spawn(russh::keys::agent::server::serve(Box::pin(listener), ()));
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn signs_in_with_keys_from_an_ssh_agent() {
+    use russh::keys::agent::client::AgentClient;
+    use russh::keys::{Algorithm, PrivateKey};
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server::start(dir.path().to_path_buf(), USER, PASS, Some(key.public_key().clone()), 0).await.unwrap();
+    let store = Arc::new(Store::in_memory());
+    let mgr = SftpManager::new(store, Arc::new(ProviderRegistry::default()));
+    let mut p = profile(server.port);
+    p.auth = AuthMethod::Agent;
+    p.key_path = Some("ignored".into());
+    p.remember_secret = true;
+    let saved = mgr.save(p, Some("never stored".into())).unwrap();
+    assert_eq!((saved.key_path.as_deref(), saved.remember_secret), (None, false), "agent connections keep no key path or secret");
+
+    // No agent at all.
+    agent::set_pipe_for_tests(Some(format!(r"\\.\pipe\nexus-no-agent-{}", std::process::id())));
+    let e = mgr.connect(saved.id, None, false).await.unwrap_err();
+    assert!(e.message.contains("couldn't reach an SSH agent"), "{e:?}");
+
+    // An agent with no keys, then with a key the server doesn't know.
+    let pipe = format!(r"\\.\pipe\nexus-test-agent-{}", std::process::id());
+    start_agent(&pipe);
+    agent::set_pipe_for_tests(Some(pipe.clone()));
+    let e = mgr.connect(saved.id, None, false).await.unwrap_err();
+    assert!(e.message.contains("holds no keys"), "{e:?}");
+    let mut client = AgentClient::connect_named_pipe(&pipe).await.unwrap();
+    client.add_identity(&other, &[]).await.unwrap();
+    // The host key is confirmed first, as for any new server.
+    match mgr.connect(saved.id, None, false).await.unwrap() {
+        ConnectOutcome::HostKeyUnknown { key } => mgr.trust_host_key(&key.host, key.port, &key.fingerprint).unwrap(),
+        other => panic!("expected the host key question, got {other:?}"),
+    }
+    let e = mgr.connect(saved.id, None, false).await.unwrap_err();
+    assert!(e.hint.as_deref().unwrap_or("").contains("None of the keys in the SSH agent"), "{e:?}");
+
+    // With the right key added, the agent signs and the session opens.
+    client.add_identity(&key, &[]).await.unwrap();
+    match mgr.connect(saved.id, None, false).await.unwrap() {
+        ConnectOutcome::Connected { home, .. } => assert_eq!(home, "/"),
+        other => panic!("expected to connect, got {other:?}"),
+    }
+    agent::set_pipe_for_tests(None);
+}

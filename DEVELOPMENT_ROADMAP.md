@@ -32,7 +32,7 @@ Explorer); F6 moves the selection to the other pane and Shift+F6 copies it.
 
 ## Next
 - Phase 4 remainder: verify password prompt and Credential Manager by hand; test against a real
-  OpenSSH server / NAS; SSH agent; SMB against a NAS or second PC.
+  OpenSSH server / NAS; SMB against a NAS or second PC.
 - Real-mouse check of drag-and-drop (local and across providers).
 - Phase 7 remainder: AES ZIP and encrypted 7z (needs the aes/cbc/pbkdf2 crates); multi-part RAR.
 - Real-mouse check of tab drag-out / drag-back between windows.

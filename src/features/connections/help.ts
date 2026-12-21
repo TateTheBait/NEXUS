@@ -7,7 +7,7 @@ export const FIELD_HELP = {
   host: "The server's name or IP address, for example files.example.com or 192.168.1.20. Do not include sftp:// or a folder.",
   port: "SFTP uses the SSH port. That is 22 unless the server's administrator changed it.",
   username: "The account you sign in to the server with. On most servers this is case-sensitive.",
-  auth: "A password, or an SSH private key file. Keys are more secure, and some servers accept only keys.",
+  auth: "A password, an SSH private key file, or the keys already loaded in your SSH agent (Windows' OpenSSH agent or Pageant). Keys are more secure, and some servers accept only keys.",
   password: "Your account password. NEXUS keeps it only in memory unless you choose to save it in Windows Credential Manager.",
   keyPath: "The private half of your SSH key, in OpenSSH format, for example C:\\Users\\you\\.ssh\\id_ed25519. The matching .pub file must be listed in ~/.ssh/authorized_keys on the server.",
   passphrase: "Only if the key file is protected with a passphrase. Leave empty otherwise.",
@@ -64,6 +64,14 @@ export const HELP_SECTIONS: { title: string; body: string[] }[] = [
       "Create a key on this PC with `ssh-keygen -t ed25519` (the OpenSSH client is included with Windows 10 and later). It saves the private key in C:\\Users\\you\\.ssh\\id_ed25519.",
       "Add the contents of the matching id_ed25519.pub file to ~/.ssh/authorized_keys on the server.",
       "PuTTY .ppk keys must first be exported to OpenSSH format (in PuTTYgen: Conversions → Export OpenSSH key).",
+    ],
+  },
+  {
+    title: "Signing in with the SSH agent",
+    body: [
+      "With \"SSH agent\", the agent signs in for NEXUS: the key never leaves it, and NEXUS stores nothing.",
+      "Windows includes one: in Services, set \"OpenSSH Authentication Agent\" to Automatic and start it, then add your key once with `ssh-add C:\\Users\\you\\.ssh\\id_ed25519`.",
+      "Pageant (from PuTTY) also works when the Windows agent isn't running.",
     ],
   },
   {

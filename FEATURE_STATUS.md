@@ -118,4 +118,6 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Upload / download / server-to-server copy and move through the transfer queue | ✅ | Upload (47.7 MB) and folder download verified on screen, bytes identical, no temp files left. Moves integration-tested. |
 | Cut/paste and drag-and-drop across providers | 🟡 | Implemented; not verified on screen. |
 | "Not connected" screen with Connect button | ✅ | Verified on screen. |
-| SSH agent, two-factor, host certificates, resume, previews, permissions | ⬜ | |
+| Sign in with the SSH agent: keys loaded in Windows' OpenSSH Authentication Agent (named pipe) or Pageant; each key offered until one is accepted; no key path or secret stored; clear messages when no agent runs or it holds no keys | 🟡 | Integration-tested against an agent on a private named pipe and the SFTP test server (no agent, empty agent, wrong key, right key). Seen on screen: the option, and Test connection reporting that no agent runs on this PC (its service is disabled). Not yet signed in through the real Windows agent or Pageant. |
+| Resume interrupted uploads and downloads | ✅ | See Phase 3 "Resumable transfers". |
+| Two-factor prompts, host certificates, permissions | ⬜ | |

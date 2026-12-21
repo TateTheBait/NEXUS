@@ -568,6 +568,8 @@ pub enum AuthMethod {
     PrivateKey,
     /// SMB: the current Windows sign-in (no stored secret).
     Windows,
+    /// SFTP: keys held by the running SSH agent (Windows OpenSSH agent or Pageant); nothing stored.
+    Agent,
 }
 
 impl AuthMethod {
@@ -576,12 +578,14 @@ impl AuthMethod {
             AuthMethod::Password => "password",
             AuthMethod::PrivateKey => "private_key",
             AuthMethod::Windows => "windows",
+            AuthMethod::Agent => "agent",
         }
     }
     fn parse(s: &str) -> Self {
         match s {
             "private_key" => AuthMethod::PrivateKey,
             "windows" => AuthMethod::Windows,
+            "agent" => AuthMethod::Agent,
             _ => AuthMethod::Password,
         }
     }

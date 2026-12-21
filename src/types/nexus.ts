@@ -203,7 +203,7 @@ export interface Bookmark {
 
 // ---- Connections (SFTP) ----
 
-export type AuthMethod = "password" | "private_key" | "windows";
+export type AuthMethod = "password" | "private_key" | "windows" | "agent";
 export type Protocol = "sftp" | "smb";
 
 /** A saved connection. Never contains a password or passphrase. */

@@ -2,6 +2,7 @@
 //! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
 //! or `smb:<id>` providers. SMB specifics live in `crate::smb`.
 
+pub mod agent;
 pub mod provider;
 pub mod session;
 #[cfg(any(test, feature = "dev-sftp-server"))]
@@ -99,7 +100,7 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
         _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP and SMB connections are available so far.").op("save_connection")),
     }
     if p.auth == AuthMethod::Windows {
-        return bad("SFTP can't use your Windows sign-in. Choose a password or a private key.");
+        return bad("SFTP can't use your Windows sign-in. Choose a password, a private key or the SSH agent.");
     }
     let host = p.host.trim();
     if host.is_empty() {
@@ -179,6 +180,11 @@ impl SftpManager {
             }
             p.start_path = p.start_path.filter(|s| !s.trim().is_empty()).map(|s| provider::normalize(&s)).transpose()?;
             p.key_path = p.key_path.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string());
+            if p.auth == AuthMethod::Agent {
+                // The agent holds the keys: there is no file or secret to keep.
+                p.key_path = None;
+                p.remember_secret = false;
+            }
         }
         validate_profile(&p)?;
         let saved = self.store.save_connection(&p)?;
@@ -248,6 +254,7 @@ impl SftpManager {
         }
         let from_vault = secret.is_none();
         let secret = match secret {
+            _ if profile.auth == AuthMethod::Agent => None,
             Some(s) => Some(s),
             None if profile.remember_secret => vault::load(&secret_target("sftp", id))?,
             None => None,

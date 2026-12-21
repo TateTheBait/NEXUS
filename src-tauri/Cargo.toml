@@ -68,6 +68,7 @@ dev-sftp-server = ["dep:rand"]
 lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz", "encoder"] }
 sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress", "util"] }
 tempfile = "3"
+futures = "0.3"
 rand = { version = "0.10", features = ["thread_rng"] }
 
 [[example]]

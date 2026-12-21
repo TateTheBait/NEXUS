@@ -17,7 +17,7 @@ SFTP runs over SSH; if `ssh user@server` works from a terminal, NEXUS can usuall
 | Server address | Host name or IP address only — no `sftp://`, user name or folder. |
 | Port | The SSH port; 22 unless the administrator changed it. |
 | User name | The account to sign in with; usually case-sensitive. |
-| Sign in with | Password, or a private key file (OpenSSH format, e.g. `C:\Users\you\.ssh\id_ed25519`). |
+| Sign in with | Password, a private key file (OpenSSH format, e.g. `C:\Users\you\.ssh\id_ed25519`), or SSH agent. |
 | Key passphrase | Only if the key file is protected. |
 | Remember … | Stores the password/passphrase in **Windows Credential Manager** (target `NEXUS:sftp:<id>`). It is never written to NEXUS's own database or logs. Unticked: asked each time you connect. |
 | Start folder | Server folder to open after connecting; empty = your home folder. |
@@ -25,6 +25,12 @@ SFTP runs over SSH; if `ssh user@server` works from a terminal, NEXUS can usuall
 **Signing in with a key.** Create one with `ssh-keygen -t ed25519` (the OpenSSH client ships with
 Windows 10 and later). Put the contents of the `.pub` file in `~/.ssh/authorized_keys` on the server.
 PuTTY `.ppk` keys must be exported to OpenSSH format first (PuTTYgen → Conversions → Export OpenSSH key).
+
+**Signing in with the SSH agent.** The agent signs in for NEXUS; the key stays in the agent and NEXUS
+stores no key path or secret. NEXUS uses Windows' built-in agent (named pipe
+`\\.\pipe\openssh-ssh-agent`) and falls back to Pageant. To use the Windows agent: in Services, set
+"OpenSSH Authentication Agent" to Automatic and start it, then add your key once with
+`ssh-add C:\Users\you\.ssh\id_ed25519`. NEXUS offers each key in the agent until the server accepts one.
 
 **Checking the server's identity.** On the first connection NEXUS shows the server's key fingerprint
 (`SHA256:…`, the same format `ssh-keygen -l` prints) and asks you to confirm it. Compare it with the
@@ -44,6 +50,8 @@ timing, so you can see where it stops:
 | server name could not be found | Typo in the host name; try the IP address. |
 | rejected the login | Wrong user/password, or the key isn't in `authorized_keys`. The technical details list the methods the server accepts. |
 | additional verification (one-time code) | Two-factor prompts are not supported yet. |
+| couldn't reach an SSH agent | The OpenSSH Authentication Agent service isn't running and Pageant isn't open. |
+| agent is running but holds no keys | Add your key with `ssh-add`. |
 | Signed in, but SFTP did not start | The account is limited to a shell, or SFTP is disabled on the server. |
 
 ## SMB (Windows shares and NAS)

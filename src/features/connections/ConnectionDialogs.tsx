@@ -135,7 +135,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const portError = !smb && (!/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535) ? "Enter a port from 1 to 65535." : null;
   const ready = smb
     ? f.host.trim() && f.startPath.trim() && (f.auth === "windows" || f.username.trim())
-    : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || (f.auth === "private_key" && f.keyPath.trim()));
+    : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.auth === "agent" || (f.auth === "private_key" && f.keyPath.trim()));
   const setProtocol = (p: Protocol) => {
     setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : "22", startPath: "" }));
     setReport(null);
@@ -153,7 +153,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     auth: f.auth,
     keyPath: !smb && f.auth === "private_key" ? f.keyPath.trim() || null : null,
     startPath: f.startPath.trim() || null,
-    rememberSecret: f.auth !== "windows" && f.rememberSecret,
+    rememberSecret: f.auth !== "windows" && f.auth !== "agent" && f.rememberSecret,
   });
 
   const applyQuick = (v: string) => {
@@ -341,10 +341,10 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               </Tip>
             </div>
             <div className="flex gap-4">
-              {(["password", "private_key"] as const).map((a) => (
+              {(["password", "private_key", "agent"] as const).map((a) => (
                 <label key={a} className="flex cursor-pointer items-center gap-1.5 text-fg-1">
                   <input type="radio" name="c-auth" className="accent-[var(--accent)]" checked={f.auth === a} onChange={() => set("auth", a)} />
-                  {a === "password" ? "Password" : "Private key file"}
+                  {a === "password" ? "Password" : a === "private_key" ? "Private key file" : "SSH agent"}
                 </label>
               ))}
             </div>
@@ -354,6 +354,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               <input id="c-key" className={`${input} font-mono`} placeholder="C:\Users\you\.ssh\id_ed25519" spellCheck={false} value={f.keyPath} onChange={(e) => set("keyPath", e.target.value)} />
             </Field>
           )}
+          {f.auth === "agent" ? (
+            <p className="text-[11.5px] text-fg-3">
+              The SSH agent signs in with the keys loaded in it (Windows' OpenSSH Authentication Agent, or Pageant). NEXUS stores no key or password for this connection.
+            </p>
+          ) : (
+            <>
           <Field label={f.auth === "password" ? "Password" : "Key passphrase (if any)"} help={f.auth === "password" ? FIELD_HELP.password : FIELD_HELP.passphrase} htmlFor="c-secret">
             <input
               id="c-secret"
@@ -375,6 +381,8 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
             </span>
           </label>
+            </>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Field label="Name" help={FIELD_HELP.name} htmlFor="c-name">
               <input id="c-name" className={input} placeholder={f.username && f.host ? `${f.username}@${f.host}` : "My server"} value={f.name} onChange={(e) => set("name", e.target.value)} />
