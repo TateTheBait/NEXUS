@@ -11,6 +11,7 @@ import { BrowserMenu } from "../browser/BrowserMenu";
 import { ItemButtons, ItemCtxContext, itemKeys, itemMenu, type AnalyzerItem, type ItemCtx } from "../items/itemActions";
 import { useCapabilities } from "../queries";
 import { openLocation, type SearchParams } from "../workspace/dock";
+import { openFile } from "../edit/openFile";
 
 const fmtCount = (n: number) => n.toLocaleString();
 const ROW = 40;
@@ -227,5 +228,5 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
 /** Double-click / Enter: a folder opens in the file pane; a file opens its folder with it selected. */
 function openHit(providerId: string, h: SearchHit) {
   if (h.isDir && !h.isLink) openLocation(providerId, h.path);
-  else api.openWithSystem(providerId, h.path).catch(() => openLocation(providerId, parentOf(h.path) ?? h.path));
+  else openFile(providerId, h.path, h.name);
 }

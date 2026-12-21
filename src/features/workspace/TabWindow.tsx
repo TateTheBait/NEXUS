@@ -1,3 +1,5 @@
+import { EditWithDialog } from "../edit/EditWithDialog";
+import { startEditSync } from "../../stores/edits";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
@@ -71,10 +73,13 @@ export function TabWindow({ initial }: { initial: TabPayload }) {
       },
       () => {},
     ).then((f) => (stop = f));
+    let stopEdits: (() => void) | undefined;
+    startEditSync().then((f) => (stopEdits = f));
     return () => {
       un.then((f) => f());
       unClose.then((f) => f());
       stop?.();
+      stopEdits?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -128,6 +133,7 @@ export function TabWindow({ initial }: { initial: TabPayload }) {
         <ErrorBoundary area="a dialog">
           <ConnectionDialogs />
           <DialogHost />
+          <EditWithDialog />
         </ErrorBoundary>
         <Toasts />
       </Tooltip.Provider>

@@ -1,3 +1,5 @@
+import { editFile, editorName, openFile } from "../edit/openFile";
+import { useEdits } from "../../stores/edits";
 import { ExternalLink, FolderOpen, Trash2 } from "lucide-react";
 import { createContext, useContext } from "react";
 import { api } from "../../lib/ipc";
@@ -70,7 +72,10 @@ export function itemMenu(c: ItemCtx, it: AnalyzerItem): MenuEntry[] {
           { label: "Analyze this folder in a new tab", onSelect: () => openAnalyzer(c.providerId, it.path), disabled: usesWindowsPaths(c.providerId) ? false : "Storage analysis works on this PC's drives and SMB shares." },
         ]
       : [
-          { label: "Open", onSelect: () => api.openWithSystem(c.providerId, it.path).catch((e) => toastError(e, "Couldn't open the file")) },
+          { label: "Open", onSelect: () => openFile(c.providerId, it.path, it.name) },
+          { label: `Edit${editorName() ? ` in ${editorName()}` : "…"}`, onSelect: () => editFile(c.providerId, it.path, it.name) },
+          { label: "Edit with…", onSelect: () => useEdits.getState().setEditWith({ providerId: c.providerId, path: it.path, name: it.name }) },
+          { label: "Open with…", onSelect: () => openFile(c.providerId, it.path, it.name, { kind: "choose" }) },
           { label: "Open containing folder in new tab", onSelect: () => openInNewTab(c, it) },
           { label: "Show in current file pane", onSelect: () => openLocation(c.providerId, folderOf(it)) },
         ]),

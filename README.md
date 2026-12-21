@@ -19,6 +19,9 @@ across local drives, network shares, remote servers, cloud storage and archives 
   Compress to ZIP with read-back verification
 - Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256); act on results directly
 - Search by name (words or wildcards) across folders on any provider
+- Edit files from any location in VS Code or another editor; files on servers are uploaded each time you save, never overwriting changes made on the server
+- Transfer history and named layouts kept across restarts
+- PDF, video and audio previews
 - File previews: text, code, JSON, images; grid view with thumbnails; Windows file and app icons
 - Properties panel showing what each location supports, and why; dark and light themes
 

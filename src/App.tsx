@@ -1,3 +1,6 @@
+import { EditWithDialog } from "./features/edit/EditWithDialog";
+import { notifyEditProblem } from "./features/edit/openFile";
+import { startEditSync } from "./stores/edits";
 import { LayoutsMenu } from "./features/workspace/LayoutsMenu";
 import { QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
@@ -119,9 +122,15 @@ export default function App() {
       if (cancelled) un();
       else stop = un;
     });
+    let stopEdits: (() => void) | undefined;
+    startEditSync(notifyEditProblem).then((un) => {
+      if (cancelled) un();
+      else stopEdits = un;
+    });
     return () => {
       cancelled = true;
       stop?.();
+      stopEdits?.();
     };
   }, []);
 
@@ -150,6 +159,7 @@ export default function App() {
         <ErrorBoundary area="a dialog">
           <ConnectionDialogs />
           <DialogHost />
+          <EditWithDialog />
           <ConflictDialog />
         </ErrorBoundary>
         <Toasts />

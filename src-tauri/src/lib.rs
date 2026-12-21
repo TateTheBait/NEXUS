@@ -10,6 +10,7 @@ pub mod preview;
 pub mod shell_icon;
 pub mod search;
 pub mod media;
+pub mod edit;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -82,7 +83,13 @@ pub fn run() {
                     sftp.vfs(id)
                 }
             });
+            let edit_resolver = resolver.clone();
             app.manage(transfer::TransferManager::new(emitter, 2, resolver));
+            let handle = app.handle().clone();
+            let edit_emit: edit::EditEmitter = Arc::new(move |s| {
+                let _ = handle.emit("edit://update", s);
+            });
+            app.manage(edit::EditManager::new(std::env::temp_dir().join("nexus-edit"), edit_emit, edit_resolver));
 
             let handle = app.handle().clone();
             let progress: analyzer::ProgressEmitter = Arc::new(move |p| {
@@ -138,6 +145,16 @@ pub fn run() {
             commands::transfer_clear_finished,
             commands::bookmarks_list,
             commands::transfer_history,
+            commands::editors_list,
+            commands::editor_add,
+            commands::editor_remove,
+            commands::editor_set_default,
+            commands::file_open,
+            commands::open_vscode_website,
+            commands::edit_sessions,
+            commands::edit_upload_now,
+            commands::edit_resolve,
+            commands::edit_close,
             commands::transfer_history_clear,
             commands::layouts_list,
             commands::layout_get,

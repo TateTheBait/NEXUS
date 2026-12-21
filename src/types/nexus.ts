@@ -412,3 +412,38 @@ export interface SavedLayout {
   name: string;
   updatedAt: number;
 }
+
+// ---- Opening files in other apps / remote editing ----
+
+export interface Editor {
+  id: string;
+  name: string;
+  path: string;
+  codeEditor: boolean;
+}
+
+export interface EditorList {
+  editors: Editor[];
+  defaultEditor: string | null;
+}
+
+export type OpenHow = { kind: "default" } | { kind: "editor"; id: string } | { kind: "choose" };
+
+export type EditStatus = "synced" | "uploading" | "conflict" | "error" | "unsent" | "read_only";
+
+export interface EditSession {
+  id: number;
+  providerId: string;
+  remotePath: string;
+  localPath: string;
+  status: EditStatus;
+  uploads: number;
+  lastUpload: number | null;
+  message: string | null;
+  pending: boolean;
+}
+
+export interface OpenResult {
+  mode: "direct" | "synced" | "read_only";
+  session: EditSession | null;
+}

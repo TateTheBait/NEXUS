@@ -4,6 +4,8 @@ import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
 import { isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
 import { addBrowserPane, openAnalyzer, openSearch } from "../workspace/dock";
+import { editFile, editorName, openFile } from "../edit/openFile";
+import { useEdits } from "../../stores/edits";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
 import { addBookmark, compressToZip, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer } from "./actions";
@@ -54,6 +56,13 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
   const plural = c.selected.length > 1 ? ` ${c.selected.length} items` : "";
   return [
     ...(single ? [{ label: isOpenableArchive(c.providerId, single) ? "Open archive" : "Open", shortcut: "Enter", onSelect: () => c.open(single) } as MenuEntry] : []),
+    ...(single && single.kind === "file"
+      ? ([
+          { label: `Edit${editorName() ? ` in ${editorName()}` : "…"}`, onSelect: () => editFile(c.providerId, single.path, single.name) },
+          { label: "Edit with…", onSelect: () => useEdits.getState().setEditWith({ providerId: c.providerId, path: single.path, name: single.name }) },
+          { label: "Open with…", onSelect: () => openFile(c.providerId, single.path, single.name, { kind: "choose" }) },
+        ] as MenuEntry[])
+      : []),
     ...(folder
       ? ([
           { label: "Open in new tab", onSelect: () => addBrowserPane({ providerId: c.providerId, path: folder.path }) },

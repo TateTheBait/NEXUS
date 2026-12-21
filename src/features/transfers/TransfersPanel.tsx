@@ -2,6 +2,8 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Copy, FileArchive, Loader2, Pause, Play, RotateCcw, ShieldCheck, X, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { TransferHistory } from "./TransferHistory";
+import { EditSessions } from "../edit/EditSessions";
+import { useEdits } from "../../stores/edits";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { api } from "../../lib/ipc";
@@ -136,8 +138,9 @@ export function TransfersPanel(_: IDockviewPanelProps) {
   const jobs = useMemo(() => Object.values(jobMap).sort((a, b) => b.id - a.id), [jobMap]);
   const anyFinished = jobs.some((j) => isFinished(j.status));
   const finishedCount = jobs.filter((j) => isFinished(j.status)).length;
-  const [tab, setTab] = useState<"now" | "history">("now");
-  const tabBtn = (t: "now" | "history", label: string) => (
+  const [tab, setTab] = useState<"now" | "history" | "editing">("now");
+  const editing = useEdits((s) => Object.keys(s.sessions).length);
+  const tabBtn = (t: "now" | "history" | "editing", label: string) => (
     <button
       type="button"
       role="tab"
@@ -153,8 +156,11 @@ export function TransfersPanel(_: IDockviewPanelProps) {
       <div role="tablist" className="flex h-7 shrink-0 items-center gap-3 border-b border-line bg-bg-2 px-3 text-[11px] text-fg-3">
         {tabBtn("now", "This session")}
         {tabBtn("history", "History")}
+        {tabBtn("editing", editing ? `Editing (${editing})` : "Editing")}
       </div>
-      {tab === "history" ? (
+      {tab === "editing" ? (
+        <EditSessions />
+      ) : tab === "history" ? (
         <TransferHistory refreshKey={finishedCount} />
       ) : (
       <>

@@ -10,6 +10,7 @@ import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
 import { connectionIdOf, isArchiveProvider, isAvailable, isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry, type NexusError } from "../../types/nexus";
 import { openAnalyzer, openSearch } from "../workspace/dock";
+import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
@@ -104,11 +105,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       }
       return;
     }
-    try {
-      await api.openWithSystem(providerId, e.path);
-    } catch (err) {
-      setNotice(err as NexusError);
-    }
+    await openFile(providerId, e.path, e.name);
   };
 
   const can = (c: Capability) => isAvailable(caps.data?.[c]);

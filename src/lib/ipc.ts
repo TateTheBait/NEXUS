@@ -2,6 +2,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  EditorList,
+  EditSession,
+  OpenHow,
+  OpenResult,
   HistoryEntry,
   SavedLayout,
   SearchKind,
@@ -61,6 +65,16 @@ export const api = {
   layoutGet: (name: string) => call<string>("layout_get", { name }),
   layoutSave: (name: string, data: string) => call<SavedLayout>("layout_save", { name, data }),
   layoutDelete: (name: string) => call<void>("layout_delete", { name }),
+  editorsList: () => call<EditorList>("editors_list"),
+  editorAdd: (name: string, path: string) => call<EditorList>("editor_add", { name, path }),
+  editorRemove: (id: string) => call<EditorList>("editor_remove", { id }),
+  editorSetDefault: (id: string | null) => call<void>("editor_set_default", { id }),
+  fileOpen: (providerId: string, path: string, how: OpenHow) => call<OpenResult>("file_open", { providerId, path, how }),
+  openVscodeWebsite: () => call<void>("open_vscode_website"),
+  editSessions: () => call<EditSession[]>("edit_sessions"),
+  editUploadNow: (id: number) => call<void>("edit_upload_now", { id }),
+  editResolve: (id: number, choice: "overwrite" | "use_server" | "keep_both") => call<void>("edit_resolve", { id, choice }),
+  editClose: (id: number) => call<void>("edit_close", { id }),
   searchStart: (providerId: string, path: string, options: { query: string; matchCase: boolean; kind: SearchKind; limit?: number }) =>
     call<number>("search_start", { providerId, path, options }),
   searchUpdate: (id: number, from: number) => call<SearchUpdate>("search_update", { id, from }),

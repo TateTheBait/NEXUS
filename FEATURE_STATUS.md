@@ -17,6 +17,8 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Virtualized list, sorting, responsive columns, selection model | ✅ | |
 | Navigation: double-click into folders, typed address bar paths, breadcrumbs | ✅ | Verified on screen this session. |
 | Filter (Ctrl+F), density setting, open file with default app | 🟡 | Implemented; not checked on screen. |
+| Open and edit files from every provider in other apps: Open (Windows default app), Edit (remembered editor), Edit with… (detected VS Code, VS Code Insiders, Cursor, Zed, Sublime Text, Notepad++, Notepad, plus editors you add by path; VS Code suggested for text and code, with a link to its site if missing), Open with… (Windows' own app chooser, including "Always use") | 🟡 | Unit-tested. Detection checked on this PC (VS Code, Notepad++, Notepad found). Menus and dialog not yet seen on screen. |
+| Remote editing: this PC and shares open the real file; SFTP files open as a working copy that is uploaded on every save (temporary name, size check, then replace); a server copy changed since opening is never overwritten: Keep both / Replace with mine / Use the server's; failed uploads retry on the next save or Upload now; unsent edits survive a restart; archive files open as read-only copies. Transfers › Editing lists sessions. | 🟡 | Unit-tested end to end against a local stand-in server (upload on save, conflict, keep both, restart recovery, read-only). Not yet tried against a real SFTP server. Working copies over 1 GB are refused. |
 
 ## Phase 3 — Local file operations and transfer engine (uncommitted)
 

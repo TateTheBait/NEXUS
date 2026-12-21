@@ -159,6 +159,151 @@ use crate::db::{Bookmark, Store};
 
 type StoreState<'a> = State<'a, std::sync::Arc<Store>>;
 
+// ---- Opening and editing files in other apps -------------------------------
+
+const EDITOR_DEFAULT: &str = "editor.default";
+const EDITOR_CUSTOM: &str = "editor.custom";
+
+fn custom_editors(store: &Store) -> Vec<crate::edit::CustomEditor> {
+    store.get_setting(EDITOR_CUSTOM).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorList {
+    pub editors: Vec<crate::edit::Editor>,
+    /// The editor the user chose to remember, if it's still installed.
+    pub default_editor: Option<String>,
+}
+
+#[tauri::command]
+pub fn editors_list(store: StoreState<'_>) -> NexusResult<EditorList> {
+    let editors = crate::edit::detect_editors(&custom_editors(&store));
+    let default_editor = store.get_setting(EDITOR_DEFAULT)?.filter(|d| editors.iter().any(|e| &e.id == d));
+    Ok(EditorList { editors, default_editor })
+}
+
+#[tauri::command]
+pub fn editor_add(store: StoreState<'_>, name: String, path: String) -> NexusResult<EditorList> {
+    let mut list = custom_editors(&store);
+    list.push(crate::edit::validate_custom_editor(&name, &path)?);
+    store.set_setting(EDITOR_CUSTOM, &serde_json::to_string(&list).unwrap_or_default())?;
+    editors_list(store)
+}
+
+#[tauri::command]
+pub fn editor_remove(store: StoreState<'_>, id: String) -> NexusResult<EditorList> {
+    let mut list = custom_editors(&store);
+    if let Some(i) = id.strip_prefix("custom:").and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < list.len()) {
+        list.remove(i);
+        store.set_setting(EDITOR_CUSTOM, &serde_json::to_string(&list).unwrap_or_default())?;
+        if store.get_setting(EDITOR_DEFAULT)?.as_deref() == Some(id.as_str()) {
+            store.set_setting(EDITOR_DEFAULT, "")?;
+        }
+    }
+    editors_list(store)
+}
+
+#[tauri::command]
+pub fn editor_set_default(store: StoreState<'_>, id: Option<String>) -> NexusResult<()> {
+    store.set_setting(EDITOR_DEFAULT, id.as_deref().unwrap_or(""))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OpenHow {
+    /// The app Windows uses for this file type.
+    Default,
+    /// One of the editors from `editors_list`.
+    Editor { id: String },
+    /// Windows' "Open with" dialog.
+    Choose,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenResult {
+    /// "direct" (the real file), "synced" (working copy uploaded on save) or "read_only".
+    pub mode: &'static str,
+    pub session: Option<crate::edit::EditSession>,
+}
+
+/// Open a file from any provider in another app. Remote files get a working copy that is uploaded on save.
+#[tauri::command]
+pub async fn file_open(
+    app: tauri::AppHandle,
+    store: StoreState<'_>,
+    edits: State<'_, std::sync::Arc<crate::edit::EditManager>>,
+    provider_id: String,
+    path: String,
+    how: OpenHow,
+) -> NexusResult<OpenResult> {
+    let editor_path = match &how {
+        OpenHow::Editor { id } => Some(
+            crate::edit::detect_editors(&custom_editors(&store))
+                .into_iter()
+                .find(|e| &e.id == id)
+                .map(|e| e.path)
+                .ok_or_else(|| NexusError::new(ErrorKind::NotFound, "That editor is no longer installed.").op("open_with").hint("Choose another one with Edit with…"))?,
+        ),
+        _ => None,
+    };
+    let direct = provider_id == LOCAL_PROVIDER_ID || provider_id.starts_with("smb:");
+    let edits = edits.inner().clone();
+    let (mode, session, file) = if direct {
+        let p = std::path::PathBuf::from(&path);
+        if !p.is_file() {
+            return Err(NexusError::new(ErrorKind::NotFound, format!("\"{path}\" no longer exists.")).op("open_with"));
+        }
+        ("direct", None, p)
+    } else {
+        let read_only = provider_id.starts_with("archive:");
+        let (pid, pth) = (provider_id.clone(), path.clone());
+        let (s, f) = off_main(move || edits.open(&pid, &pth, read_only)).await?;
+        (if read_only { "read_only" } else { "synced" }, Some(s), f)
+    };
+    match how {
+        OpenHow::Default => app
+            .opener()
+            .open_path(file.to_string_lossy(), None::<&str>)
+            .map_err(|e| NexusError::new(ErrorKind::Io, "Windows could not open this file.").with_detail(e.to_string()).hint("Use Open with… to pick an app."))?,
+        OpenHow::Editor { .. } => crate::edit::launch(editor_path.as_deref().unwrap_or_default(), &file)?,
+        OpenHow::Choose => crate::edit::open_with_dialog(&file)?,
+    }
+    Ok(OpenResult { mode, session })
+}
+
+/// Visual Studio Code's official download page (the only site this opens).
+#[tauri::command]
+pub fn open_vscode_website(app: tauri::AppHandle) -> NexusResult<()> {
+    app.opener()
+        .open_url("https://code.visualstudio.com/", None::<&str>)
+        .map_err(|e| NexusError::new(ErrorKind::Io, "The browser couldn't be opened.").with_detail(e.to_string()))
+}
+
+type EditState<'a> = State<'a, std::sync::Arc<crate::edit::EditManager>>;
+
+#[tauri::command]
+pub fn edit_sessions(edits: EditState<'_>) -> Vec<crate::edit::EditSession> {
+    edits.list()
+}
+
+#[tauri::command]
+pub fn edit_upload_now(edits: EditState<'_>, id: u64) -> NexusResult<()> {
+    edits.upload_now(id)
+}
+
+#[tauri::command]
+pub async fn edit_resolve(edits: EditState<'_>, id: u64, choice: crate::edit::ConflictChoice) -> NexusResult<()> {
+    let edits = edits.inner().clone();
+    off_main(move || edits.resolve_conflict(id, choice)).await
+}
+
+#[tauri::command]
+pub fn edit_close(edits: EditState<'_>, id: u64) -> NexusResult<()> {
+    edits.close(id)
+}
+
 #[tauri::command]
 pub fn transfer_history(store: StoreState<'_>, limit: Option<u32>) -> NexusResult<Vec<crate::db::HistoryEntry>> {
     store.transfer_history(limit.unwrap_or(200).min(500))
