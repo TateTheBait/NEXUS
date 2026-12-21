@@ -2,6 +2,9 @@
 
 **Universal File Management Workstation — Everything connected. Everything accessible.**
 
+**[Try the demo in your browser](https://tatethebait.github.io/NEXUS/)**: the real interface on simulated sample files.
+Nothing to install, and it can't see your files.
+
 Repository: https://github.com/TateTheBait/NEXUS
 
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
