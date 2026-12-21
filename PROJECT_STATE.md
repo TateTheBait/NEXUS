@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-20 · Phases 4, 6 and 7 in progress — see FEATURE_STATUS.md_
+_Last updated: 2026-12-21 · All work committed. Phases 6 and 8 done; 4, 7 and 9 have items that need hardware, downloads or the owner — see FEATURE_STATUS.md_
 
 ## Summary
 
@@ -10,10 +10,11 @@ Source of truth: the *NEXUS — Master Development Prompt* (phases 1–9, MVP pr
 
 - **Committed (5bce667):** Phase 1–2 foundation — shell, provider contract, local provider, dual-pane browser.
 - **Committed (ebd8dd1):** Phase 3 — local file operations, transfer engine, Transfers panel, Bookmarks.
-- **Uncommitted, working and verified in the app:** Phase 4 — saved SFTP connections, connection
-  dialog (Quick connect, tooltips, help panel, Test connection), host-key verification, password and
-  private-key sign-in, Windows Credential Manager for remembered secrets, SFTP browsing and file
-  operations, and local↔SFTP transfers through the same verified engine.
+- **Committed since:** Phase 4 (SFTP with host-key checks, password / key / SSH-agent sign-in,
+  Credential Manager, SMB shares), Phase 6 (storage analyzer), Phase 7 (archives incl. ZipCrypto/RAR
+  passwords, Compress to ZIP), Phase 8 (name and content search, saved searches, folder rules),
+  previews (text, images, Office, PDF/video/audio), editing remote files in desktop editors, checksums,
+  Settings, resumable transfers, tab windows, rotating tips. `git log` has the details.
 
 ## Environment
 
@@ -90,6 +91,20 @@ See ARCHITECTURE.md. Additions this phase:
 - Fixed: analyzer queries (map, largest files, types, duplicates) ran on the main thread and froze the
   window for seconds on a 926k-file scan in the dev build; they now run on a worker thread.
 
+## 2026-12-21
+
+- Folder rules (`automation.rs`, schema v5, 30 s scheduler in `lib.rs`), dialog from the title bar.
+- Resumable transfers: partial files named `<name>.<size>-<mtime>.nexus-partial`, last 256 KB compared
+  before continuing; `Vfs::open_read_at` / `Vfs::append` (local seek, SFTP offsets, skip fallback).
+- SFTP sign-in through the SSH agent (`sftp/agent.rs`): Windows OpenSSH agent pipe, Pageant fallback.
+- F6 / Shift+F6 to the other pane; dialogs gain a close button; rotating tips bar in the sidebar.
+
+## Tests (2026-12-21)
+
+- Rust `cargo test --offline --lib`: **103 passed**, 5 ignored (Recycle Bin, Credential Manager, three
+  SMB tests that need this PC's SMB server or the network).
+- Frontend `vitest`: **44 passed**. `tsc --noEmit` clean.
+
 ## Tests (2026-12-20, Phase 4)
 
 - Rust `cargo test --lib`: **42 passed**, 2 ignored (Recycle Bin; Credential Manager — the sandbox used
@@ -121,8 +136,10 @@ See ARCHITECTURE.md. Additions this phase:
 
 - Phase 4: the password prompt and "remember in Credential Manager" were not exercised on screen;
   SFTP has only been tested against NEXUS's own russh-based test server, not OpenSSH or a NAS yet.
-- Remote files can't be opened/previewed yet (would need a download first); permissions, links,
-  free space, SSH agent and two-factor prompts are not implemented.
+- SFTP: permissions, links, free space, two-factor prompts and host certificates are not implemented.
+  The SSH agent path is tested against a test agent, not yet the real Windows agent or Pageant.
+- Not supported yet: AES-encrypted ZIP and encrypted 7z (need the aes/cbc/pbkdf2/hmac crates, which
+  aren't in the offline cache), multi-part RAR (no complete test set available).
 
 - **Drag-and-drop between panes and onto Bookmarks is not verified on screen.** Synthetic mouse input
   could not start WebView2's native drag loop; the code path is the same `startTransfer` used by the
