@@ -14,7 +14,7 @@ import type {
   NexusError,
 } from "../../types/nexus";
 import { useConnections } from "../queries";
-import { describeRule, INTERVALS, newRule, ruleProblem } from "./rules";
+import { describeRule, INTERVALS, newRule, ruleProblem, withAction } from "./rules";
 
 export const useAutomationDialog = create<{
   open: boolean;
@@ -238,6 +238,7 @@ function Editor({
             setR((x) => ({ ...x, sourceProvider: p, sourcePath: path }))
           }
         />
+        {r.action !== "sync" && (
         <div className="mb-2 flex items-end gap-2">
           <div className="flex-1">
             <label className="mb-1 block text-fg-2" htmlFor="rule-pattern">
@@ -262,6 +263,7 @@ function Editor({
             Match case
           </label>
         </div>
+        )}
         <div className="mb-2 flex items-center gap-2 text-fg-2">
           <label htmlFor="rule-age">Leave files changed in the last</label>
           <input
@@ -285,16 +287,23 @@ function Editor({
           role="radiogroup"
           aria-label="Action"
         >
-          {(["move", "copy"] as const).map((a) => (
-            <label key={a} className="flex items-center gap-1">
+          {(["move", "copy", "sync"] as const).map((a) => (
+            <label
+              key={a}
+              className="flex items-center gap-1"
+              title={a === "sync" ? "Copy what is new in the folder (at every depth) to the other folder. Nothing is ever deleted." : undefined}
+            >
               <input
                 type="radio"
                 name="rule-action"
                 className="accent-[var(--accent)]"
                 checked={r.action === a}
-                onChange={() => set("action", a)}
+                onChange={() => {
+                  setR((x) => withAction(x, a));
+                  setPlan(null);
+                }}
               />
-              {a === "move" ? "Move them" : "Copy them"}
+              {a === "move" ? "Move them" : a === "copy" ? "Copy them" : "Sync the whole folder"}
             </label>
           ))}
         </div>
@@ -311,8 +320,8 @@ function Editor({
           role="radiogroup"
           aria-label="If a file of the same name is already there"
         >
-          <span>If the name is taken:</span>
-          {(["skip", "keep_both"] as const).map((c) => (
+          <span>{r.action === "sync" ? "When a file changed:" : "If the name is taken:"}</span>
+          {(r.action === "sync" ? (["skip", "replace_older"] as const) : (["skip", "keep_both"] as const)).map((c) => (
             <label key={c} className="flex items-center gap-1">
               <input
                 type="radio"
@@ -321,9 +330,13 @@ function Editor({
                 checked={r.conflict === c}
                 onChange={() => set("conflict", c)}
               />
-              {c === "skip"
-                ? "Leave the file where it is"
-                : "Keep both (numbered name)"}
+              {r.action === "sync"
+                ? c === "skip"
+                  ? "Copy only new files"
+                  : "Replace older copies with newer ones"
+                : c === "skip"
+                  ? "Leave the file where it is"
+                  : "Keep both (numbered name)"}
             </label>
           ))}
         </div>
@@ -372,8 +385,10 @@ function Editor({
           >
             <p className="text-fg-1">
               {plan.files.length === 0
-                ? "No files would be taken right now."
-                : `${plan.files.length.toLocaleString()} file${plan.files.length === 1 ? "" : "s"} would be ${r.action === "move" ? "moved" : "copied"} now${plan.truncated ? " (more on later runs)" : ""}:`}
+                ? r.action === "sync"
+                  ? "Already in sync: nothing to copy right now."
+                  : "No files would be taken right now."
+                : `${plan.files.length.toLocaleString()} ${r.action === "sync" ? "item" : "file"}${plan.files.length === 1 ? "" : "s"} would be ${r.action === "move" ? "moved" : "copied"} now${plan.replaces ? ` (${plan.replaces} replacing older copies)` : ""}${plan.truncated ? " (more on later runs)" : ""}:`}
             </p>
             {plan.files.length > 0 && (
               <ul className="mt-1 max-h-28 overflow-y-auto font-mono text-[11px] text-fg-2">
@@ -391,6 +406,12 @@ function Editor({
                   </li>
                 )}
               </ul>
+            )}
+            {!!plan.conflicts && (
+              <p className="mt-1 text-[11.5px] text-warning">
+                {plan.conflicts} file{plan.conflicts === 1 ? " differs" : "s differ"} but won't be replaced
+                {r.conflict === "replace_older" ? " (newer or the same age in the destination)" : ""}. Compare the folders to look at them.
+              </p>
             )}
             {(plan.tooRecent > 0 || plan.partial > 0) && (
               <p className="mt-1 text-[11.5px] text-fg-3">

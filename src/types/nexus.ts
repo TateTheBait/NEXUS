@@ -496,11 +496,12 @@ export interface AutomationRule {
   pattern: string;
   matchCase: boolean;
   minAgeMinutes: number;
-  action: "copy" | "move";
+  action: "copy" | "move" | "sync";
   destProvider: string;
   destPath: string;
   /** Never "replace": a rule only skips or keeps both. */
-  conflict: "skip" | "keep_both";
+  /** keep_both: copy/move only; replace_older: sync only. */
+  conflict: "skip" | "keep_both" | "replace_older";
   /** 0 = only by hand. */
   intervalMinutes: number;
   lastRun?: number | null;
@@ -512,6 +513,10 @@ export interface AutomationPlan {
   tooRecent: number;
   partial: number;
   truncated: boolean;
+  /** Sync: how many of `files` replace an older copy. */
+  replaces?: number;
+  /** Sync: files that differ but are left alone. */
+  conflicts?: number;
 }
 
 export interface AutomationRun {

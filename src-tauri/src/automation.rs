@@ -8,6 +8,12 @@
 //! folder are considered (no subfolders, no links), files changed in the
 //! last few minutes are left alone (they may still be downloading), and
 //! names of unfinished downloads and Office lock files are ignored.
+//!
+//! A sync rule instead mirrors a whole folder one way: it compares source and
+//! destination (as folder comparison does, at every depth) and copies what is
+//! new in the source, and, if the rule says so, files that are newer in the
+//! source over their older copies. It never deletes anything and never
+//! replaces a destination file that is newer or the same age.
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
 use crate::search::Matcher;
@@ -20,6 +26,8 @@ use serde::{Deserialize, Serialize};
 pub enum RuleAction {
     Copy,
     Move,
+    /// One-way mirror of the whole folder.
+    Sync,
 }
 
 /// What happens when a file of the same name is already there. Never "replace".
@@ -28,6 +36,8 @@ pub enum RuleAction {
 pub enum RuleConflict {
     Skip,
     KeepBoth,
+    /// Sync only: a file newer in the source replaces its older copy.
+    ReplaceOlder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -80,7 +90,13 @@ impl Rule {
         if n == 0 || n > 80 {
             return Err(invalid("Give the rule a name of up to 80 characters."));
         }
-        if Matcher::new(&self.pattern, self.match_case).is_none() {
+        if self.conflict == RuleConflict::ReplaceOlder && self.action != RuleAction::Sync {
+            return Err(invalid("Only sync rules can replace older copies."));
+        }
+        if self.action == RuleAction::Sync && self.conflict == RuleConflict::KeepBoth {
+            return Err(invalid("A sync rule either skips files that changed or replaces older copies."));
+        }
+        if self.action != RuleAction::Sync && Matcher::new(&self.pattern, self.match_case).is_none() {
             return Err(invalid("Say which files the rule is for, e.g. *.pdf or a word in their names."));
         }
         if self.source_provider.is_empty() || self.source_path.trim().is_empty() {
@@ -123,6 +139,36 @@ pub struct Plan {
     pub partial: u32,
     /// More matched than one run takes.
     pub truncated: bool,
+    /// Sync: how many of `files` replace an older copy.
+    #[serde(default)]
+    pub replaces: u32,
+    /// Sync: files that differ but are left alone.
+    #[serde(default)]
+    pub conflicts: u32,
+}
+
+/// What a run would do now, for any kind of rule (nothing is changed).
+pub fn preview(src: &dyn Vfs, dst: &dyn Vfs, rule: &Rule, now_ms: i64) -> NexusResult<Plan> {
+    if rule.action != RuleAction::Sync {
+        return plan(src, rule, now_ms);
+    }
+    rule.validate()?;
+    let p = plan_sync(src, dst, rule, now_ms)?;
+    let mut out = Plan { too_recent: p.too_recent as u32, conflicts: p.conflicts as u32, ..Default::default() };
+    for (replacing, groups) in [(false, &p.new), (true, &p.newer)] {
+        for (_, items) in groups {
+            for path in items {
+                if out.files.len() == MAX_PER_RUN {
+                    out.truncated = true;
+                    break;
+                }
+                let size = src.lstat(path).ok().flatten().map(|s| s.size).unwrap_or(0);
+                out.files.push(PlannedFile { name: src.file_name(path).unwrap_or_default().to_string(), path: path.clone(), size });
+                out.replaces += replacing as u32;
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn is_partial(name: &str) -> bool {
@@ -166,19 +212,118 @@ pub fn plan(fs: &dyn Vfs, rule: &Rule, now_ms: i64) -> NexusResult<Plan> {
 #[serde(rename_all = "camelCase")]
 pub struct RunResult {
     pub job_id: Option<u64>,
+    /// Every transfer the run queued (a sync may queue several).
+    #[serde(default)]
+    pub job_ids: Vec<u64>,
     pub files: usize,
     pub message: String,
 }
 
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SyncPlan {
+    /// Destination folder → items to copy there (new, or newer when replacing).
+    pub new: Vec<(String, Vec<String>)>,
+    pub newer: Vec<(String, Vec<String>)>,
+    pub too_recent: usize,
+    /// Newer in the destination, or different with the same time: left alone.
+    pub conflicts: usize,
+    pub up_to_date: bool,
+}
+
+fn group(into: &mut Vec<(String, Vec<String>)>, dest: String, src: String) {
+    match into.iter_mut().find(|(d, _)| *d == dest) {
+        Some((_, v)) => v.push(src),
+        None => into.push((dest, vec![src])),
+    }
+}
+
+/// Work out what a sync rule would copy now.
+pub fn plan_sync(src: &dyn Vfs, dst: &dyn Vfs, rule: &Rule, now_ms: i64) -> NexusResult<SyncPlan> {
+    use crate::compare::Diff;
+    let check = |fs: &dyn Vfs, p: &str, which: &str| -> NexusResult<String> {
+        let p = fs.normalize(p).map_err(|e| invalid(e.to_string()))?;
+        match fs.lstat(&p) {
+            Ok(Some(st)) if st.kind == VKind::Dir => Ok(p),
+            Ok(_) => Err(NexusError::new(ErrorKind::NotFound, format!("The {which} folder \"{p}\" doesn't exist.")).op("automation")),
+            Err(e) => Err(NexusError::from_io(&e, &p).op("automation")),
+        }
+    };
+    let (sr, dr) = (check(src, &rule.source_path, "source")?, check(dst, &rule.dest_path, "destination")?);
+    let rows = crate::compare::CompareManager::compare_now(src, &sr, dst, &dr, &Default::default(), &std::sync::atomic::AtomicBool::new(false)).map_err(|unreadable| {
+        NexusError::new(ErrorKind::PermissionDenied, format!("{} folder{} couldn't be read, so nothing was synced.", unreadable.len(), if unreadable.len() == 1 { "" } else { "s" }))
+            .op("automation")
+            .with_detail(unreadable.join("\n"))
+    })?;
+    let rel_in = |fs: &dyn Vfs, root: &str, rel: &str| rel.split('/').filter(|s| !s.is_empty()).fold(root.to_string(), |p, part| fs.join(&p, part));
+    let parent_rel = |rel: &str| rel.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+    let min_age = rule.min_age_minutes as i64 * 60_000;
+    let mut plan = SyncPlan::default();
+    for r in &rows {
+        let fresh = r.left.as_ref().is_some_and(|l| !l.is_dir && l.modified.is_some_and(|m| now_ms - m < min_age));
+        let partial = r.rel.rsplit('/').next().is_some_and(is_partial);
+        match r.diff {
+            Diff::LeftOnly | Diff::LeftNewer if partial => {}
+            Diff::LeftOnly | Diff::LeftNewer if fresh => plan.too_recent += 1,
+            Diff::LeftOnly => group(&mut plan.new, rel_in(dst, &dr, &parent_rel(&r.rel)), rel_in(src, &sr, &r.rel)),
+            Diff::LeftNewer if rule.conflict == RuleConflict::ReplaceOlder => group(&mut plan.newer, rel_in(dst, &dr, &parent_rel(&r.rel)), rel_in(src, &sr, &r.rel)),
+            Diff::LeftNewer | Diff::RightNewer | Diff::Different | Diff::KindMismatch => plan.conflicts += 1,
+            Diff::Same | Diff::RightOnly | Diff::Skipped => {}
+        }
+    }
+    plan.up_to_date = plan.new.is_empty() && plan.newer.is_empty();
+    Ok(plan)
+}
+
+fn run_sync(transfers: &TransferManager, rule: &Rule, now_ms: i64) -> NexusResult<RunResult> {
+    let (src, dst) = (transfers.vfs(&rule.source_provider)?, transfers.vfs(&rule.dest_provider)?);
+    let p = plan_sync(src.as_ref(), dst.as_ref(), rule, now_ms)?;
+    let mut notes = vec![];
+    if p.too_recent > 0 {
+        notes.push(format!("{} changed too recently, left for later.", p.too_recent));
+    }
+    if p.conflicts > 0 {
+        notes.push(format!(
+            "{} differ{} but weren't replaced ({}).",
+            p.conflicts,
+            if p.conflicts == 1 { "s" } else { "" },
+            if rule.conflict == RuleConflict::ReplaceOlder { "newer or same age in the destination" } else { "this rule doesn't replace files" }
+        ));
+    }
+    let tail = if notes.is_empty() { String::new() } else { format!(" {}", notes.join(" ")) };
+    if p.up_to_date {
+        return Ok(RunResult { job_id: None, job_ids: vec![], files: 0, message: format!("Already in sync.{tail}") });
+    }
+    let mut ids = vec![];
+    let mut n = 0;
+    for (policy, groups) in [(ConflictPolicy::Skip, &p.new), (ConflictPolicy::Replace, &p.newer)] {
+        for (dest, items) in groups {
+            n += items.len();
+            ids.push(transfers.start(TransferKind::Copy, &rule.source_provider, items.clone(), &rule.dest_provider, dest, policy)?);
+        }
+    }
+    let replaced: usize = p.newer.iter().map(|(_, v)| v.len()).sum();
+    let what = if replaced > 0 { format!(" ({replaced} replacing older copies)") } else { String::new() };
+    let list = ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(", ");
+    Ok(RunResult {
+        job_id: ids.last().copied(),
+        job_ids: ids.clone(),
+        files: n,
+        message: format!("Queued {n} item{} to copy{what} (transfer{} {list}; results in Transfers).{tail}", if n == 1 { "" } else { "s" }, if ids.len() == 1 { "" } else { "s" }),
+    })
+}
+
 /// Run a rule once: plan it and queue one transfer for the files found.
 pub fn run(transfers: &TransferManager, rule: &Rule, now_ms: i64) -> NexusResult<RunResult> {
+    if rule.action == RuleAction::Sync {
+        return run_sync(transfers, rule, now_ms);
+    }
     let fs = transfers.vfs(&rule.source_provider)?;
     // The destination must be reachable before anything is queued.
     transfers.vfs(&rule.dest_provider)?;
     let p = plan(fs.as_ref(), rule, now_ms)?;
     let waiting = if p.too_recent > 0 { format!(" {} changed too recently, left for later.", p.too_recent) } else { String::new() };
     if p.files.is_empty() {
-        return Ok(RunResult { job_id: None, files: 0, message: format!("No files to {}.{waiting}", if rule.action == RuleAction::Move { "move" } else { "copy" }) });
+        return Ok(RunResult { job_id: None, job_ids: vec![], files: 0, message: format!("No files to {}.{waiting}", if rule.action == RuleAction::Move { "move" } else { "copy" }) });
     }
     let kind = if rule.action == RuleAction::Move { TransferKind::Move } else { TransferKind::Copy };
     let policy = if rule.conflict == RuleConflict::KeepBoth { ConflictPolicy::KeepBoth } else { ConflictPolicy::Skip };
@@ -187,6 +332,7 @@ pub fn run(transfers: &TransferManager, rule: &Rule, now_ms: i64) -> NexusResult
     let more = if p.truncated { " More remain; they go on the next run.".to_string() } else { String::new() };
     Ok(RunResult {
         job_id: Some(id),
+        job_ids: vec![id],
         files: n,
         // The transfer decides what actually happens (a name clash is skipped), so say "queued", not "moved".
         message: format!("Queued {n} file{} to {} (transfer #{id}; results in Transfers).{more}{waiting}", if n == 1 { "" } else { "s" }, if rule.action == RuleAction::Move { "move" } else { "copy" }),
@@ -195,20 +341,20 @@ pub fn run(transfers: &TransferManager, rule: &Rule, now_ms: i64) -> NexusResult
 
 /// Run a rule and keep what happened as its last result.
 /// A rule's transfer from its last run, so a run never overlaps the previous one.
-static LAST_JOB: std::sync::Mutex<Option<std::collections::HashMap<i64, u64>>> = std::sync::Mutex::new(None);
+static LAST_JOB: std::sync::Mutex<Option<std::collections::HashMap<i64, Vec<u64>>>> = std::sync::Mutex::new(None);
 
 pub fn run_and_record(store: &crate::db::Store, transfers: &TransferManager, rule: &Rule) -> NexusResult<RunResult> {
     let now = crate::transfer::vfs::ms(std::time::SystemTime::now()).unwrap_or(0);
     let mut last = LAST_JOB.lock().unwrap();
     let jobs = last.get_or_insert_with(Default::default);
-    if let Some(&prev) = jobs.get(&rule.id) {
-        if transfers.get(prev).is_some_and(|j| !j.status.is_finished()) {
-            return Ok(RunResult { job_id: Some(prev), files: 0, message: format!("Transfer #{prev} from the last run is still going; this run was skipped.") });
-        }
+    if let Some(prev) = jobs.get(&rule.id).and_then(|v| v.iter().copied().find(|&p| transfers.get(p).is_some_and(|j| !j.status.is_finished()))) {
+        return Ok(RunResult { job_id: Some(prev), job_ids: vec![prev], files: 0, message: format!("Transfer #{prev} from the last run is still going; this run was skipped.") });
     }
     let res = run(transfers, rule, now);
-    if let Ok(RunResult { job_id: Some(id), .. }) = &res {
-        jobs.insert(rule.id, *id);
+    if let Ok(r) = &res {
+        if !r.job_ids.is_empty() {
+            jobs.insert(rule.id, r.job_ids.clone());
+        }
     }
     drop(last);
     let note = match &res {
@@ -360,5 +506,68 @@ mod tests {
         for n in ["report.pdf", "part.txt", "notes"] {
             assert!(!is_partial(n), "{n}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_mirrors_new_and_newer_files_and_never_deletes() {
+        use std::sync::Arc;
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        for p in [&src, &dst] {
+            fs::create_dir_all(p.join("sub")).unwrap();
+        }
+        let hour = Duration::from_secs(3600);
+        touch(&src.join("new.txt"), hour);
+        fs::create_dir_all(src.join("newdir/deeper")).unwrap();
+        touch(&src.join("newdir/deeper/x.txt"), hour);
+        // Newer in the source.
+        fs::write(src.join("sub/changed.txt"), b"new version").unwrap();
+        fs::File::options().write(true).open(src.join("sub/changed.txt")).unwrap().set_modified(SystemTime::now() - hour).unwrap();
+        fs::write(dst.join("sub/changed.txt"), b"old").unwrap();
+        fs::File::options().write(true).open(dst.join("sub/changed.txt")).unwrap().set_modified(SystemTime::now() - hour * 5).unwrap();
+        // Newer in the destination: never replaced.
+        touch(&src.join("theirs.txt"), hour * 5);
+        fs::write(dst.join("theirs.txt"), b"edited there").unwrap();
+        fs::File::options().write(true).open(dst.join("theirs.txt")).unwrap().set_modified(SystemTime::now() - hour).unwrap();
+        // Only in the destination: never deleted.
+        fs::write(dst.join("only-there.txt"), b"stay").unwrap();
+        // Still being written, and an unfinished download.
+        fs::write(src.join("fresh.txt"), b"x").unwrap();
+        touch(&src.join("film.mkv.part"), hour);
+
+        let t = TransferManager::new(Arc::new(|_| {}), 2, Arc::new(|_: &str| Ok(Arc::new(LocalFs) as Arc<dyn Vfs>)));
+        let r = Rule { action: RuleAction::Sync, pattern: String::new(), conflict: RuleConflict::ReplaceOlder, ..rule(&src.to_string_lossy(), &dst.to_string_lossy()) };
+        r.validate().unwrap();
+        let now = crate::transfer::vfs::ms(SystemTime::now()).unwrap();
+        let pv = preview(&LocalFs, &LocalFs, &r, now).unwrap();
+        assert_eq!((pv.files.len(), pv.replaces, pv.conflicts, pv.too_recent), (3, 1, 1, 1), "{pv:?}");
+        let res = run(&t, &r, now).unwrap();
+        assert_eq!(res.files, 3, "{}", res.message);
+        for id in &res.job_ids {
+            while !t.get(*id).unwrap().status.is_finished() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(t.get(*id).unwrap().errors.len(), 0);
+        }
+        assert!(dst.join("new.txt").exists());
+        assert!(dst.join("newdir/deeper/x.txt").exists(), "new folders are copied whole");
+        assert_eq!(fs::read(dst.join("sub/changed.txt")).unwrap(), b"new version");
+        assert_eq!(fs::read(dst.join("theirs.txt")).unwrap(), b"edited there");
+        assert!(dst.join("only-there.txt").exists());
+        assert!(!dst.join("fresh.txt").exists() && !dst.join("film.mkv.part").exists());
+        assert!(src.join("new.txt").exists(), "sync copies, never moves");
+        // The next run has nothing to copy.
+        let again = run(&t, &r, now).unwrap();
+        assert!(again.job_ids.is_empty(), "{}", again.message);
+        assert!(again.message.starts_with("Already in sync."), "{}", again.message);
+        // Without replacing, the newer source file is reported, not copied.
+        fs::File::options().write(true).open(src.join("sub/changed.txt")).unwrap().set_modified(SystemTime::now()).unwrap();
+        let skip = Rule { conflict: RuleConflict::Skip, min_age_minutes: 0, ..r.clone() };
+        let pv = preview(&LocalFs, &LocalFs, &skip, crate::transfer::vfs::ms(SystemTime::now()).unwrap() + 1000).unwrap();
+        assert_eq!(pv.replaces, 0);
+        assert!(pv.conflicts >= 2, "{pv:?}");
+        // Rules that mix up the options are refused.
+        assert!(Rule { conflict: RuleConflict::ReplaceOlder, ..rule("C:\\a", "C:\\b") }.validate().is_err());
+        assert!(Rule { conflict: RuleConflict::KeepBoth, ..r }.validate().is_err());
     }
 }

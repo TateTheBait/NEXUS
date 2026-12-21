@@ -31,13 +31,20 @@ export function newRule(source?: { providerId: string; path: string }): Automati
 /** A one-line description of what a rule does, for the list. */
 export function describeRule(r: AutomationRule, place: (providerId: string, path: string) => string): string {
   const when = INTERVALS.find((i) => i.value === r.intervalMinutes)?.label.toLowerCase() ?? `every ${r.intervalMinutes} minutes`;
+  if (r.action === "sync") return `Sync ${place(r.sourceProvider, r.sourcePath)} → ${place(r.destProvider, r.destPath)}${r.conflict === "replace_older" ? ", replacing older copies" : ""}, ${when}`;
   return `${r.action === "move" ? "Move" : "Copy"} “${r.pattern}” from ${place(r.sourceProvider, r.sourcePath)} to ${place(r.destProvider, r.destPath)}, ${when}`;
 }
 
 /** Checks the form can show before asking the backend (which checks again). */
+/** Switching action keeps the conflict choice valid for it. */
+export function withAction(r: AutomationRule, action: AutomationRule["action"]): AutomationRule {
+  const conflict = action === "sync" ? (r.conflict === "keep_both" ? "skip" : r.conflict) : r.conflict === "replace_older" ? "skip" : r.conflict;
+  return { ...r, action, conflict };
+}
+
 export function ruleProblem(r: AutomationRule): string | null {
   if (!r.name.trim()) return "Give the rule a name.";
-  if (!r.pattern.trim()) return "Say which files: e.g. *.pdf, or a word in their names.";
+  if (r.action !== "sync" && !r.pattern.trim()) return "Say which files: e.g. *.pdf, or a word in their names.";
   if (!r.sourcePath.trim()) return "Choose the folder to take files from.";
   if (!r.destPath.trim()) return "Choose the folder to put files in.";
   if (r.sourceProvider === r.destProvider && r.sourcePath.replace(/[\\/]+$/, "").toLowerCase() === r.destPath.replace(/[\\/]+$/, "").toLowerCase()) return "The source and destination are the same folder.";

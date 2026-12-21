@@ -656,7 +656,8 @@ pub fn automation_delete(store: StoreState<'_>, id: i64) -> NexusResult<()> {
 #[tauri::command]
 pub async fn automation_preview(transfers: State<'_, crate::transfer::TransferManager>, rule: crate::automation::Rule) -> NexusResult<crate::automation::Plan> {
     let fs = transfers.vfs(&rule.source_provider)?;
-    off_main(move || crate::automation::plan(fs.as_ref(), &rule, crate::transfer::vfs::ms(std::time::SystemTime::now()).unwrap_or(0))).await
+    let dst = transfers.vfs(&rule.dest_provider)?;
+    off_main(move || crate::automation::preview(fs.as_ref(), dst.as_ref(), &rule, crate::transfer::vfs::ms(std::time::SystemTime::now()).unwrap_or(0))).await
 }
 
 #[tauri::command]
