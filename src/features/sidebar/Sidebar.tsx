@@ -6,6 +6,7 @@ import { currentPath, useWorkspace } from "../../stores/workspace";
 import type { Volume } from "../../types/nexus";
 import { useVolumes } from "../queries";
 import { BookmarksSection } from "./Bookmarks";
+import { SavedSearchesSection } from "./SavedSearches";
 import { ConnectionsSection } from "../connections/ConnectionsSection";
 import { openLocation } from "../workspace/dock";
 
@@ -121,6 +122,7 @@ export function Sidebar() {
   return (
     <aside aria-label="Locations" className="flex h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-bg-1 py-2">
       <BookmarksSection isActive={isActive} />
+      <SavedSearchesSection />
 
       <Section title="This PC">
         {volumes.isPending && <li className="px-3 py-1 text-fg-3">Detecting drives…</li>}

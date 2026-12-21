@@ -14,7 +14,7 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
 | 6 | Storage analyzer | ✅ | Map, largest files and file types verified on a 926k-file scan; duplicate search seen running. | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
 | 7 | Archives | 🟡 browse, extract and Compress to ZIP done | ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst) and single compressed files: read-only browsing and verified extraction. Creating archives, encrypted and multi-part archives outstanding. |
-| 8 | Automation & search | 🟡 | Name search across folders on every provider done and verified. Content search, saved searches and automation outstanding. |
+| 8 | Automation & search | 🟡 | Name search, content search (text and Office files) and saved searches done. Automation outstanding. |
 | 9 | Polish & delivery | 🟡 | NSIS installer builds. Code signing, README screenshots, demo run-through outstanding. |
 
 ## Current milestone — Phase 3 local file operations (with the transfer engine core)
@@ -38,4 +38,4 @@ not implemented (the context menu covers it).
 - Phase 7 remainder: encrypted archives (password prompt, never stored in plain text); multi-part RAR.
 - Real-mouse check of tab drag-out / drag-back between windows.
 - Phase 9: install the setup on a clean PC; code signing; README screenshots.
-- Phase 3: Office previews. Phase 8: content search, saved searches.
+- Phase 8: automation (rules, scheduled jobs).

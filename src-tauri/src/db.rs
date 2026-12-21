@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 /// Transfer history keeps this many most recent jobs.
 const HISTORY_KEEP: i64 = 500;
 /// Per-file problems stored with each history entry (the rest are counted).
@@ -64,6 +64,23 @@ pub struct HistoryEntry {
     pub message: Option<String>,
     pub created_at: i64,
     pub finished_at: i64,
+}
+
+/// A search to run again from the sidebar.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSearch {
+    #[serde(default)]
+    pub id: i64,
+    pub name: String,
+    pub provider_id: String,
+    pub path: String,
+    /// Name words or pattern (may be empty when `content` is set).
+    pub query: String,
+    pub content: Option<String>,
+    pub match_case: bool,
+    /// "all", "files" or "folders".
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -184,6 +201,22 @@ impl Store {
             )
             .map_err(db_err)?;
         }
+        if version < 4 {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS saved_searches (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    content TEXT,
+                    match_case INTEGER NOT NULL DEFAULT 0,
+                    kind TEXT NOT NULL DEFAULT 'all',
+                    created_at INTEGER NOT NULL
+                 );",
+            )
+            .map_err(db_err)?;
+        }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(db_err)?;
         Ok(Self { conn: Mutex::new(conn), persistent })
     }
@@ -281,6 +314,43 @@ impl Store {
             None => c.execute("DELETE FROM transfer_history", []),
         }
         .map_err(db_err)
+    }
+
+    pub fn list_saved_searches(&self) -> NexusResult<Vec<SavedSearch>> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c.prepare("SELECT id, name, provider_id, path, query, content, match_case, kind FROM saved_searches ORDER BY name COLLATE NOCASE, id").map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(SavedSearch { id: r.get(0)?, name: r.get(1)?, provider_id: r.get(2)?, path: r.get(3)?, query: r.get(4)?, content: r.get(5)?, match_case: r.get::<_, i64>(6)? != 0, kind: r.get(7)? })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub fn save_search(&self, s: &SavedSearch) -> NexusResult<SavedSearch> {
+        let name = s.name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(NexusError::new(ErrorKind::InvalidPath, "A saved search needs a name of up to 80 characters.").op("save_search"));
+        }
+        if s.query.trim().is_empty() && s.content.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            return Err(NexusError::new(ErrorKind::InvalidPath, "There's nothing to save: type a name or text to find first.").op("save_search"));
+        }
+        if !matches!(s.kind.as_str(), "all" | "files" | "folders") {
+            return Err(NexusError::new(ErrorKind::InvalidPath, "Unknown kind of search.").op("save_search"));
+        }
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO saved_searches (name, provider_id, path, query, content, match_case, kind, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![name, s.provider_id, s.path, s.query, s.content.as_deref().map(str::trim).filter(|c| !c.is_empty()), s.match_case as i64, s.kind, now_ms()],
+        )
+        .map_err(db_err)?;
+        Ok(SavedSearch { id: c.last_insert_rowid(), name: name.into(), ..s.clone() })
+    }
+
+    pub fn delete_saved_search(&self, id: i64) -> NexusResult<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM saved_searches WHERE id = ?1", params![id]).map_err(db_err)?;
+        Ok(())
     }
 
     pub fn list_layouts(&self) -> NexusResult<Vec<SavedLayout>> {
@@ -739,5 +809,22 @@ mod tests {
         assert_eq!(st.get_layout("WORK").unwrap(), r#"{"a":2}"#);
         st.delete_layout("Work").unwrap();
         assert!(st.get_layout("Work").is_err());
+    }
+
+    #[test]
+    fn saved_searches() {
+        let st = Store::in_memory();
+        let base = SavedSearch { id: 0, name: " TODOs ".into(), provider_id: "sftp:1".into(), path: "/srv/app".into(), query: "*.py".into(), content: Some(" TODO ".into()), match_case: true, kind: "files".into() };
+        let saved = st.save_search(&base).unwrap();
+        assert!(saved.id > 0);
+        assert_eq!(saved.name, "TODOs");
+        let list = st.list_saved_searches().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].content.as_deref(), Some("TODO"));
+        assert!(list[0].match_case);
+        assert!(st.save_search(&SavedSearch { query: " ".into(), content: None, ..base.clone() }).is_err());
+        assert!(st.save_search(&SavedSearch { kind: "drop table".into(), ..base.clone() }).is_err());
+        st.delete_saved_search(saved.id).unwrap();
+        assert!(st.list_saved_searches().unwrap().is_empty());
     }
 }

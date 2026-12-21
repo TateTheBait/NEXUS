@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveInfo,
+  SavedSearch,
   EditorList,
   EditSession,
   OpenHow,
@@ -75,8 +76,11 @@ export const api = {
   editUploadNow: (id: number) => call<void>("edit_upload_now", { id }),
   editResolve: (id: number, choice: "overwrite" | "use_server" | "keep_both") => call<void>("edit_resolve", { id, choice }),
   editClose: (id: number) => call<void>("edit_close", { id }),
-  searchStart: (providerId: string, path: string, options: { query: string; matchCase: boolean; kind: SearchKind; limit?: number }) =>
+  searchStart: (providerId: string, path: string, options: { query: string; matchCase: boolean; kind: SearchKind; content?: string; limit?: number }) =>
     call<number>("search_start", { providerId, path, options }),
+  savedSearches: () => call<SavedSearch[]>("saved_searches_list"),
+  savedSearchAdd: (search: Omit<SavedSearch, "id">) => call<SavedSearch>("saved_search_add", { search }),
+  savedSearchDelete: (id: number) => call<void>("saved_search_delete", { id }),
   searchUpdate: (id: number, from: number) => call<SearchUpdate>("search_update", { id, from }),
   searchCancel: (id: number) => call<void>("search_cancel", { id }),
   searchClose: (id: number) => call<void>("search_close", { id }),

@@ -1,5 +1,6 @@
 import type { DockviewApi } from "dockview-react";
 import { useWorkspace } from "../../stores/workspace";
+import type { SearchKind } from "../../types/nexus";
 import type { BrowserParams } from "../browser/FileBrowserPanel";
 import { baseName } from "../../lib/paths";
 import { invoke } from "@tauri-apps/api/core";
@@ -60,15 +61,18 @@ export interface AnalyzerParams {
 export interface SearchParams {
   providerId: string;
   path: string;
-  /** The last query; a restored tab runs it again. */
+  /** The last search; a restored tab runs it again. */
   query?: string;
+  content?: string;
+  matchCase?: boolean;
+  kind?: SearchKind;
 }
 
-/** Open a name search of a folder (and everything inside it) as a tab next to the active pane. */
-export function openSearch(providerId: string, path: string, query?: string) {
+/** Open a search of a folder (and everything inside it) as a tab next to the active pane. With a query or text, it runs at once. */
+export function openSearch(providerId: string, path: string, spec: string | Omit<SearchParams, "providerId" | "path"> = {}) {
   if (!dockApi) return;
   const ref = useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
-  const params: SearchParams = { providerId, path, query };
+  const params: SearchParams = { providerId, path, ...(typeof spec === "string" ? { query: spec } : spec) };
   const panel = dockApi.addPanel({
     id: `search-${Date.now().toString(36)}-${(counter++).toString(36)}`,
     component: "search",

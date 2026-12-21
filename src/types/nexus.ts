@@ -370,6 +370,10 @@ export interface SearchHit {
   isLink: boolean;
   size: number | null;
   modified: number | null;
+  /** Content search: first matching line, that line, number of matching lines. */
+  line?: number;
+  snippet?: string;
+  matches?: number;
 }
 
 export interface SearchUpdate {
@@ -378,6 +382,8 @@ export interface SearchUpdate {
   folders: number;
   items: number;
   unreadable: number;
+  filesRead: number;
+  filesSkipped: number;
   current: string | null;
   elapsedMs: number;
   error: NexusError | null;
@@ -447,4 +453,15 @@ export interface EditSession {
 export interface OpenResult {
   mode: "direct" | "synced" | "read_only";
   session: EditSession | null;
+}
+
+export interface SavedSearch {
+  id: number;
+  name: string;
+  providerId: string;
+  path: string;
+  query: string;
+  content: string | null;
+  matchCase: boolean;
+  kind: SearchKind;
 }

@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, Loader2, Search, Square } from "lucide-react";
+import { AlertTriangle, FileSearch, Loader2, Search, Square, Star } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EntryIcon } from "../../components/icons";
 import { formatBytes, formatDate } from "../../lib/format";
@@ -10,6 +10,7 @@ import type { Entry, NexusError, SearchHit, SearchKind, SearchUpdate } from "../
 import { BrowserMenu } from "../browser/BrowserMenu";
 import { ItemButtons, ItemCtxContext, itemKeys, itemMenu, type AnalyzerItem, type ItemCtx } from "../items/itemActions";
 import { useCapabilities } from "../queries";
+import { saveSearch } from "./savedSearches";
 import { openLocation, type SearchParams } from "../workspace/dock";
 import { openFile } from "../edit/openFile";
 
@@ -29,16 +30,19 @@ const asEntry = (h: SearchHit): Entry => ({
   readonly: false,
 });
 
-/** Find files and folders by name under one folder, on any provider. */
+/** Find files and folders by name, or files by the text inside them, under one folder, on any provider. */
 export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
   const { providerId, path } = props.params;
   const [query, setQuery] = useState(props.params.query ?? "");
-  const [matchCase, setMatchCase] = useState(false);
-  const [kind, setKind] = useState<SearchKind>("all");
+  const [content, setContent] = useState(props.params.content ?? "");
+  const [matchCase, setMatchCase] = useState(props.params.matchCase ?? false);
+  const [kind, setKind] = useState<SearchKind>(props.params.kind ?? "all");
   const [id, setId] = useState<number | null>(null);
   const [state, setState] = useState<SearchUpdate | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [error, setError] = useState<NexusError | null>(null);
+  /** The text and case setting of the search whose results are shown (for highlighting). */
+  const [ran, setRan] = useState({ content: "", matchCase: false });
   const idRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -48,23 +52,27 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
   useEffect(() => () => void (idRef.current != null && api.searchClose(idRef.current)), []);
   useEffect(() => {
     inputRef.current?.focus();
-    if (props.params.query) run(props.params.query);
+    if (props.params.query || props.params.content) run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const run = async (q = query) => {
-    if (!q.trim()) return;
+  const ready = !!(query.trim() || content.trim());
+  const run = async () => {
+    const q = query.trim();
+    const c = content.trim();
+    if (!q && !c) return;
     if (idRef.current != null) api.searchClose(idRef.current).catch(() => {});
     idRef.current = null;
     setError(null);
     setHits([]);
     setState(null);
     try {
-      const nid = await api.searchStart(providerId, path, { query: q, matchCase, kind });
+      const nid = await api.searchStart(providerId, path, { query: q, matchCase, kind, content: c || undefined });
       idRef.current = nid;
       setId(nid);
-      props.api.updateParameters({ ...props.params, query: q });
-      props.api.setTitle(`Search “${q}”`);
+      setRan({ content: c, matchCase });
+      props.api.updateParameters({ ...props.params, query: q, content: c || undefined, matchCase, kind });
+      props.api.setTitle(c ? `Search “${c}”${q ? ` in ${q}` : ""}` : `Search “${q}”`);
     } catch (e) {
       setError(e as NexusError);
     }
@@ -113,7 +121,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
     [providerId, caps.data],
   );
 
-  const virt = useVirtualizer({ count: hits.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW, overscan: 10 });
+  const virt = useVirtualizer({ count: hits.length, getScrollElement: () => scrollRef.current, estimateSize: (i) => (hits[i]?.snippet != null ? ROW + 16 : ROW), overscan: 10 });
   const running = state?.status === "running" || (id != null && !state);
 
   return (
@@ -129,14 +137,31 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
           <Search size={13} className="shrink-0 text-fg-3" aria-hidden />
           <input
             ref={inputRef}
-            aria-label={`Search names in ${path}`}
-            placeholder="Names to find: words, or a pattern like *.jpg or report_??.pdf"
+            aria-label={`Names to find in ${path}`}
+            placeholder={content.trim() ? "Only in files named… (optional, e.g. *.log)" : "Names to find: words, or a pattern like *.jpg or report_??.pdf"}
             className="min-w-0 flex-1 bg-transparent py-1 text-fg-1 outline-none placeholder:text-fg-3"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <select aria-label="What to find" className="rounded-[3px] border border-line bg-bg-0 px-1.5 py-1 text-fg-1" value={kind} onChange={(e) => setKind(e.target.value as SearchKind)}>
+        <div className="flex min-w-48 flex-1 items-center gap-1.5 rounded-[3px] border border-line bg-bg-0 px-2 focus-within:border-accent">
+          <FileSearch size={13} className="shrink-0 text-fg-3" aria-hidden />
+          <input
+            aria-label="Text to find inside files"
+            placeholder="Containing text… (optional)"
+            className="min-w-0 flex-1 bg-transparent py-1 text-fg-1 outline-none placeholder:text-fg-3"
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+          />
+        </div>
+        <select
+          aria-label="What to find"
+          disabled={!!content.trim()}
+          title={content.trim() ? "Text search looks in files only" : undefined}
+          className="rounded-[3px] border border-line bg-bg-0 px-1.5 py-1 text-fg-1 disabled:opacity-50"
+          value={content.trim() ? "files" : kind}
+          onChange={(e) => setKind(e.target.value as SearchKind)}
+        >
           <option value="all">Files and folders</option>
           <option value="files">Files only</option>
           <option value="folders">Folders only</option>
@@ -150,19 +175,35 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
             <Square size={11} /> Stop
           </button>
         ) : (
-          <button type="submit" disabled={!query.trim()} className="rounded-[3px] bg-accent px-3 py-1 font-medium text-white hover:brightness-110 disabled:opacity-50">
+          <button type="submit" disabled={!ready} className="rounded-[3px] bg-accent px-3 py-1 font-medium text-white hover:brightness-110 disabled:opacity-50">
             Search
           </button>
         )}
+        <button
+          type="button"
+          disabled={!ready}
+          title="Save this search; it appears in the sidebar"
+          aria-label="Save this search"
+          className="rounded-[3px] p-1.5 text-fg-2 hover:bg-bg-3 hover:text-fg-1 disabled:opacity-40"
+          onClick={() => saveSearch({ providerId, path, query: query.trim(), content: content.trim() || null, matchCase, kind: content.trim() ? "files" : kind })}
+        >
+          <Star size={13} />
+        </button>
       </form>
 
       <div className="flex items-center gap-2 border-b border-line px-3 py-1 text-[11.5px] text-fg-3" aria-live="polite">
         {running && <Loader2 size={12} className="shrink-0 animate-spin text-accent" aria-hidden />}
         <span className="min-w-0 truncate">
-          {!state && !error && !running && <>Searching names in <span className="font-mono text-fg-2">{path}</span> and every folder inside it. Files are never opened.</>}
+          {!state && !error && !running && (
+            <>
+              Searches <span className="font-mono text-fg-2">{path}</span> and every folder inside it. Name searches never open files; text searches read text and Office files up to 50 MB and skip files stored online only.
+            </>
+          )}
           {state && (
             <>
               {fmtCount(state.total)} found · {fmtCount(state.items)} items in {fmtCount(state.folders)} folders checked
+              {(state.filesRead > 0 || state.filesSkipped > 0) && ` · ${fmtCount(state.filesRead)} files read`}
+              {state.filesSkipped > 0 && <span title="Larger than 50 MB, stored online only, or unreadable"> · {fmtCount(state.filesSkipped)} skipped</span>}
               {state.status === "running" && state.current && <span className="font-mono"> · {state.current}</span>}
               {state.status === "completed" && " · done"}
               {state.status === "limited" && <span className="text-warning"> · stopped at {fmtCount(state.total)} results; narrow the search to see the rest</span>}
@@ -209,6 +250,15 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
                       <div className="truncate text-[11px] text-fg-3" title={h.path}>
                         {parentOf(h.path)}
                       </div>
+                      {h.snippet != null && (
+                        <div className="truncate font-mono text-[11px] text-fg-2" title={h.snippet}>
+                          <span className="text-fg-3">
+                            line {h.line}
+                            {h.matches && h.matches > 1 ? ` (+${h.matches - 1} more)` : ""}:{" "}
+                          </span>
+                          <Highlight text={h.snippet} needle={ran.content} matchCase={ran.matchCase} />
+                        </div>
+                      )}
                     </div>
                     <span className="w-28 shrink-0 text-right text-[11.5px] text-fg-3">{formatDate(h.modified)}</span>
                     <span className="w-16 shrink-0 text-right tabular-nums text-fg-2">{h.size != null ? formatBytes(h.size) : ""}</span>
@@ -229,4 +279,18 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
 function openHit(providerId: string, h: SearchHit) {
   if (h.isDir && !h.isLink) openLocation(providerId, h.path);
   else openFile(providerId, h.path, h.name);
+}
+
+/** The matched text in a snippet, marked. */
+function Highlight({ text, needle, matchCase }: { text: string; needle: string; matchCase: boolean }) {
+  if (!needle) return <>{text}</>;
+  const at = (matchCase ? text : text.toLowerCase()).indexOf(matchCase ? needle : needle.toLowerCase());
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="rounded-[2px] bg-accent-soft px-px text-fg-1">{text.slice(at, at + needle.length)}</mark>
+      {text.slice(at + needle.length)}
+    </>
+  );
 }

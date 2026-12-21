@@ -316,6 +316,21 @@ pub fn transfer_history_clear(store: StoreState<'_>, id: Option<i64>) -> NexusRe
 }
 
 #[tauri::command]
+pub fn saved_searches_list(store: StoreState<'_>) -> NexusResult<Vec<crate::db::SavedSearch>> {
+    store.list_saved_searches()
+}
+
+#[tauri::command]
+pub fn saved_search_add(store: StoreState<'_>, search: crate::db::SavedSearch) -> NexusResult<crate::db::SavedSearch> {
+    store.save_search(&search)
+}
+
+#[tauri::command]
+pub fn saved_search_delete(store: StoreState<'_>, id: i64) -> NexusResult<()> {
+    store.delete_saved_search(id)
+}
+
+#[tauri::command]
 pub fn layouts_list(store: StoreState<'_>) -> NexusResult<Vec<crate::db::SavedLayout>> {
     store.list_layouts()
 }
