@@ -91,6 +91,7 @@ export const api = {
   savedSearches: () => call<SavedSearch[]>("saved_searches_list"),
   savedSearchAdd: (search: Omit<SavedSearch, "id">) => call<SavedSearch>("saved_search_add", { search }),
   savedSearchDelete: (id: number) => call<void>("saved_search_delete", { id }),
+  connectionPromptAnswer: (requestId: number, answers: string[] | null) => call<void>("connection_prompt_answer", { requestId, answers }),
   winPermissions: (providerId: string, path: string) => call<WinPermissions>("win_permissions", { providerId, path }),
   setWinAttributes: (providerId: string, path: string, readonly: boolean | null, hidden: boolean | null) =>
     call<{ readonly: boolean; hidden: boolean }>("set_win_attributes", { providerId, path, readonly, hidden }),

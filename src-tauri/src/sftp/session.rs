@@ -21,6 +21,39 @@ use std::time::{Duration, Instant};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a server question (e.g. a one-time code) waits for the user.
+/// OpenSSH's default LoginGraceTime is 120 s, so stay under it.
+pub const PROMPT_WAIT: Duration = Duration::from_secs(110);
+
+/// One question from the server (keyboard-interactive).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptItem {
+    pub text: String,
+    /// false: the answer is secret (shown as dots).
+    pub echo: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthPrompt {
+    pub name: String,
+    pub instructions: String,
+    pub prompts: Vec<PromptItem>,
+}
+
+/// Asks the user the server's questions; `None` = cancelled or no answer in time.
+pub type Prompter = Arc<dyn Fn(AuthPrompt) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<zeroize::Zeroizing<String>>>> + Send>> + Send + Sync>;
+
+#[derive(Debug, PartialEq)]
+enum Ki {
+    Success,
+    /// Rejected; `asked` = the user answered at least one question.
+    Failure { asked: bool },
+    /// The server asked something and nobody can answer (background reconnect).
+    NeedsUser,
+    Cancelled,
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +113,7 @@ pub struct Client {
     host: String,
     port: u16,
     known: Vec<KnownHost>,
+    cas: super::host_ca::HostCas,
     outcome: Arc<Mutex<Option<HostKeyCheck>>>,
 }
 
@@ -117,9 +151,14 @@ impl client::Handler for Client {
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let decision = match key {
             PublicKeyOrCertificate::PublicKey { key, .. } => self.decide(key),
-            PublicKeyOrCertificate::Certificate(_) => HostKeyCheck::Unsupported {
-                reason: "The server presented an SSH host certificate. NEXUS does not verify host certificates yet, so it will not connect.".into(),
-            },
+            PublicKeyOrCertificate::Certificate(cert) => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                match self.cas.verify(cert, &self.host, self.port, now) {
+                    Ok(_) => HostKeyCheck::Trusted { source: "a certificate authority in your OpenSSH known_hosts file" },
+                    // Never fall back to trusting the key: a bad certificate is a refusal.
+                    Err(reason) => HostKeyCheck::Unsupported { reason },
+                }
+            }
         };
         let ok = matches!(decision, HostKeyCheck::Trusted { .. });
         *self.outcome.lock().unwrap() = Some(decision);
@@ -206,30 +245,47 @@ async fn with_timeout<T>(d: Duration, what: &str, f: impl std::future::Future<Ou
     }
 }
 
-/// Answer keyboard-interactive with the password when the server asks exactly
-/// one hidden question (the usual PAM "Password:" prompt). Anything else
-/// (one-time codes, several questions) is reported as unsupported.
-async fn keyboard_interactive(handle: &mut Handle<Client>, user: &str, password: &str) -> Result<Option<bool>, russh::Error> {
+/// The usual PAM "Password:" question, which NEXUS answers with the saved password.
+fn is_password_prompt(prompts: &[russh::client::Prompt]) -> bool {
+    prompts.len() == 1 && !prompts[0].echo && prompts[0].prompt.to_lowercase().contains("password")
+}
+
+/// Keyboard-interactive sign-in. The first password question is answered with
+/// `password`; every other question (one-time codes, "Verification code:",
+/// several questions at once) goes to the user through `prompter`.
+async fn keyboard_interactive(handle: &mut Handle<Client>, user: &str, password: Option<&str>, prompter: Option<&Prompter>) -> Result<Ki, russh::Error> {
     let mut r = handle.authenticate_keyboard_interactive_start(user, None).await?;
-    for _ in 0..4 {
+    let mut used_password = false;
+    let mut asked = false;
+    for _ in 0..8 {
         match r {
-            KeyboardInteractiveAuthResponse::Success => return Ok(Some(true)),
-            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(Some(false)),
-            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                let hidden = prompts.iter().filter(|p| !p.echo).count();
-                if prompts.len() > 1 || (prompts.len() == 1 && hidden != 1) {
-                    return Ok(None);
-                }
-                let answers = prompts.iter().map(|_| password.to_string()).collect();
+            KeyboardInteractiveAuthResponse::Success => return Ok(Ki::Success),
+            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(Ki::Failure { asked }),
+            KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts } => {
+                let answers: Vec<String> = if prompts.is_empty() {
+                    vec![]
+                } else if let (false, Some(pw), true) = (used_password, password, is_password_prompt(&prompts)) {
+                    used_password = true;
+                    vec![pw.to_string()]
+                } else {
+                    let Some(ask) = prompter else { return Ok(Ki::NeedsUser) };
+                    let q = AuthPrompt { name, instructions, prompts: prompts.iter().map(|p| PromptItem { text: p.prompt.clone(), echo: p.echo }).collect() };
+                    let Some(a) = ask(q).await else { return Ok(Ki::Cancelled) };
+                    if a.len() != prompts.len() {
+                        return Ok(Ki::Cancelled);
+                    }
+                    asked = true;
+                    a.iter().map(|s| s.as_str().to_string()).collect()
+                };
                 r = handle.authenticate_keyboard_interactive_respond(answers).await?;
             }
         }
     }
-    Ok(Some(false))
+    Ok(Ki::Failure { asked })
 }
 
 /// Open a session. `steps`, when given, receives a diagnostic trail.
-pub async fn open(profile: &ConnectionProfile, secret: Option<&str>, known: Vec<KnownHost>, steps: Option<&mut Vec<TestStep>>) -> Result<Opened, OpenError> {
+pub async fn open(profile: &ConnectionProfile, secret: Option<&str>, known: Vec<KnownHost>, steps: Option<&mut Vec<TestStep>>, prompter: Option<Prompter>) -> Result<Opened, OpenError> {
     let mut st = Steps { out: steps, t: Instant::now() };
     let p = profile;
 
@@ -301,8 +357,16 @@ pub async fn open(profile: &ConnectionProfile, secret: Option<&str>, known: Vec<
     };
 
     let outcome = Arc::new(Mutex::new(None));
-    let handler = Client { host: p.host.clone(), port: p.port, known, outcome: outcome.clone() };
+    let cas = super::host_ca::HostCas::load_default();
+    // Ask for a host certificate only when an authority is trusted for this host.
+    let preferred = if cas.for_host(p.host.trim(), p.port).is_empty() {
+        russh::Preferred::default()
+    } else {
+        russh::Preferred { host_key_certificates: std::borrow::Cow::Owned(russh::Preferred::DEFAULT.key.to_vec()), ..Default::default() }
+    };
+    let handler = Client { host: p.host.clone(), port: p.port, known, cas, outcome: outcome.clone() };
     let config = Arc::new(client::Config {
+        preferred,
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 3,
@@ -359,36 +423,66 @@ pub async fn open(profile: &ConnectionProfile, secret: Option<&str>, known: Vec<
             Some(k) => {
                 let hash = handle.best_supported_rsa_hash().await?.flatten();
                 let r = handle.authenticate_publickey(&p.username, PrivateKeyWithHashAlg::new(k.clone(), hash)).await?;
-                Ok::<_, russh::Error>((r, None))
+                Ok::<_, russh::Error>((r, None::<()>))
             }
             None => {
                 let pw = secret.unwrap_or_default();
                 let r = handle.authenticate_password(&p.username, pw).await?;
-                if let AuthResult::Failure { remaining_methods, .. } = &r {
-                    if remaining_methods.contains(&MethodKind::KeyboardInteractive) {
-                        let ki = keyboard_interactive(&mut handle, &p.username, pw).await?;
-                        return Ok((r, Some(ki)));
-                    }
-                }
                 Ok((r, None))
             }
         }
     };
-    let (result, ki) = match with_timeout(AUTH_TIMEOUT, "Signing in", auth).await {
+    let (result, _) = match with_timeout(AUTH_TIMEOUT, "Signing in", auth).await {
         Ok(x) => x,
         Err(e) => {
             st.record("Sign in", false, e.to_string());
             return Err(conn_err(p, &e).into());
         }
     };
-    let ok = matches!(result, AuthResult::Success) || ki == Some(Some(true));
+    // Keyboard-interactive: instead of a password the server takes, or as a second
+    // step after a key or password (partial success), e.g. a one-time code.
+    let mut ki = None;
+    if let AuthResult::Failure { remaining_methods, partial_success } = &result {
+        let password_way = p.auth == AuthMethod::Password && !partial_success;
+        if remaining_methods.contains(&MethodKind::KeyboardInteractive) && (password_way || *partial_success) {
+            let pw = if password_way || p.auth == AuthMethod::Password { secret } else { None };
+            let wait = if prompter.is_some() { AUTH_TIMEOUT + PROMPT_WAIT } else { AUTH_TIMEOUT };
+            match with_timeout(wait, "Signing in", keyboard_interactive(&mut handle, &p.username, pw, prompter.as_ref())).await {
+                Ok(k) => ki = Some(k),
+                Err(e) => {
+                    st.record("Sign in", false, e.to_string());
+                    return Err(conn_err(p, &e).into());
+                }
+            }
+        }
+    }
+    let ok = matches!(result, AuthResult::Success) || ki == Some(Ki::Success);
     if !ok {
-        if ki == Some(None) {
-            st.record("Sign in", false, "The server asks for extra verification (e.g. a one-time code).");
-            return Err(NexusError::new(ErrorKind::AuthenticationFailed, "The server asks for additional verification (such as a one-time code), which NEXUS does not support yet.")
-                .op("authenticate")
-                .provider("sftp")
-                .into());
+        match ki {
+            Some(Ki::NeedsUser) => {
+                st.record("Sign in", false, "The server asks an extra question (e.g. a one-time code).");
+                let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+                return Err(NexusError::new(ErrorKind::AuthenticationFailed, "The server asks an extra question when signing in (such as a one-time code).")
+                    .op("authenticate")
+                    .provider("sftp")
+                    .hint("Connect from the Connections list to answer it.")
+                    .into());
+            }
+            Some(Ki::Cancelled) => {
+                st.record("Sign in", false, "Cancelled, or no answer in time.");
+                let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+                return Err(NexusError::new(ErrorKind::Cancelled, "Signing in was cancelled, or the server's question wasn't answered in time.").op("authenticate").provider("sftp").into());
+            }
+            Some(Ki::Failure { asked: true }) => {
+                st.record("Sign in", false, "The server didn't accept the answers.");
+                let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+                return Err(NexusError::new(ErrorKind::AuthenticationFailed, "The server didn't accept the answers (for example the password or the one-time code).")
+                    .op("authenticate")
+                    .provider("sftp")
+                    .hint("One-time codes change every few seconds; connect again and use a fresh code.")
+                    .into());
+            }
+            _ => {}
         }
         let methods: Vec<MethodKind> = match &result {
             AuthResult::Failure { remaining_methods, .. } => remaining_methods.to_vec(),

@@ -49,7 +49,7 @@ timing, so you can see where it stops:
 | did not answer | Wrong address, computer off, or a firewall blocking the port. |
 | server name could not be found | Typo in the host name; try the IP address. |
 | rejected the login | Wrong user/password, or the key isn't in `authorized_keys`. The technical details list the methods the server accepts. |
-| additional verification (one-time code) | Two-factor prompts are not supported yet. |
+| additional verification (one-time code) | The server asks for a second step, such as a code from an authenticator app. NEXUS shows the server's question in a dialog while the server waits (about two minutes); type a fresh code. Answers are sent only to the server and never saved. Background reconnects can't answer, so a dropped two-factor session asks you to connect again. |
 | couldn't reach an SSH agent | The OpenSSH Authentication Agent service isn't running and Pageant isn't open. |
 | agent is running but holds no keys | Add your key with `ssh-add`. |
 | Signed in, but SFTP did not start | The account is limited to a shell, or SFTP is disabled on the server. |

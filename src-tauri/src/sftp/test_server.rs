@@ -28,6 +28,8 @@ pub struct TestServer {
     pub port: u16,
     pub host_key: PublicKey,
     pub root: PathBuf,
+    /// When set, sign-in needs the password and then this code (keyboard-interactive).
+    pub otp: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -42,26 +44,38 @@ struct Accounts {
     user: String,
     password: String,
     authorized: Option<PublicKey>,
+    otp: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// Start serving `root`. Accepts `user`/`password`, and `authorized` keys if given.
 pub async fn start(root: PathBuf, user: &str, password: &str, authorized: Option<PublicKey>, port: u16) -> std::io::Result<TestServer> {
+    start_with(root, user, password, authorized, port, None).await
+}
+
+/// Makes the server's host certificate from its host key and port.
+pub type CertMaker = Box<dyn FnOnce(&PrivateKey, u16) -> russh::keys::Certificate + Send>;
+
+/// As `start`, optionally also presenting a host certificate.
+pub async fn start_with(root: PathBuf, user: &str, password: &str, authorized: Option<PublicKey>, port: u16, cert: Option<CertMaker>) -> std::io::Result<TestServer> {
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).expect("host key");
     let host_key = key.public_key().clone();
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+    let port = listener.local_addr()?.port();
+    let certificates = cert.map(|make| vec![make(&key, port)]).unwrap_or_default();
     let config = Arc::new(server::Config {
         keys: vec![key],
+        certificates,
         auth_rejection_time: std::time::Duration::from_millis(50),
         auth_rejection_time_initial: Some(std::time::Duration::from_millis(0)),
         ..Default::default()
     });
-    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
-    let port = listener.local_addr()?.port();
-    let accounts = Accounts { user: user.into(), password: password.into(), authorized };
+    let otp = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let accounts = Accounts { user: user.into(), password: password.into(), authorized, otp: otp.clone() };
     let served = root.clone();
     let task = tokio::spawn(async move {
         loop {
             let Ok((socket, _)) = listener.accept().await else { break };
-            let handler = SshHandler { accounts: accounts.clone(), root: served.clone(), channels: HashMap::new() };
+            let handler = SshHandler { accounts: accounts.clone(), root: served.clone(), channels: HashMap::new(), ki_stage: 0 };
             let config = config.clone();
             tokio::spawn(async move {
                 if let Ok(s) = server::run_stream(config, socket, handler).await {
@@ -70,23 +84,46 @@ pub async fn start(root: PathBuf, user: &str, password: &str, authorized: Option
             });
         }
     });
-    Ok(TestServer { port, host_key, root, task })
+    Ok(TestServer { port, host_key, root, otp, task })
 }
 
 struct SshHandler {
     accounts: Accounts,
     root: PathBuf,
     channels: HashMap<ChannelId, Channel<Msg>>,
+    ki_stage: u8,
 }
 
 impl server::Handler for SshHandler {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        if self.accounts.otp.lock().unwrap().is_some() {
+            // Two-factor mode: only keyboard-interactive (password, then a code).
+            return Ok(Auth::Reject { proceed_with_methods: Some(russh::MethodSet::from(&[russh::MethodKind::KeyboardInteractive][..])), partial_success: false });
+        }
         if user == self.accounts.user && password == self.accounts.password {
             Ok(Auth::Accept)
         } else {
             Ok(Auth::reject())
+        }
+    }
+
+    async fn auth_keyboard_interactive<'a>(&'a mut self, user: &str, _submethods: &str, response: Option<server::Response<'a>>) -> Result<Auth, Self::Error> {
+        let Some(code) = self.accounts.otp.lock().unwrap().clone() else { return Ok(Auth::reject()) };
+        let ask = |text: &'static str, echo: bool| Auth::Partial { name: "".into(), instructions: "".into(), prompts: vec![(text.into(), echo)].into() };
+        let Some(mut r) = response else {
+            self.ki_stage = 0;
+            return Ok(ask("Password: ", false));
+        };
+        let answer = r.next().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        match self.ki_stage {
+            0 if user == self.accounts.user && answer == self.accounts.password => {
+                self.ki_stage = 1;
+                Ok(ask("Verification code: ", false))
+            }
+            1 if answer == code => Ok(Auth::Accept),
+            _ => Ok(Auth::reject()),
         }
     }
 

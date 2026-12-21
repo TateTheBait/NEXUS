@@ -519,3 +519,118 @@ async fn storage_analysis_and_duplicates_work_over_sftp() {
     }
     panic!("duplicates didn't finish");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_time_codes_are_asked_for_and_answered() {
+    let e = env().await;
+    // Trust the host key and sign in once normally.
+    let (id, _) = connected(&e).await;
+    e.mgr.disconnect(id);
+    *e.server.otp.lock().unwrap() = Some("424242".into());
+
+    // The UI side: answer each question with whatever `reply` says; record what was asked.
+    let asked: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let reply: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(Some("424242".into())));
+    let (mgr, a, r) = (e.mgr.clone(), asked.clone(), reply.clone());
+    e.mgr.on_prompt(Arc::new(move |req| {
+        a.lock().unwrap().push(format!("{}|{}|{}", req.connection_id, req.prompt.prompts[0].text, req.prompt.prompts[0].echo));
+        let answer = r.lock().unwrap().clone().map(|c| vec![c]);
+        let (mgr, rid) = (mgr.clone(), req.request_id);
+        // Answer from another task, as the UI would, after the question was sent.
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            mgr.answer_prompt(rid, answer).unwrap();
+        });
+    }));
+
+    // Right code: the password answers "Password:", the user answers the code.
+    match e.mgr.connect(id, Some(PASS.into()), false).await.unwrap() {
+        ConnectOutcome::Connected { .. } => {}
+        other => panic!("expected Connected, got {other:?}"),
+    }
+    assert_eq!(asked.lock().unwrap().as_slice(), [format!("{id}|Verification code: |false")], "only the code is put to the user");
+    e.mgr.disconnect(id);
+
+    // Wrong code: a clear failure, not a password re-prompt.
+    *reply.lock().unwrap() = Some("000000".into());
+    let err = e.mgr.connect(id, Some(PASS.into()), false).await.unwrap_err();
+    assert!(err.message.contains("didn't accept the answers"), "{}", err.message);
+
+    // Cancelled by the user.
+    *reply.lock().unwrap() = None;
+    let err = e.mgr.connect(id, Some(PASS.into()), false).await.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled, "{}", err.message);
+
+    // A connection test is interactive too.
+    *reply.lock().unwrap() = Some("424242".into());
+    let mut p = profile(e.server.port);
+    p.id = id;
+    let report = e.mgr.test(p, Some(PASS.into())).await;
+    assert!(report.ok, "{report:?}");
+    // An answer for a question nobody is waiting for is refused.
+    assert!(e.mgr.answer_prompt(999_999, None).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn host_certificates_from_a_trusted_authority_are_verified() {
+    use russh::keys::ssh_key::certificate::{Builder, CertType};
+    use russh::keys::{Algorithm, PrivateKey};
+    let ca = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let make = |principal: Option<&'static str>, valid: std::ops::Range<u64>, signer: PrivateKey| -> test_server::CertMaker {
+        Box::new(move |host: &PrivateKey, port: u16| {
+            let mut b = Builder::new([1u8; 16], host.public_key().key_data().clone(), valid.start, valid.end).unwrap();
+            b.cert_type(CertType::Host).unwrap();
+            match principal {
+                Some(p) => b.valid_principal(p.replace("PORT", &port.to_string())).unwrap(),
+                None => b.valid_principal(format!("[127.0.0.1]:{port}")).unwrap(),
+            };
+            b.sign(&signer).unwrap()
+        })
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let kh = dir.path().join("known_hosts");
+    // Unique per test run: other tests never read this file's patterns for their ports.
+    std::env::set_var("NEXUS_TEST_KNOWN_HOSTS", &kh);
+    let try_connect = |e: &Env, srv_port: u16| {
+        let saved = e.mgr.save(profile(srv_port), None).unwrap();
+        let mgr = e.mgr.clone();
+        async move { mgr.connect(saved.id, Some(PASS.into()), false).await }
+    };
+
+    // 1. A valid certificate from the trusted authority: connects with no key prompt.
+    let e = env().await;
+    let root = e.root.clone();
+    let good = test_server::start_with(root.clone(), USER, PASS, None, 0, Some(make(None, now - 60..now + 3600, ca.clone()))).await.unwrap();
+    fs::write(&kh, format!("@cert-authority [127.0.0.1]:{} {}\n", good.port, ca.public_key().to_openssh().unwrap())).unwrap();
+    match try_connect(&e, good.port).await.unwrap() {
+        ConnectOutcome::Connected { .. } => {}
+        other => panic!("a certificate from a trusted authority should connect, got {other:?}"),
+    }
+    assert!(e.store.known_hosts_for("127.0.0.1", good.port).unwrap().is_empty(), "nothing is added to NEXUS's own trusted keys");
+
+    // 2. Signed by someone else: refused, never offered as an unknown key.
+    let rogue = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let bad = test_server::start_with(root.clone(), USER, PASS, None, 0, Some(make(None, now - 60..now + 3600, rogue))).await.unwrap();
+    fs::write(&kh, format!("@cert-authority [127.0.0.1]:{} {}\n", bad.port, ca.public_key().to_openssh().unwrap())).unwrap();
+    let err = try_connect(&e, bad.port).await.unwrap_err();
+    assert!(err.message.contains("isn't signed by an authority"), "{}", err.message);
+
+    // 3. Expired.
+    let old = test_server::start_with(root.clone(), USER, PASS, None, 0, Some(make(None, now - 7200..now - 3600, ca.clone()))).await.unwrap();
+    fs::write(&kh, format!("@cert-authority [127.0.0.1]:{} {}\n", old.port, ca.public_key().to_openssh().unwrap())).unwrap();
+    let err = try_connect(&e, old.port).await.unwrap_err();
+    assert!(err.message.contains("expired"), "{}", err.message);
+
+    // 4. For another host.
+    let other = test_server::start_with(root.clone(), USER, PASS, None, 0, Some(make(Some("files.example.com"), now - 60..now + 3600, ca.clone()))).await.unwrap();
+    fs::write(&kh, format!("@cert-authority [127.0.0.1]:{} {}\n", other.port, ca.public_key().to_openssh().unwrap())).unwrap();
+    let err = try_connect(&e, other.port).await.unwrap_err();
+    assert!(err.message.contains("is for files.example.com"), "{}", err.message);
+
+    // 5. The authority is revoked.
+    fs::write(&kh, format!("@cert-authority [127.0.0.1]:{p} {k}\n@revoked * {k}\n", p = good.port, k = ca.public_key().to_openssh().unwrap())).unwrap();
+    let err = try_connect(&e, good.port).await.unwrap_err();
+    assert!(err.message.contains("revoked"), "{}", err.message);
+    std::env::remove_var("NEXUS_TEST_KNOWN_HOSTS");
+}

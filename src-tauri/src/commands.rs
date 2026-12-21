@@ -430,6 +430,13 @@ use crate::db::ConnectionProfile;
 use crate::sftp::{ConnectOutcome, ConnectionState, SftpManager, TestReport};
 use std::sync::Arc;
 
+/// The user's answers to a server question during sign-in (`None` = cancel).
+/// The answers are secrets: passed straight to the waiting sign-in, never stored or logged.
+#[tauri::command]
+pub fn connection_prompt_answer(sftp: State<'_, Arc<SftpManager>>, request_id: u64, answers: Option<Vec<String>>) -> NexusResult<()> {
+    sftp.answer_prompt(request_id, answers)
+}
+
 #[tauri::command]
 pub fn connections_list(sftp: State<'_, Arc<SftpManager>>) -> NexusResult<Vec<ConnectionState>> {
     sftp.list()

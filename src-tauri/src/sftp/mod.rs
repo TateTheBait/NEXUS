@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod provider;
 pub mod session;
+pub mod host_ca;
 #[cfg(any(test, feature = "dev-sftp-server"))]
 pub mod test_server;
 
@@ -102,6 +103,63 @@ pub struct SftpManager {
     /// Sessions that dropped and should be reconnected by `reconnect_dropped`.
     dropped: Mutex<HashSet<i64>>,
     notify: Mutex<Option<Notify>>,
+    prompts: Arc<PromptHub>,
+}
+
+/// A server question waiting for the user, as sent to the UI (no secrets in it).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptRequest {
+    pub request_id: u64,
+    pub connection_id: i64,
+    pub connection_name: String,
+    #[serde(flatten)]
+    pub prompt: session::AuthPrompt,
+}
+
+pub type PromptEmit = Arc<dyn Fn(&PromptRequest) + Send + Sync>;
+type Answers = Option<Vec<Zeroizing<String>>>;
+
+/// Server questions (one-time codes and the like) waiting for answers from the UI.
+#[derive(Default)]
+pub struct PromptHub {
+    emit: Mutex<Option<PromptEmit>>,
+    waiting: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Answers>>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl PromptHub {
+    fn prompter(self: &Arc<Self>, connection_id: i64, connection_name: String) -> Option<session::Prompter> {
+        // No UI listening (tests without one, or shutting down): nobody can answer.
+        self.emit.lock().unwrap().as_ref()?;
+        let hub = self.clone();
+        Some(Arc::new(move |prompt| {
+            let hub = hub.clone();
+            let name = connection_name.clone();
+            Box::pin(async move {
+                let request_id = hub.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                hub.waiting.lock().unwrap().insert(request_id, tx);
+                let emit = hub.emit.lock().unwrap().clone();
+                if let Some(emit) = emit {
+                    emit(&PromptRequest { request_id, connection_id, connection_name: name, prompt });
+                }
+                let r = tokio::time::timeout(session::PROMPT_WAIT, rx).await;
+                hub.waiting.lock().unwrap().remove(&request_id);
+                match r {
+                    Ok(Ok(a)) => a,
+                    _ => None,
+                }
+            })
+        }))
+    }
+
+    /// The user answered (or cancelled with `None`).
+    pub fn answer(&self, request_id: u64, answers: Option<Vec<String>>) -> NexusResult<()> {
+        let tx = self.waiting.lock().unwrap().remove(&request_id).ok_or_else(|| NexusError::new(ErrorKind::NotFound, "The server stopped waiting for this answer. Connect again.").op("authenticate"))?;
+        let _ = tx.send(answers.map(|v| v.into_iter().map(Zeroizing::new).collect()));
+        Ok(())
+    }
 }
 
 fn secret_target(protocol: &str, id: i64) -> String {
@@ -178,7 +236,17 @@ impl SftpManager {
             session_secrets: Mutex::new(HashMap::new()),
             dropped: Mutex::new(HashSet::new()),
             notify: Mutex::new(None),
+            prompts: Arc::new(PromptHub::default()),
         }
+    }
+
+    /// Server questions during sign-in are sent here (the app shows a dialog).
+    pub fn on_prompt(&self, f: PromptEmit) {
+        *self.prompts.emit.lock().unwrap() = Some(f);
+    }
+
+    pub fn answer_prompt(&self, request_id: u64, answers: Option<Vec<String>>) -> NexusResult<()> {
+        self.prompts.answer(request_id, answers)
     }
 
     /// Called whenever a connection's status changes (the app emits an event).
@@ -240,7 +308,7 @@ impl SftpManager {
                     break;
                 }
                 self.set_status(id, ConnStatus::Reconnecting, Some(format!("The connection was lost. Reconnecting (attempt {} of {})…", i + 1, RECONNECT_DELAYS.len())));
-                let r = self.connect_inner(id, secret.clone(), false).await;
+                let r = self.connect_inner(id, secret.clone(), false, false).await;
                 let last = i + 1 == RECONNECT_DELAYS.len();
                 match &r {
                     Err(_) if !last => continue,
@@ -385,12 +453,13 @@ impl SftpManager {
         if self.live(id).is_none() {
             self.set_status(id, ConnStatus::Connecting, None);
         }
-        let r = self.connect_inner(id, secret, remember).await;
+        let r = self.connect_inner(id, secret, remember, true).await;
         self.record(id, &r);
         r
     }
 
-    async fn connect_inner(&self, id: i64, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
+    /// `interactive`: the user started this, so server questions can be put to them.
+    async fn connect_inner(&self, id: i64, secret: Option<String>, remember: bool, interactive: bool) -> NexusResult<ConnectOutcome> {
         let profile = self.store.get_connection(id)?;
         if profile.protocol == "smb" {
             return self.connect_smb(profile, secret, remember).await;
@@ -407,7 +476,8 @@ impl SftpManager {
             None => None,
         };
         let known = self.store.known_hosts_for(&profile.host, profile.port)?;
-        let opened = match session::open(&profile, secret.as_deref(), known, None).await {
+        let prompter = if interactive { self.prompts.prompter(id, profile.name.clone()) } else { None };
+        let opened = match session::open(&profile, secret.as_deref(), known, None, prompter).await {
             Ok(o) => o,
             Err(OpenError::NeedsSecret { what, rejected }) => {
                 // A saved secret that the server rejects: ask again rather than fail.
@@ -505,7 +575,8 @@ impl SftpManager {
             Ok(k) => k,
             Err(e) => return TestReport { ok: false, steps, outcome: None, error: Some(e) },
         };
-        match session::open(&profile, secret.as_deref(), known, Some(&mut steps)).await {
+        let prompter = self.prompts.prompter(profile.id, profile.name.clone());
+        match session::open(&profile, secret.as_deref(), known, Some(&mut steps), prompter).await {
             Ok(o) => {
                 let _ = o.sftp.close().await;
                 let _ = o.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;

@@ -85,6 +85,10 @@ pub fn run() {
             sftp.on_change(Arc::new(move || {
                 let _ = conn_app.emit("connections://changed", ());
             }));
+            let prompt_app = app.handle().clone();
+            sftp.on_prompt(Arc::new(move |req| {
+                let _ = prompt_app.emit("connections://prompt", req);
+            }));
             let watch = sftp.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -157,6 +161,7 @@ pub fn run() {
             commands::preview_file,
             commands::system_icon,
             commands::read_image,
+            commands::connection_prompt_answer,
             commands::win_permissions,
             commands::set_win_attributes,
             commands::provider_space,
