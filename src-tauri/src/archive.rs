@@ -351,8 +351,6 @@ fn list_zip(path: &Path) -> Result<Vec<RawEntry>, String> {
             r.unreadable = Some("uses a ZIP compression method NEXUS doesn't support yet (only Stored and Deflate).".into());
         } else if f.encrypted() && !r.is_dir {
             r.encrypted = true;
-        } else if r.method == Method::Other && !r.is_dir {
-            r.unreadable = Some("uses a ZIP compression method NEXUS doesn't support yet (only Stored and Deflate).".into());
         }
         out.push(r);
     }
