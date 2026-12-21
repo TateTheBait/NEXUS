@@ -437,20 +437,86 @@ async fn classic_zip_encryption_needs_the_right_password() {
     assert!(read_all(&m, &pid, "/hello.txt").is_err());
 }
 
+fn big_lf() -> Vec<u8> {
+    (0..20_000).map(|i| format!("line {i} of a compressible text file\n")).collect::<String>().into_bytes()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn aes_zip_and_encrypted_7z_are_explained() {
+async fn aes_zip_needs_the_right_password() {
+    // tests/fixtures/aes-mixed.zip, made with 7-Zip (-mem=AES256), password "nexus pw":
+    // hello.txt (stored) and big.txt (deflate).
     let d = tempfile::tempdir().unwrap();
     let (m, _) = manager();
-    let info = m.open("local", &fixture(d.path(), "aes.zip"), None).await.unwrap();
-    assert_eq!(info.encrypted_files, 0);
-    let e = io_to_nexus(read_all(&m, &info.provider_id, "/hello.txt").unwrap_err(), "read", &info.provider_id);
-    assert_eq!(e.kind, ErrorKind::Unsupported);
-    assert!(e.message.contains("AES"), "{}", e.message);
+    let info = m.open("local", &fixture(d.path(), "aes-mixed.zip"), None).await.unwrap();
+    assert_eq!((info.files, info.encrypted_files), (2, 2));
+    let pid = info.provider_id.clone();
+    assert_eq!(io_to_nexus(read_all(&m, &pid, "/hello.txt").unwrap_err(), "read", &pid).kind, ErrorKind::PasswordRequired);
 
-    let info = m.open("local", &fixture(d.path(), "encrypted.7z"), None).await.unwrap();
-    let e = io_to_nexus(read_all(&m, &info.provider_id, "/hello.txt").unwrap_err(), "read", &info.provider_id);
-    assert_eq!(e.kind, ErrorKind::Unsupported);
-    assert!(e.message.contains("AES-256"), "{}", e.message);
+    let e = m.unlock(&pid, pw("nexus PW")).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PasswordRequired);
+    assert!(e.message.contains("wrong") && !e.message.contains("nexus"), "{}", e.message);
+
+    assert!(m.unlock(&pid, pw("nexus pw")).unwrap().password_set);
+    assert_eq!(read_all(&m, &pid, "/hello.txt").unwrap(), b"hello aes\n");
+    assert_eq!(read_all(&m, &pid, "/big.txt").unwrap(), big_lf());
+
+    // AES-128 too.
+    let info = m.open("local", &fixture(d.path(), "aes128.zip"), None).await.unwrap();
+    m.unlock(&info.provider_id, pw("nexus pw")).unwrap();
+    assert_eq!(read_all(&m, &info.provider_id, "/hello.txt").unwrap(), b"hello aes\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tampered_aes_zip_fails_its_authentication_check() {
+    let d = tempfile::tempdir().unwrap();
+    let z = fixture(d.path(), "aes-mixed.zip");
+    // Flip one encrypted byte in the middle of big.txt's data (well past every header).
+    let mut bytes = fs::read(&z).unwrap();
+    let mid = bytes.len() / 2;
+    bytes[mid] ^= 0x40;
+    fs::write(&z, bytes).unwrap();
+    let (m, _) = manager();
+    let info = m.open("local", &z, None).await.unwrap();
+    let pid = info.provider_id.clone();
+    // hello.txt (the smallest) is intact, so the password is accepted...
+    m.unlock(&pid, pw("nexus pw")).unwrap();
+    // ...but the damaged file never reads as if it were fine.
+    let e = read_all(&m, &pid, "/big.txt").unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn encrypted_7z_files() {
+    // tests/fixtures/encrypted-files.7z: 7-Zip, AES-256, file list not encrypted, password "nexus pw".
+    let d = tempfile::tempdir().unwrap();
+    let (m, _) = manager();
+    let info = m.open("local", &fixture(d.path(), "encrypted-files.7z"), None).await.unwrap();
+    assert_eq!((info.files, info.encrypted_files, info.password_set), (2, 2, false));
+    let pid = info.provider_id.clone();
+    assert_eq!(io_to_nexus(read_all(&m, &pid, "/hello.txt").unwrap_err(), "read", &pid).kind, ErrorKind::PasswordRequired);
+    let e = m.unlock(&pid, pw("wrong")).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PasswordRequired);
+    assert!(!m.list().iter().find(|a| a.provider_id == pid).unwrap().password_set);
+    m.unlock(&pid, pw("nexus pw")).unwrap();
+    assert_eq!(read_all(&m, &pid, "/hello.txt").unwrap(), b"hello aes\n");
+    assert_eq!(read_all(&m, &pid, "/big.txt").unwrap(), big_lf());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn encrypted_7z_file_list() {
+    // tests/fixtures/encrypted-list.7z: 7-Zip -mhe=on (the file list is encrypted too).
+    let d = tempfile::tempdir().unwrap();
+    let z = fixture(d.path(), "encrypted-list.7z");
+    let (m, _) = manager();
+    let e = m.open("local", &z, None).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PasswordRequired, "{}", e.message);
+    let e = m.open("local", &z, Some(pw("wrong"))).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::PasswordRequired);
+    assert!(e.message.contains("wrong"));
+    let info = m.open("local", &z, Some(pw("nexus pw"))).await.unwrap();
+    assert!(info.password_set);
+    assert_eq!(info.files, 2);
+    assert_eq!(read_all(&m, &info.provider_id, "/big.txt").unwrap(), big_lf());
 }
 
 #[tokio::test(flavor = "multi_thread")]

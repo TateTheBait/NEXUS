@@ -101,7 +101,7 @@ See ARCHITECTURE.md. Additions this phase:
 
 ## Tests (2026-12-21)
 
-- Rust `cargo test --offline --lib`: **103 passed**, 5 ignored (Recycle Bin, Credential Manager, three
+- Rust `cargo test --offline --lib`: **106 passed**, 5 ignored (Recycle Bin, Credential Manager, three
   SMB tests that need this PC's SMB server or the network).
 - Frontend `vitest`: **44 passed**. `tsc --noEmit` clean.
 
@@ -138,8 +138,8 @@ See ARCHITECTURE.md. Additions this phase:
   SFTP has only been tested against NEXUS's own russh-based test server, not OpenSSH or a NAS yet.
 - SFTP: permissions, links, free space, two-factor prompts and host certificates are not implemented.
   The SSH agent path is tested against a test agent, not yet the real Windows agent or Pageant.
-- Not supported yet: AES-encrypted ZIP and encrypted 7z (need the aes/cbc/pbkdf2/hmac crates, which
-  aren't in the offline cache), multi-part RAR (no complete test set available).
+- Not supported yet: multi-part RAR (no complete test set available). AES ZIP and encrypted 7z are
+  unit-tested; their password prompt hasn't been tried on screen.
 
 - **Drag-and-drop between panes and onto Bookmarks is not verified on screen.** Synthetic mouse input
   could not start WebView2's native drag loop; the code path is the same `startTransfer` used by the

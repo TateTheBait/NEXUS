@@ -49,7 +49,7 @@ TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · rus
 [CONNECTION_HELP](CONNECTION_HELP.md) · [TESTING](TESTING.md)
 
 ## Known limitations
-- No FTP, WebDAV, cloud or object storage yet. Multi-part archives, AES-encrypted ZIP and encrypted 7z are not supported (classic ZIP encryption and RAR passwords are).
+- No FTP, WebDAV, cloud or object storage yet. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
 - The installer is not code-signed, so Windows SmartScreen warns before running it.
 - Layout persistence uses browser storage until SQLite lands.
 

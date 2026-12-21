@@ -12,11 +12,11 @@
 //!   instead of filling the disk. ZIP entries are also checked against their
 //!   CRC-32; RAR, 7z and gzip check their own CRCs while decoding.
 //! - If the archive file changes after it was opened, reads are refused.
-//! - Password-protected entries: classic ZIP encryption and RAR are decrypted
-//!   once the user enters the password. The password is kept in memory for the
-//!   open archive only (wiped when it closes) and never stored or logged. AES
-//!   ZIP and encrypted 7z are reported as unsupported. Multi-volume parts and
-//!   unsupported methods are reported as unsupported.
+//! - Password-protected entries: ZIP (classic and WinZip AES), RAR and 7z
+//!   (AES-256, including encrypted file lists) are decrypted once the user
+//!   enters the password. The password is kept in memory for the open archive
+//!   only (wiped when it closes) and never stored or logged. Multi-volume parts
+//!   and unsupported methods are reported as unsupported.
 //!
 //! ZIP entries are read directly (the format allows random access). The other
 //! formats can only be decoded from the start, so the first read unpacks the
@@ -138,6 +138,8 @@ struct ZNode {
     encrypted: bool,
     /// ZIP only: the two values the last byte of a decrypted encryption header may equal.
     check: (u8, u8),
+    /// ZIP only: WinZip AES encryption instead of the classic kind.
+    aes: Option<winzip_aes::AesField>,
     // ZIP only: where the data is and how to check it.
     data_start: u64,
     crc: u32,
@@ -156,6 +158,7 @@ struct RawEntry {
     unreadable: Option<String>,
     encrypted: bool,
     check: (u8, u8),
+    aes: Option<winzip_aes::AesField>,
     data_start: u64,
     crc: u32,
     method: Method,
@@ -163,7 +166,7 @@ struct RawEntry {
 
 impl RawEntry {
     fn new(name: String, is_dir: bool, size: u64, modified: Option<i64>) -> Self {
-        RawEntry { name, is_dir, size, compressed: 0, modified, skip: None, unreadable: None, encrypted: false, check: (0, 0), data_start: 0, crc: 0, method: Method::Other }
+        RawEntry { name, is_dir, size, compressed: 0, modified, skip: None, unreadable: None, encrypted: false, check: (0, 0), aes: None, data_start: 0, crc: 0, method: Method::Other }
     }
 }
 
@@ -324,10 +327,26 @@ fn list_zip(path: &Path) -> Result<Vec<RawEntry>, String> {
             zip::CompressionMethod::Deflated => Method::Deflated,
             _ => Method::Other,
         };
+        let aes = if f.encrypted() { f.extra_data().and_then(winzip_aes::AesField::parse) } else { None };
+        if let Some(a) = aes {
+            // The real method is in the AES field; the entry itself says 99.
+            r.method = match a.method {
+                0 => Method::Stored,
+                8 => Method::Deflated,
+                _ => Method::Other,
+            };
+        }
         if f.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             r.skip = Some("symbolic link (not extracted)".into());
-        } else if f.encrypted() && f.extra_data().is_some_and(has_aes_field) {
-            r.unreadable = Some("uses AES encryption, which this version of NEXUS can't decrypt yet. Classic ZIP encryption works.".into());
+        } else if let Some(a) = aes.filter(|_| !r.is_dir) {
+            if a.key_len().is_none() {
+                r.unreadable = Some("uses an AES key length NEXUS doesn't recognise.".into());
+            } else if r.method == Method::Other {
+                r.unreadable = Some("uses a ZIP compression method NEXUS doesn't support yet (only Stored and Deflate).".into());
+            } else {
+                r.encrypted = true;
+                r.aes = Some(a);
+            }
         } else if r.method == Method::Other && !r.is_dir {
             r.unreadable = Some("uses a ZIP compression method NEXUS doesn't support yet (only Stored and Deflate).".into());
         } else if f.encrypted() && !r.is_dir {
@@ -368,16 +387,18 @@ fn list_rar(path: &Path, password: Option<&str>) -> Result<Vec<RawEntry>, ListEr
     Ok(out)
 }
 
-fn list_7z(path: &Path) -> Result<Vec<RawEntry>, String> {
-    let reader = sevenz_rust2::ArchiveReader::new(File::open(path).map_err(|e| e.to_string())?, sevenz_rust2::Password::empty()).map_err(|e| {
-        let m = format!("{e}");
-        if m.to_ascii_lowercase().contains("password") {
-            "The archive's file list is encrypted (AES-256), which this version of NEXUS can't decrypt yet.".to_string()
-        } else {
-            m
-        }
+fn seven_password(password: Option<&str>) -> sevenz_rust2::Password {
+    password.map(sevenz_rust2::Password::from).unwrap_or_else(sevenz_rust2::Password::empty)
+}
+
+fn list_7z(path: &Path, password: Option<&str>) -> Result<Vec<RawEntry>, ListError> {
+    let mut file = File::open(path).map_err(|e| ListError::Other(e.to_string()))?;
+    let a = sevenz_rust2::Archive::read(&mut file, &seven_password(password)).map_err(|e| match e {
+        sevenz_rust2::Error::PasswordRequired => ListError::Password(LIST_PASSWORD),
+        // With an encrypted file list, a wrong password decrypts to garbage, which fails to parse.
+        _ if password.is_some() => ListError::Password("The password is wrong."),
+        e => ListError::Other(format!("{e}")),
     })?;
-    let a = reader.archive();
     let aes_block: Vec<bool> = a.blocks.iter().map(|b| b.coders.iter().any(|c| c.encoder_method_id() == sevenz_rust2::EncoderMethod::ID_AES256_SHA256)).collect();
     Ok(a
         .files
@@ -393,7 +414,7 @@ fn list_7z(path: &Path) -> Result<Vec<RawEntry>, String> {
             } else if f.has_windows_attributes && f.windows_attributes & 0x400 != 0 {
                 r.skip = Some("link or junction (not extracted)".into());
             } else if a.stream_map.file_block_index.get(i).copied().flatten().and_then(|b| aes_block.get(b)).copied().unwrap_or(false) {
-                r.unreadable = Some("is encrypted with AES-256, which this version of NEXUS can't decrypt in 7z archives yet.".into());
+                r.encrypted = true;
             }
             r
         })
@@ -462,7 +483,7 @@ impl ArchiveIndex {
         let raw = match format {
             Format::Zip => list_zip(&archive).map_err(ListError::Other),
             Format::Rar => list_rar(&archive, password.as_deref().map(|s| s.as_str())),
-            Format::SevenZ => list_7z(&archive).map_err(ListError::Other),
+            Format::SevenZ => list_7z(&archive, password.as_deref().map(|s| s.as_str())),
             f if f.is_single_file() => list_single(f, &archive).map_err(ListError::Other),
             f => list_tar(f, &archive).map_err(ListError::Other),
         }
@@ -475,7 +496,7 @@ impl ArchiveIndex {
         }
 
         let mut nodes: BTreeMap<String, ZNode> = BTreeMap::new();
-        let dir_node = |m: Option<i64>| ZNode { is_dir: true, size: 0, compressed: 0, modified: m, unreadable: None, encrypted: false, check: (0, 0), data_start: 0, crc: 0, method: Method::Stored };
+        let dir_node = |m: Option<i64>| ZNode { is_dir: true, size: 0, compressed: 0, modified: m, unreadable: None, encrypted: false, check: (0, 0), aes: None, data_start: 0, crc: 0, method: Method::Stored };
         nodes.insert("/".into(), dir_node(None));
         let mut by_raw = HashMap::new();
         let mut skipped = vec![];
@@ -513,7 +534,7 @@ impl ArchiveIndex {
                 skip(&r.name, "a file in the archive has the same name as one of its folders");
                 continue;
             }
-            let node = ZNode { is_dir: r.is_dir, size: r.size, compressed: r.compressed, modified: r.modified, unreadable: r.unreadable, encrypted: r.encrypted, check: r.check, data_start: r.data_start, crc: r.crc, method: r.method };
+            let node = ZNode { is_dir: r.is_dir, size: r.size, compressed: r.compressed, modified: r.modified, unreadable: r.unreadable, encrypted: r.encrypted, check: r.check, aes: r.aes, data_start: r.data_start, crc: r.crc, method: r.method };
             match nodes.get_mut(&path) {
                 Some(existing) if existing.is_dir && r.is_dir => existing.modified = node.modified,
                 Some(_) => skip(&r.name, "duplicate name (only the first is shown)"),
@@ -558,6 +579,7 @@ impl ArchiveIndex {
     /// Check a password against the archive and keep it (in memory) if it's right.
     /// ZIP: the smallest encrypted file is decrypted in full (header byte and CRC-32).
     /// RAR: that file is test-extracted by the RAR library.
+    /// 7z: the block holding that file is decoded up to its end (CRC-32 checked).
     fn unlock(&self, password: Zeroizing<String>) -> NexusResult<()> {
         let err = |e: io::Error| io_to_nexus(e, "unlock_archive", &self.pid);
         if password.is_empty() {
@@ -595,6 +617,25 @@ impl ArchiveIndex {
                     }
                     // Solid archives must be decoded in order: test the files before it too.
                     arc = if h.entry().is_file() { h.test() } else { h.skip() }.map_err(|e| err(bad(e)))?;
+                }
+                *self.password.lock().unwrap() = Some(password);
+            }
+            Format::SevenZ => {
+                let raw = self.by_raw.iter().find(|(_, p)| *p == path).map(|(r, _)| r.clone()).ok_or_else(|| err(io::Error::other("The archive's index is inconsistent.")))?;
+                let pw = seven_password(Some(password.as_str()));
+                let mut file = File::open(&self.archive).map_err(err)?;
+                let a = sevenz_rust2::Archive::read(&mut file, &pw).map_err(|_| err(wrong_password()))?;
+                let index = a.files.iter().position(|f| f.name == raw).ok_or_else(|| err(io::Error::other("The file to check was not found in the archive.")))?;
+                let block = a.stream_map.file_block_index.get(index).copied().flatten().ok_or_else(|| err(io::Error::other("The file to check has no data in the archive.")))?;
+                let mut found = false;
+                let res = sevenz_rust2::BlockDecoder::new(1, block, &a, &pw, &mut file).for_each_entries(&mut |entry, r| {
+                    io::copy(r, &mut io::sink())?;
+                    found = entry.name == raw;
+                    Ok(!found)
+                });
+                // A wrong password decrypts to data that fails to decode or fails its CRC.
+                if res.is_err() || !found {
+                    return Err(err(wrong_password()));
                 }
                 *self.password.lock().unwrap() = Some(password);
             }
@@ -658,7 +699,10 @@ impl ArchiveIndex {
             let raw = BufReader::new(f).take(n.compressed);
             let raw: Box<dyn Read + Send> = if n.encrypted {
                 let pw = self.password.lock().unwrap().clone().ok_or_else(|| password_needed(&p))?;
-                Box::new(ZipCryptoReader::open(raw, pw.as_bytes(), n.check, &p)?)
+                match n.aes {
+                    Some(field) => Box::new(winzip_aes::AesReader::open(raw, n.compressed, field, pw.as_bytes(), &p)?),
+                    None => Box::new(ZipCryptoReader::open(raw, pw.as_bytes(), n.check, &p)?),
+                }
             } else {
                 Box::new(raw)
             };
@@ -666,7 +710,9 @@ impl ArchiveIndex {
                 Method::Stored => raw,
                 _ => Box::new(flate2::read::DeflateDecoder::new(raw)),
             };
-            return Ok(Box::new(Checked { inner, expected: n.size, crc: Some(n.crc), read: 0, hasher: crc32fast::Hasher::new(), name: p }));
+            // AE-2 stores no CRC-32 (its MAC checks the data instead).
+            let crc = (n.aes.map(|a| a.vendor_version) != Some(2)).then_some(n.crc);
+            return Ok(Box::new(Checked { inner, expected: n.size, crc, read: 0, hasher: crc32fast::Hasher::new(), name: p }));
         }
         let root = self.ensure_unpacked()?;
         let file = root.join(p.trim_start_matches('/').replace('/', "\\"));
@@ -783,7 +829,8 @@ impl ArchiveIndex {
                 Ok(())
             }
             Format::SevenZ => {
-                let mut reader = sevenz_rust2::ArchiveReader::new(File::open(&self.archive)?, sevenz_rust2::Password::empty()).map_err(|e| to_io(format!("{e}")))?;
+                let pw = self.password.lock().unwrap().clone();
+                let mut reader = sevenz_rust2::ArchiveReader::new(File::open(&self.archive)?, seven_password(pw.as_deref().map(|s| s.as_str()))).map_err(|e| to_io(format!("{e}")))?;
                 let mut failure: Option<io::Error> = None;
                 let res = reader.for_each_entries(|entry, r| {
                     if let Some((dest, size)) = (!entry.is_directory).then(|| self.target(&entry.name, &mut written)).flatten() {
@@ -799,7 +846,11 @@ impl ArchiveIndex {
                 if let Some(e) = failure {
                     return Err(e);
                 }
-                res.map_err(|e| to_io(format!("{e}")))
+                res.map_err(|e| match e {
+                    sevenz_rust2::Error::PasswordRequired => password_needed("This archive"),
+                    sevenz_rust2::Error::MaybeBadPassword(_) => io::Error::new(io::ErrorKind::InvalidData, PasswordNeeded("The archive could not be decrypted: the password is wrong, or the archive is damaged.".into())),
+                    e => to_io(format!("{e}")),
+                })
             }
             f if f.is_single_file() => {
                 let (p, n) = self.nodes.iter().find(|(_, n)| !n.is_dir).ok_or_else(|| to_io("The archive is empty.".into()))?;
@@ -919,19 +970,6 @@ fn rar_list_error(e: unrar::error::UnrarError) -> ListError {
         unrar::error::Code::BadData | unrar::error::Code::BadArchive => ListError::Other(format!("{e} (if the file list is password-protected, the password may be wrong)")),
         _ => ListError::Other(format!("{e}")),
     }
-}
-
-/// Whether a ZIP entry's extra data has the WinZip AES field (0x9901).
-fn has_aes_field(mut extra: &[u8]) -> bool {
-    while extra.len() >= 4 {
-        let id = u16::from_le_bytes([extra[0], extra[1]]);
-        let len = u16::from_le_bytes([extra[2], extra[3]]) as usize;
-        if id == 0x9901 {
-            return true;
-        }
-        extra = extra.get(4 + len..).unwrap_or(&[]);
-    }
-    false
 }
 
 // Classic ZIP encryption ("ZipCrypto"), PKWARE APPNOTE §6.1. Weak by today's
@@ -1244,6 +1282,8 @@ impl ArchiveManager {
             .ok_or_else(|| NexusError::new(ErrorKind::NotConnected, "This archive is closed.").provider(provider_id).hint("Open the archive file again from its folder."))
     }
 }
+
+mod winzip_aes;
 
 #[cfg(test)]
 mod tests;
