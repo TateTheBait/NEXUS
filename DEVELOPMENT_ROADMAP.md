@@ -12,7 +12,7 @@ Each milestone ends with: tests run, behaviour verified in the running app, docs
 | 3 | Local file manager | 🟡 | Browsing, context menus, copy/move/rename/delete, new folder, bookmarks done and verified. Drag-and-drop needs a real-mouse check. Previews, list/grid views outstanding. |
 | 4 | Connections | 🟡 **← current** | Connection manager, Quick Connect, tooltips, help panel, Test Connection, Credential Manager, real SFTP with host-key verification, and SMB shares done. Hand checks of password prompts and a real NAS outstanding. |
 | 5 | Transfers | 🟡 core done in Phase 3 | Queue, progress, cancel, retry, conflicts, verification. Built once in Rust and reused by every provider. |
-| 6 | Storage analyzer | ⬜ | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
+| 6 | Storage analyzer | 🟡 built, on-screen check pending | Real scan, ECharts treemap/sunburst, largest files, categories, duplicates (size → hash), locate in explorer. |
 | 7 | Archives | ⬜ | ZIP browse/extract/create via `safe_join`. |
 | 8 | Automation & search | ⬜ | Post-MVP unless time allows. |
 | 9 | Polish & delivery | ⬜ | Installer, README screenshots, demo run-through. |

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Loader2, PieChart, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -8,7 +8,8 @@ import { api } from "../../lib/ipc";
 import { baseName, parentOf, samePath } from "../../lib/paths";
 import { filterEntries, sortEntries } from "../../lib/sort";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { connectionIdOf, isAvailable, isContainer, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { connectionIdOf, isAvailable, isContainer, usesWindowsPaths, type Capability, type Entry, type NexusError } from "../../types/nexus";
+import { openAnalyzer } from "../workspace/dock";
 import { connect } from "../connections/connect";
 import { qk, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
@@ -211,6 +212,11 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         ) : (
           <IconButton label="Filter this folder (Ctrl+F)" onClick={() => setFilterOpen(true)}>
             <Search size={13} />
+          </IconButton>
+        )}
+        {usesWindowsPaths(providerId) && (
+          <IconButton label="Analyze storage in this folder" onClick={() => openAnalyzer(providerId, path)}>
+            <PieChart size={13} />
           </IconButton>
         )}
       </div>

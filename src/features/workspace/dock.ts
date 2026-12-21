@@ -1,6 +1,7 @@
 import type { DockviewApi } from "dockview-react";
 import { useWorkspace } from "../../stores/workspace";
 import type { BrowserParams } from "../browser/FileBrowserPanel";
+import { baseName } from "../../lib/paths";
 
 let dockApi: DockviewApi | null = null;
 export const setDockApi = (api: DockviewApi | null) => {
@@ -29,6 +30,28 @@ export function openLocation(providerId: string, path: string, newPane = false) 
   } else {
     addBrowserPane({ providerId, path });
   }
+}
+
+export interface AnalyzerParams {
+  providerId: string;
+  path: string;
+  /** Start scanning when the panel opens (cleared once started, so a restored layout doesn't rescan by itself). */
+  autoStart?: boolean;
+}
+
+/** Open a storage analysis of a folder as a tab next to the active pane. */
+export function openAnalyzer(providerId: string, path: string) {
+  if (!dockApi) return;
+  const ref = useWorkspace.getState().activePaneId ?? dockApi.panels.find((p) => p.id.startsWith("browser-"))?.id;
+  const params: AnalyzerParams = { providerId, path, autoStart: true };
+  const panel = dockApi.addPanel({
+    id: `analyzer-${Date.now().toString(36)}-${(counter++).toString(36)}`,
+    component: "analyzer",
+    title: `Analyze ${baseName(path) || path}`,
+    params,
+    position: ref && dockApi.getPanel(ref) ? { referencePanel: ref, direction: "within" } : undefined,
+  });
+  panel.api.setActive();
 }
 
 export type LayoutPreset = "single" | "dual";

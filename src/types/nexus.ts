@@ -258,3 +258,68 @@ export const connectionIdOf = (providerId: string): number | null => {
 };
 /** Providers whose paths are ordinary Windows paths (drive or \\server\share). */
 export const usesWindowsPaths = (providerId: string) => providerId === "local" || providerId.startsWith("smb:");
+
+// ---- Storage analyzer ----
+
+export type ScanStatus = "scanning" | "completed" | "cancelled" | "failed";
+export type FileCategory = "video" | "images" | "audio" | "documents" | "archives" | "code" | "programs" | "disk_images" | "other";
+
+export interface ScanProgress {
+  id: number;
+  providerId: string;
+  root: string;
+  status: ScanStatus;
+  files: number;
+  dirs: number;
+  bytes: number;
+  linksSkipped: number;
+  issueCount: number;
+  issues: { path: string; message: string }[];
+  current: string | null;
+  elapsedMs: number;
+  error: NexusError | null;
+}
+
+export interface TreeNode {
+  id: number;
+  name: string;
+  path: string;
+  size: number;
+  files: number;
+  dirs: number;
+  isDir: boolean;
+  isLink: boolean;
+  unreadable: boolean;
+  category?: FileCategory;
+  children?: TreeNode[];
+  rest?: { count: number; size: number };
+}
+
+export interface AnalyzedFile {
+  id: number;
+  path: string;
+  name: string;
+  size: number;
+  modified: number | null;
+  category: FileCategory;
+  remoteOnly: boolean;
+}
+
+export interface CategoryTotal {
+  category: FileCategory;
+  files: number;
+  bytes: number;
+}
+
+export type DupStatus = "not_started" | "running" | "completed" | "cancelled";
+export interface DuplicateReport {
+  status: DupStatus;
+  minSize: number;
+  candidateFiles: number;
+  hashedBytes: number;
+  totalBytes: number;
+  skippedRemoteOnly: number;
+  unreadable: number;
+  groups: { size: number; hash: string; paths: string[] }[];
+  reclaimableBytes: number;
+}

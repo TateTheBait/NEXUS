@@ -257,3 +257,70 @@ pub fn host_key_trust(sftp: State<'_, Arc<SftpManager>>, host: String, port: u16
 pub fn host_key_forget(sftp: State<'_, Arc<SftpManager>>, host: String, port: u16) -> NexusResult<usize> {
     sftp.forget_host_keys(&host, port)
 }
+
+// ---- Storage analyzer ------------------------------------------------------
+
+use crate::analyzer::{Analyzer, Category, CategoryTotal, DuplicateReport, FileItem, ScanProgress, TreeNode};
+type AnalyzerState<'a> = State<'a, std::sync::Arc<Analyzer>>;
+
+/// Scan a folder. Local drives and connected SMB shares only: their paths are
+/// read directly. SMB paths are checked against the share first.
+#[tauri::command]
+pub async fn analyzer_start(state: State<'_, AppState>, analyzer: AnalyzerState<'_>, provider_id: String, path: String) -> NexusResult<u64> {
+    let root = if provider_id == LOCAL_PROVIDER_ID {
+        normalize_local_path(&path)?.to_string_lossy().into_owned()
+    } else if provider_id.starts_with("smb:") {
+        let e = state.registry.get(&provider_id)?.stat(&path).await?;
+        e.path
+    } else {
+        return Err(NexusError::new(ErrorKind::Unsupported, "Storage analysis works on this PC's drives and SMB shares. Remote servers (SFTP) are not supported yet.")
+            .op("analyze")
+            .provider(&provider_id));
+    };
+    Ok(analyzer.start(provider_id, root))
+}
+
+#[tauri::command]
+pub fn analyzer_progress(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<ScanProgress> {
+    analyzer.progress(id)
+}
+
+#[tauri::command]
+pub fn analyzer_cancel(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<()> {
+    analyzer.cancel(id)
+}
+
+#[tauri::command]
+pub fn analyzer_close(analyzer: AnalyzerState<'_>, id: u64) {
+    analyzer.close(id)
+}
+
+#[tauri::command]
+pub fn analyzer_tree(analyzer: AnalyzerState<'_>, id: u64, node: u32, depth: u32, max_children: usize) -> NexusResult<TreeNode> {
+    analyzer.tree(id, node, depth, max_children)
+}
+
+#[tauri::command]
+pub fn analyzer_largest(analyzer: AnalyzerState<'_>, id: u64, limit: usize, category: Option<Category>) -> NexusResult<Vec<FileItem>> {
+    analyzer.largest_files(id, limit, category)
+}
+
+#[tauri::command]
+pub fn analyzer_categories(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<Vec<CategoryTotal>> {
+    analyzer.categories(id)
+}
+
+#[tauri::command]
+pub fn analyzer_duplicates_start(analyzer: AnalyzerState<'_>, id: u64, min_size: u64) -> NexusResult<()> {
+    analyzer.start_duplicates(id, min_size)
+}
+
+#[tauri::command]
+pub fn analyzer_duplicates_cancel(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<()> {
+    analyzer.cancel_duplicates(id)
+}
+
+#[tauri::command]
+pub fn analyzer_duplicates(analyzer: AnalyzerState<'_>, id: u64) -> NexusResult<DuplicateReport> {
+    analyzer.duplicates(id)
+}

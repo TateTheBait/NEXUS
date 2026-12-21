@@ -3,7 +3,7 @@ import { baseName, samePath } from "../../lib/paths";
 import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
 import { isContainer, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
-import { addBrowserPane } from "../workspace/dock";
+import { addBrowserPane, openAnalyzer } from "../workspace/dock";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
 import { addBookmark, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer } from "./actions";
@@ -24,6 +24,7 @@ export function addBookmarkCurrent(providerId: string, path: string) {
   return addBookmark(providerId, path, baseName(path));
 }
 
+const ANALYZE_UNSUPPORTED = "Storage analysis works on this PC's drives and SMB shares; SFTP servers are not supported yet.";
 const why = (ok: boolean, reason: string) => (ok ? false : reason);
 
 export function buildMenu(c: MenuContext): MenuEntry[] {
@@ -44,6 +45,7 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       "sep",
       { label: "Refresh", shortcut: "F5", onSelect: c.refresh },
       { label: "Bookmark this folder", shortcut: "Ctrl+D", onSelect: () => addBookmarkCurrent(c.providerId, c.path) },
+      { label: "Analyze storage", onSelect: () => openAnalyzer(c.providerId, c.path), disabled: why(usesWindowsPaths(c.providerId), ANALYZE_UNSUPPORTED) },
       { label: "Open in Windows Explorer", onSelect: () => api.revealInExplorer(c.path).catch((e) => toastError(e)), disabled: why(usesWindowsPaths(c.providerId), notHere) },
     ];
   }
@@ -55,6 +57,7 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       ? ([
           { label: "Open in new tab", onSelect: () => addBrowserPane({ providerId: c.providerId, path: folder.path }) },
           { label: "Open in other pane", onSelect: () => other && useWorkspace.getState().navigate(other, folder.path, c.providerId), disabled: why(!!other, "Open a second pane first.") },
+          { label: "Analyze storage", onSelect: () => openAnalyzer(c.providerId, folder.path), disabled: why(usesWindowsPaths(c.providerId), ANALYZE_UNSUPPORTED) },
         ] as MenuEntry[])
       : []),
     "sep",

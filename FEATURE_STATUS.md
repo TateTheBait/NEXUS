@@ -53,7 +53,7 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Feature | Status |
 |---|---|
 | SQLite for layouts/workspaces/history (store exists; settings + bookmarks use it) | 🟡 |
-| Storage analyzer with treemap | ⬜ |
+| Storage analyzer (scan, treemap, largest files, file types, duplicates) | 🟡 Built and unit-tested (6 Rust tests incl. junction loop and true-duplicate checks); not yet verified on screen |
 | ZIP browsing / safe extraction | ⬜ |
 | Previews, grid view, search | ⬜ |
 | Packaging (NSIS/MSI) | ⬜ |

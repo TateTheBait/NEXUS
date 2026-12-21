@@ -4,6 +4,7 @@ pub mod error;
 pub mod ops;
 pub mod path_safety;
 pub mod providers;
+pub mod analyzer;
 pub mod sftp;
 pub mod smb;
 pub mod transfer;
@@ -52,9 +53,25 @@ pub fn run() {
                 }
             });
             app.manage(transfer::TransferManager::new(emitter, 2, resolver));
+
+            let handle = app.handle().clone();
+            let progress: analyzer::ProgressEmitter = Arc::new(move |p| {
+                let _ = handle.emit("analyzer://progress", p);
+            });
+            app.manage(Arc::new(analyzer::Analyzer::new(progress)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::analyzer_start,
+            commands::analyzer_progress,
+            commands::analyzer_cancel,
+            commands::analyzer_close,
+            commands::analyzer_tree,
+            commands::analyzer_largest,
+            commands::analyzer_categories,
+            commands::analyzer_duplicates_start,
+            commands::analyzer_duplicates_cancel,
+            commands::analyzer_duplicates,
             commands::list_providers,
             commands::list_volumes,
             commands::list_directory,

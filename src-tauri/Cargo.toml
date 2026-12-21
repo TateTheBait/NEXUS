@@ -24,6 +24,7 @@ dirs = "6"
 rusqlite = { version = "0.37", features = ["bundled"] }
 russh = "0.66"
 russh-sftp = "4"
+sha2 = "0.10"
 # Only for the localhost SFTP test server (tests and the dev example).
 rand = { version = "0.10", features = ["thread_rng"], optional = true }
 
