@@ -21,7 +21,9 @@ pub mod edit;
 pub mod office;
 pub mod sftp;
 pub mod smb;
+pub mod recycle_bin;
 pub mod transfer;
+pub mod undo;
 pub mod vault;
 pub mod windows;
 pub mod volumes;
@@ -134,6 +136,10 @@ pub fn run() {
             if let Some(mode) = app.state::<Arc<db::Store>>().get_setting(commands::VERIFY_MODE).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()) {
                 transfers.set_verify_mode(mode);
             }
+            let undo_app = app.handle().clone();
+            transfers.undo_log().on_change(move |top| {
+                let _ = undo_app.emit("undo://changed", top);
+            });
             app.manage(transfers.clone());
 
             // Folder rules run on their schedule while NEXUS is open.
@@ -177,6 +183,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             windows::open_tab_window,
+            commands::undo_peek,
+            commands::undo_last,
             commands::archive_open,
             commands::archives_list,
             commands::preview_file,

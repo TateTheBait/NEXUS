@@ -65,6 +65,27 @@ describe("browser demo backend", () => {
     expect(await names("E:\\")).not.toContain("Exports");
   });
 
+  it("undoes newest first: delete, rename, new folder, and a move to another drive", async () => {
+    const { call, names, done, start } = setup();
+    const before = await names("D:\\Footage");
+    const deep = await names("D:\\Footage\\Exports");
+    await done(await start("move", ["D:\\Footage\\Exports"], "E:\\"));
+    await call("create_folder", { providerId: "local", parent: "D:\\Footage", name: "Fresh" });
+    await call("rename_entry", { providerId: "local", path: "D:\\Footage\\Fresh", newName: "Older" });
+    await call("delete_entries", { providerId: "local", paths: ["D:\\Footage\\Older"], permanent: false });
+    const undo = async () => call("undo_last", { id: (await call("undo_peek")).id });
+    expect((await undo()).label).toBe('delete of "Older"');
+    expect(await names("D:\\Footage")).toContain("Older");
+    await undo();
+    expect(await names("D:\\Footage")).toContain("Fresh");
+    await undo();
+    expect((await done((await undo()).jobId)).status).toBe("completed");
+    expect((await names("D:\\Footage")).sort()).toEqual([...before].sort());
+    expect((await names("D:\\Footage\\Exports")).sort()).toEqual([...deep].sort());
+    expect(await names("E:\\")).not.toContain("Exports");
+    expect(await call("undo_peek")).toBeNull();
+  });
+
   it("only ever connects to the sample servers", async () => {
     const { call, web, names, events } = setup();
     expect((await call<ConnectOutcome>("connection_connect", { id: 1 })).status).toBe("host_key_unknown");

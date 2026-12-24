@@ -8,7 +8,8 @@ import { editFile, editorName, openFile } from "../edit/openFile";
 import { useEdits } from "../../stores/edits";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
-import { addBookmark, compressItems, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer } from "./actions";
+import { addBookmark, compressItems, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer, undoLast } from "./actions";
+import { useUndo } from "../../stores/undo";
 
 export interface MenuContext {
   paneId: string;
@@ -40,7 +41,9 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
   const notHere = "Not supported at this location.";
 
   if (c.selected.length === 0) {
+    const undo = useUndo.getState().top;
     return [
+      { label: undo ? `Undo ${undo.label}` : "Undo", shortcut: "Ctrl+Z", onSelect: () => undoLast(), disabled: why(!!undo, "Nothing to undo.") },
       { label: "New folder", shortcut: "Ctrl+Shift+N", onSelect: () => newFolder(c.paneId, c.providerId, c.path), disabled: why(c.can("create_directory"), notHere) },
       { label: clip ? `Paste ${clip.paths.length} item${clip.paths.length === 1 ? "" : "s"}` : "Paste", shortcut: "Ctrl+V", onSelect: () => pasteInto(c.providerId, c.path), disabled: why(c.can("create_directory"), notHere) },
       "sep",

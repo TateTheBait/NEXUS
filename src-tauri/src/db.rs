@@ -824,6 +824,7 @@ mod tests {
         let mut j = JobSnapshot {
             id: 1,
             kind: TransferKind::Move,
+            undo: false,
             provider_id: "local".into(),
             sources: vec!["C:\\a.txt".into()],
             destination_provider_id: "sftp:2".into(),

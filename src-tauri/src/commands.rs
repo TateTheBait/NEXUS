@@ -112,22 +112,48 @@ pub fn app_info(app: tauri::AppHandle) -> AppInfo {
 // ---- File operations -------------------------------------------------------
 
 #[tauri::command]
-pub async fn create_folder(state: State<'_, AppState>, provider_id: String, parent: String, name: String) -> NexusResult<Entry> {
-    state.registry.get(&provider_id)?.create_dir(&parent, &name).await
+pub async fn create_folder(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, parent: String, name: String) -> NexusResult<Entry> {
+    let e = state.registry.get(&provider_id)?.create_dir(&parent, &name).await?;
+    transfers.undo_log().push(format!("new folder \"{}\"", e.name), None, Action::NewFolder { provider: provider_id, path: e.path.clone() });
+    Ok(e)
 }
 
 #[tauri::command]
-pub async fn rename_entry(state: State<'_, AppState>, provider_id: String, path: String, new_name: String) -> NexusResult<Entry> {
-    state.registry.get(&provider_id)?.rename(&path, &new_name).await
+pub async fn rename_entry(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, path: String, new_name: String) -> NexusResult<Entry> {
+    let e = state.registry.get(&provider_id)?.rename(&path, &new_name).await?;
+    let old_name = transfers.vfs(&provider_id).ok().and_then(|fs| fs.file_name(&fs.normalize(&path).ok()?));
+    if let Some(old_name) = old_name.filter(|n| *n != e.name) {
+        transfers.undo_log().push(format!("rename of \"{old_name}\""), None, Action::Rename { provider: provider_id, now: e.path.clone(), old_name });
+    }
+    Ok(e)
 }
 
 #[tauri::command]
-pub async fn delete_entries(state: State<'_, AppState>, provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
-    state.registry.get(&provider_id)?.delete(paths, permanent).await
+pub async fn delete_entries(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let from = now();
+    let report = state.registry.get(&provider_id)?.delete(paths, permanent).await?;
+    if report.recycled && !report.deleted.is_empty() {
+        let names: Vec<String> = report.deleted.iter().map(|p| p.rsplit('\\').next().unwrap_or(p).to_string()).collect();
+        transfers.undo_log().push(format!("delete of {}", crate::undo::what(&names)), None, Action::Recycle { paths: report.deleted.clone(), from, to: now() });
+    }
+    Ok(report)
+}
+
+/// What Ctrl+Z would undo, if anything.
+#[tauri::command]
+pub fn undo_peek(transfers: State<'_, TransferManager>) -> Option<crate::undo::UndoInfo> {
+    transfers.undo_log().peek()
+}
+
+#[tauri::command]
+pub async fn undo_last(state: State<'_, AppState>, transfers: State<'_, TransferManager>, id: u64) -> NexusResult<crate::undo::UndoResult> {
+    transfers.undo_log().undo(id, &state.registry, &transfers).await
 }
 
 // ---- Transfers -------------------------------------------------------------
 
+use crate::undo::Action;
 use crate::transfer::{ConflictAction, ConflictPolicy, JobSnapshot, TransferKind, TransferManager};
 
 #[tauri::command]
@@ -141,7 +167,7 @@ pub fn transfer_start(
     policy: ConflictPolicy,
 ) -> NexusResult<u64> {
     let dst = destination_provider_id.unwrap_or_else(|| provider_id.clone());
-    transfers.start(kind, &provider_id, sources, &dst, &destination, policy)
+    transfers.start_by_user(kind, &provider_id, sources, &dst, &destination, policy)
 }
 
 #[tauri::command]

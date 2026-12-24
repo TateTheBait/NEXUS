@@ -42,6 +42,8 @@ import type {
   TreeNode,
   TransferJob,
   TransferKind,
+  UndoInfo,
+  UndoResult,
   VerifyMode,
   WindowsClipboard,
   Volume,
@@ -156,6 +158,8 @@ export const api = {
   clipboardWriteFiles: (paths: string[], cut: boolean) => call<number>("clipboard_write_files", { paths, cut }),
   clipboardReadFiles: () => call<WindowsClipboard>("clipboard_read_files"),
   clipboardClear: (sequence: number) => call<void>("clipboard_clear", { sequence }),
+  undoPeek: () => call<UndoInfo | null>("undo_peek"),
+  undoLast: (id: number) => call<UndoResult>("undo_last", { id }),
   transferVerifyMode: () => call<VerifyMode>("transfer_verify_mode"),
   transferSetVerifyMode: (mode: VerifyMode) => call<void>("transfer_set_verify_mode", { mode }),
 

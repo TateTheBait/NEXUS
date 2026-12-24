@@ -22,9 +22,10 @@ mod compress;
 pub mod vfs;
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
+use crate::undo::{self, UndoLog};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{self, Read};
 use vfs::{VKind, VStat, Vfs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -117,6 +118,8 @@ pub struct ItemIssue {
 pub struct JobSnapshot {
     pub id: u64,
     pub kind: TransferKind,
+    /// It puts back what an earlier move moved.
+    pub undo: bool,
     /// Provider of the sources.
     pub provider_id: String,
     pub sources: Vec<String>,
@@ -160,7 +163,45 @@ struct JobControl {
 struct JobEntry {
     snap: JobSnapshot,
     ctl: Arc<JobControl>,
+    origin: Origin,
 }
+
+/// Who asked for a transfer.
+#[derive(Clone)]
+enum Origin {
+    User,
+    Other,
+    /// It moves these back.
+    Undo(Arc<MoveRecord>),
+}
+
+/// Both ends of a transfer.
+struct Ends {
+    src_provider: String,
+    src_fs: Arc<dyn Vfs>,
+    dst_provider: String,
+    dst_fs: Arc<dyn Vfs>,
+}
+
+/// What a move really did, item by item, so it can be undone.
+#[derive(Debug, Default)]
+pub struct MoveRecord {
+    pub src_provider: String,
+    pub dst_provider: String,
+    pub sources: Vec<String>,
+    pub destination: String,
+    /// (where it was, where it is now): files, and folders that were renamed whole.
+    pairs: Vec<(String, String)>,
+    /// Folders made at the destination, parents first.
+    created_dirs: Vec<String>,
+    /// Source folders removed once empty, deepest first.
+    removed_dirs: Vec<String>,
+    /// Files at the destination that were replaced, which undoing can't bring back.
+    replaced: u64,
+}
+
+/// Above this many separately moved files the list would take too much memory.
+const MAX_UNDO_PAIRS: usize = 200_000;
 
 struct Inner {
     jobs: Mutex<Vec<JobEntry>>,
@@ -169,6 +210,7 @@ struct Inner {
     emit: Emitter,
     resolve: Resolver,
     verify: Mutex<VerifyMode>,
+    undo: UndoLog,
 }
 
 #[derive(Clone)]
@@ -211,6 +253,7 @@ impl TransferManager {
                 emit,
                 resolve,
                 verify: Mutex::new(VerifyMode::default()),
+                undo: UndoLog::default(),
             }),
         }
     }
@@ -253,10 +296,25 @@ impl TransferManager {
         self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| j.ctl.clone())
     }
 
-    /// Queue a transfer. Validation errors are returned immediately; per-file
-    /// problems are reported on the job.
-    pub fn start(
+    /// Queue a transfer that Ctrl+Z leaves alone (folder rules). Validation errors are
+    /// returned immediately; per-file problems are reported on the job.
+    pub fn start(&self, kind: TransferKind, src_provider: &str, sources: Vec<String>, dst_provider: &str, destination: &str, policy: ConflictPolicy) -> NexusResult<u64> {
+        self.start_as(Origin::Other, kind, src_provider, sources, dst_provider, destination, policy)
+    }
+
+    /// Queue a transfer the user started: if it moves something, it can be undone.
+    pub fn start_by_user(&self, kind: TransferKind, src_provider: &str, sources: Vec<String>, dst_provider: &str, destination: &str, policy: ConflictPolicy) -> NexusResult<u64> {
+        self.start_as(Origin::User, kind, src_provider, sources, dst_provider, destination, policy)
+    }
+
+    pub fn undo_log(&self) -> &UndoLog {
+        &self.inner.undo
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_as(
         &self,
+        origin: Origin,
         kind: TransferKind,
         src_provider: &str,
         sources: Vec<String>,
@@ -302,13 +360,34 @@ impl TransferManager {
                     .hint("Choose a destination outside this folder."));
             }
         }
+        let ends = Ends { src_provider: src_provider.into(), src_fs, dst_provider: dst_provider.into(), dst_fs };
+        Ok(self.launch(kind, ends, srcs, dest, policy, origin))
+    }
+
+    /// Move everything in `record` back to where it was: an ordinary move with a fixed
+    /// destination per item, so conflicts are asked about and copies are verified.
+    pub fn start_undo(&self, record: Arc<MoveRecord>) -> NexusResult<u64> {
+        let ends = Ends {
+            src_fs: (self.inner.resolve)(&record.dst_provider).map_err(|e| e.op("undo"))?,
+            src_provider: record.dst_provider.clone(),
+            dst_fs: (self.inner.resolve)(&record.src_provider).map_err(|e| e.op("undo"))?,
+            dst_provider: record.src_provider.clone(),
+        };
+        let sources = record.sources.iter().filter_map(|s| Some(ends.src_fs.join(&record.destination, &ends.dst_fs.file_name(s)?))).collect();
+        let home = record.sources.first().and_then(|s| ends.dst_fs.parent(s)).unwrap_or_default();
+        Ok(self.launch(TransferKind::Move, ends, sources, home, ConflictPolicy::Ask, Origin::Undo(record)))
+    }
+
+    fn launch(&self, kind: TransferKind, ends: Ends, srcs: Vec<String>, dest: String, policy: ConflictPolicy, origin: Origin) -> u64 {
+        let Ends { src_provider, src_fs, dst_provider, dst_fs } = ends;
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let snap = JobSnapshot {
             id,
             kind,
-            provider_id: src_provider.into(),
+            undo: matches!(origin, Origin::Undo(_)),
+            provider_id: src_provider,
             sources: srcs.clone(),
-            destination_provider_id: dst_provider.into(),
+            destination_provider_id: dst_provider,
             destination: dest.clone(),
             policy,
             status: JobStatus::Queued,
@@ -331,7 +410,7 @@ impl TransferManager {
             finished_at: None,
         };
         let ctl = Arc::new(JobControl { cancel: AtomicBool::new(false), paused: AtomicBool::new(false), conflict_tx: Mutex::new(None) });
-        self.inner.jobs.lock().unwrap().push(JobEntry { snap: snap.clone(), ctl: ctl.clone() });
+        self.inner.jobs.lock().unwrap().push(JobEntry { snap: snap.clone(), ctl: ctl.clone(), origin: origin.clone() });
         (self.inner.emit)(&snap);
 
         let me = self.clone();
@@ -345,12 +424,12 @@ impl TransferManager {
                 return;
             }
             let runner = me.clone();
-            let res = tauri::async_runtime::spawn_blocking(move || Runner::new(runner, id, ctl, kind, src_fs, srcs, dst_fs, dest, policy).run()).await;
+            let res = tauri::async_runtime::spawn_blocking(move || Runner::new(runner, id, ctl, kind, src_fs, srcs, dst_fs, dest, policy, origin).run()).await;
             if let Err(e) = res {
                 me.finish(id, JobStatus::Failed, Some(format!("The transfer stopped unexpectedly: {e}")));
             }
         });
-        Ok(id)
+        id
     }
 
     fn finish(&self, id: u64, status: JobStatus, message: Option<String>) {
@@ -411,8 +490,12 @@ impl TransferManager {
         if !s.status.is_finished() || s.status == JobStatus::Completed {
             return Err(NexusError::new(ErrorKind::Unsupported, "Only failed, cancelled or partially completed transfers can be retried.").op("retry"));
         }
+        let origin = self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| j.origin.clone()).unwrap_or(Origin::Other);
+        if let Origin::Undo(record) = origin {
+            return self.start_undo(record);
+        }
         // Retrying with Ask means files that already arrived show up as conflicts the user can skip.
-        self.start(s.kind, &s.provider_id, s.sources.clone(), &s.destination_provider_id, &s.destination, s.policy)
+        self.start_as(origin, s.kind, &s.provider_id, s.sources.clone(), &s.destination_provider_id, &s.destination, s.policy)
     }
 
     pub fn clear_finished(&self) {
@@ -449,6 +532,8 @@ struct Runner {
     window_bytes: u64,
     /// Source directories that may be removed after a copy-based move, deepest first.
     moved_dirs: Vec<String>,
+    origin: Origin,
+    done: MoveRecord,
 }
 
 enum Resolution {
@@ -471,6 +556,7 @@ impl Runner {
         dst_fs: Arc<dyn Vfs>,
         dest: String,
         policy: ConflictPolicy,
+        origin: Origin,
     ) -> Self {
         let same_provider = src_fs.provider_id() == dst_fs.provider_id();
         Self {
@@ -494,6 +580,8 @@ impl Runner {
             window_start: Instant::now(),
             window_bytes: 0,
             moved_dirs: vec![],
+            origin,
+            done: MoveRecord::default(),
         }
     }
 
@@ -549,10 +637,44 @@ impl Runner {
         if self.kind == TransferKind::Compress {
             return self.run_compress();
         }
+        let (status, message) = self.run_steps();
+        self.offer_undo();
+        self.mgr.finish(self.id, status, message);
+    }
+
+    /// Note where something went. Nothing is noted for copies, rules and undos.
+    fn moved(&mut self, src: &str, dst: &str) {
+        if self.kind == TransferKind::Move && matches!(self.origin, Origin::User) && self.done.pairs.len() <= MAX_UNDO_PAIRS {
+            self.done.pairs.push((src.into(), dst.into()));
+        }
+    }
+
+    /// Also after a cancel or an error: whatever did move can go back.
+    fn offer_undo(&mut self) {
+        let mut done = std::mem::take(&mut self.done);
+        if !matches!(self.origin, Origin::User) || done.pairs.len() > MAX_UNDO_PAIRS || (done.pairs.is_empty() && done.removed_dirs.is_empty()) {
+            return;
+        }
+        let Some(job) = self.mgr.get(self.id) else { return };
+        (done.src_provider, done.dst_provider) = (job.provider_id, job.destination_provider_id);
+        (done.sources, done.destination) = (self.sources.clone(), self.dest.clone());
+        let names: Vec<String> = done.sources.iter().filter_map(|s| self.src_fs.file_name(s)).collect();
+        let note = match done.replaced {
+            0 => None,
+            1 => Some("This move replaced a file. Undoing moves yours back, but the replaced file can't be restored.".to_string()),
+            n => Some(format!("This move replaced {n} files. Undoing moves yours back, but the replaced files can't be restored.")),
+        };
+        self.mgr.undo_log().push(format!("move of {}", undo::what(&names)), note, undo::Action::Move(Arc::new(done)));
+    }
+
+    fn run_steps(&mut self) -> (JobStatus, Option<String>) {
         self.mgr.update(self.id, true, |s| s.status = JobStatus::Planning);
-        let steps = self.plan();
+        let steps = match self.origin.clone() {
+            Origin::Undo(record) => self.plan_undo(&record),
+            _ => self.plan(),
+        };
         if self.cancelled() {
-            return self.mgr.finish(self.id, JobStatus::Cancelled, None);
+            return (JobStatus::Cancelled, None);
         }
         let (tb, tf) = steps.iter().fold((0u64, 0u64), |(b, f), st| match st {
             Step::File { size, .. } => (b + size, f + 1),
@@ -570,12 +692,15 @@ impl Runner {
         while let Some(step) = steps.pop_front() {
             self.wait_if_paused();
             if self.cancelled() {
-                return self.mgr.finish(self.id, JobStatus::Cancelled, Some(CANCELLED_MSG.into()));
+                return (JobStatus::Cancelled, Some(CANCELLED_MSG.into()));
             }
             match step {
                 Step::Mkdir { dst } => {
-                    if let Err(e) = self.dst_fs.mkdir_all(&dst) {
-                        self.issue(false, &dst, io_msg(&e, &dst));
+                    let new = self.kind == TransferKind::Move && matches!(self.dst_fs.lstat(&dst), Ok(None));
+                    match self.dst_fs.mkdir_all(&dst) {
+                        Ok(()) if new => self.done.created_dirs.push(dst),
+                        Ok(()) => {}
+                        Err(e) => self.issue(false, &dst, io_msg(&e, &dst)),
                     }
                 }
                 Step::RenameWhole { src, dst, bytes, files } => {
@@ -599,6 +724,7 @@ impl Runner {
                             again.into_iter().rev().for_each(|st| steps.push_front(st));
                         }
                         Ok(()) => {
+                            self.moved(&src, &dst);
                             self.mgr.update(self.id, true, |s| {
                                 s.done_files += files;
                                 s.verified_files += files;
@@ -610,7 +736,7 @@ impl Runner {
                 }
                 Step::File { src, dst, size } => {
                     if !self.file_step(&src, &dst, size) {
-                        return self.mgr.finish(self.id, JobStatus::Cancelled, Some(CANCELLED_MSG.into()));
+                        return (JobStatus::Cancelled, Some(CANCELLED_MSG.into()));
                     }
                 }
             }
@@ -619,7 +745,9 @@ impl Runner {
         // Copy-based move: remove source folders that are now empty. Non-empty
         // folders (something was skipped or failed) are left alone.
         for d in std::mem::take(&mut self.moved_dirs) {
-            let _ = self.src_fs.remove_dir(&d);
+            if self.src_fs.remove_dir(&d).is_ok() {
+                self.done.removed_dirs.push(d);
+            }
         }
 
         let s = self.mgr.get(self.id).unwrap();
@@ -630,7 +758,51 @@ impl Runner {
         } else {
             JobStatus::CompletedWithErrors
         };
-        self.mgr.finish(self.id, status, None);
+        (status, None)
+    }
+
+    /// The steps that put a recorded move back. Sources and destinations are swapped already.
+    fn plan_undo(&mut self, record: &MoveRecord) -> Vec<Step> {
+        let mut steps: Vec<Step> = record.removed_dirs.iter().rev().map(|d| Step::Mkdir { dst: d.clone() }).collect();
+        let mut parents: HashSet<String> = record.removed_dirs.iter().cloned().collect();
+        for (was, now) in record.pairs.iter().rev() {
+            if self.cancelled() {
+                break;
+            }
+            let st = match self.src_fs.lstat(now) {
+                Ok(Some(st)) => st,
+                Ok(None) => {
+                    // Already back where it was (an earlier attempt, or by hand)?
+                    if !matches!(self.dst_fs.lstat(was), Ok(Some(_))) {
+                        self.issue(false, now, "It is no longer where it was moved to.".into());
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    self.issue(false, now, io_msg(&e, now));
+                    continue;
+                }
+            };
+            // The folder it was in may have been deleted since.
+            if let Some(dir) = self.dst_fs.parent(was) {
+                if parents.insert(dir.clone()) && matches!(self.dst_fs.lstat(&dir), Ok(None)) {
+                    steps.push(Step::Mkdir { dst: dir });
+                }
+            }
+            if self.rename_possible(now, was) && matches!(self.dst_fs.lstat(was), Ok(None)) {
+                let (bytes, files) = if st.kind == VKind::Dir { tree_size(self.src_fs.as_ref(), now) } else { (st.size, 1) };
+                steps.push(Step::RenameWhole { src: now.clone(), dst: was.clone(), bytes, files });
+            } else if st.kind == VKind::Dir {
+                self.plan_dir(now, was, &mut steps);
+            } else if st.kind == VKind::File {
+                steps.push(Step::File { src: now.clone(), dst: was.clone(), size: st.size });
+            } else {
+                self.issue(true, now, "Skipped: it is no longer a regular file.".into());
+            }
+        }
+        // Folders the move made go again, if nothing else is in them by then.
+        self.moved_dirs.extend(record.created_dirs.iter().rev().cloned());
+        steps
     }
 
     /// Walk sources into steps without following links.
@@ -797,6 +969,8 @@ impl Runner {
         if self.rename_possible(src, &target) {
             match self.src_fs.rename(src, &target, replace) {
                 Ok(()) => {
+                    self.moved(src, &target);
+                    self.done.replaced += replace as u64;
                     self.mgr.update(self.id, false, |s| {
                         s.done_files += 1;
                         s.verified_files += 1;
@@ -816,8 +990,12 @@ impl Runner {
                 });
                 if self.kind == TransferKind::Move {
                     // Only now, with a verified copy in place, remove the source.
-                    if let Err(e) = self.src_fs.remove_file(src) {
-                        self.issue(false, src, format!("Copied and verified, but the original could not be removed: {}", io_msg(&e, src)));
+                    match self.src_fs.remove_file(src) {
+                        Ok(()) => {
+                            self.moved(src, &target);
+                            self.done.replaced += replace as u64;
+                        }
+                        Err(e) => self.issue(false, src, format!("Copied and verified, but the original could not be removed: {}", io_msg(&e, src))),
                     }
                 }
                 true

@@ -64,6 +64,13 @@ Working copies and their state files live in the app's local data folder (`edit\
 tools can't remove unsent edits. The working copy's stamp is taken before an upload starts: a save made during
 the upload counts as new and is uploaded next.
 
+## Undo (`undo.rs`, `recycle_bin.rs`)
+One in-memory list for all windows, newest first; the backend records what the user did, and `undo://changed` tells
+the interface what Ctrl+Z would undo. A move records where each item really ended up (`MoveRecord`) and is undone by an
+ordinary transfer with a fixed destination per item, so conflicts are asked about and copies verified. Recycle Bin items
+are found by original path and deletion time in `$Recycle.Bin` and renamed back. Folder rules start transfers with
+`start` and are not recorded; user actions use `start_by_user`.
+
 ## One process, shared clipboard
 `instance.rs`: a named event per Windows sign-in; a second start signals the first window and exits.
 `clipboard.rs`: copied files are also put on the Windows clipboard (`CF_HDROP` plus the preferred drop effect).

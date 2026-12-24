@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { lockArchive, openProtectedArchive, unlockArchive } from "./archivePassword";
 import type { IDockviewPanelProps } from "dockview-react";
 import { AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, FolderSearch, LayoutGrid, List, Loader2, Lock, LockOpen, PieChart, RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { api } from "../../lib/ipc";
@@ -15,7 +15,7 @@ import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
-import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane } from "./actions";
+import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane, undoLast } from "./actions";
 import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
 import { useFolderWatch } from "./useFolderWatch";
 import { useUi } from "../../stores/ui";
@@ -64,6 +64,17 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   }, [path, providerId, providerName, props.api]);
 
   useEffect(() => setNotice(null), [path]);
+
+  // Opening a folder replaces the list; keep the keyboard on this pane instead of on nothing.
+  const ready = listing.isSuccess;
+  const empty = ready && listing.data.entries.length === 0;
+  useEffect(() => {
+    if (ready && document.activeElement === document.body && useWorkspace.getState().activePaneId === id) setListFocus((n) => n + 1);
+  }, [ready, empty, path, id]);
+  const emptyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (listFocus > 0) emptyRef.current?.focus();
+  }, [listFocus]);
 
   // Only what changes the order: not the selection, or every arrow key would sort the folder again.
   const { filter, sort, selection } = pane ?? {};
@@ -172,6 +183,8 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       copyToClipboard("cut", providerId, selectedEntries.map((x) => x.path));
     } else if (e.ctrlKey && !e.shiftKey && k === "v") {
       pasteInto(providerId, path);
+    } else if (e.ctrlKey && !e.shiftKey && k === "z") {
+      undoLast();
     } else if (e.ctrlKey && k === "d") {
       addBookmarkCurrent(providerId, path);
     } else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) {
@@ -362,7 +375,16 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         ) : (
           <>
             {visible.length === 0 ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3">
+              <div
+                ref={emptyRef}
+                tabIndex={0}
+                role="group"
+                aria-label="Empty folder"
+                className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3 outline-none"
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget) paneKeys(e);
+                }}
+              >
                 <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
                 <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
                 {pane.filter && (

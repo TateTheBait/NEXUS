@@ -153,3 +153,5 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | One NEXUS at a time; a second start shows the first | ✅ | Unit-tested. |
 | Files on the Windows clipboard, both ways with Explorer | 🟡 | Format and choice of clipboard unit-tested; not yet pasted in Explorer by hand. |
 | Type to jump; selection and arrow keys no longer re-sort the folder | ✅ | Unit-tested. |
+| Undo (Ctrl+Z) for rename, new folder, move and Recycle Bin delete, on this PC, shares and servers | ✅ | Unit-tested, incl. a move to the built-in SFTP server and back, and a real Recycle Bin round trip. Used on screen in the demo, not yet in the desktop app. The last 50 actions, until NEXUS closes. Copies, permanent deletes and folder rules can't be undone. |
+| Keyboard stays on the pane when a folder opens; shortcuts work in an empty folder | ✅ | Used on screen in the demo. |

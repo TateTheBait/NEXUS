@@ -669,3 +669,26 @@ async fn a_failed_replace_puts_the_old_file_back() {
     let names: Vec<_> = fs::read_dir(&e.root).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
     assert!(!names.iter().any(|n| n.contains("nexus-old")), "{names:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_to_the_server_can_be_undone() {
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    let tree = e._dir.path().join("tree");
+    fs::create_dir_all(tree.join("sub/empty")).unwrap();
+    fs::write(tree.join("sub/a.bin"), vec![3u8; 300_000]).unwrap();
+    fs::write(tree.join("b.txt"), "b").unwrap();
+    let m = transfers(&e);
+    let id = m.start_by_user(TransferKind::Move, "local", vec![tree.to_string_lossy().into()], &pid, "/", ConflictPolicy::Ask).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    assert!(!tree.exists() && e.root.join("tree/sub/a.bin").exists());
+
+    let top = m.undo_log().peek().unwrap();
+    let id = m.undo_log().undo(top.id, &e.registry, &m).await.unwrap().job_id.unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!((r.status, r.read_back_files), (JobStatus::Completed, 2), "{r:?}");
+    assert_eq!(fs::read(tree.join("sub/a.bin")).unwrap(), vec![3u8; 300_000]);
+    assert_eq!(fs::read_to_string(tree.join("b.txt")).unwrap(), "b");
+    assert!(tree.join("sub/empty").is_dir());
+    assert!(!e.root.join("tree").exists(), "nothing is left on the server");
+}

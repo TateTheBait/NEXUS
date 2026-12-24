@@ -149,7 +149,7 @@ export function PropertiesPanel(_props: IDockviewPanelProps) {
             <h3 className="mb-1 truncate font-semibold text-fg-1">{baseName(path)}</h3>
             <dl>
               <Row k="Location" v={<span className="font-mono text-[11px]">{path}</span>} />
-              {listing.data && <Row k="Contents" v={`${listing.data.entries.length.toLocaleString()} items`} />}
+              {listing.data && <Row k="Contents" v={`${listing.data.entries.length.toLocaleString()} item${listing.data.entries.length === 1 ? "" : "s"}`} />}
               {space.data && <Row k="Free" v={`${formatBytes(space.data.freeBytes)} of ${formatBytes(space.data.totalBytes)}`} />}
               {space.isSuccess && space.data === null && <Row k="Free" v={<span className="text-fg-3">This server doesn't report free space.</span>} />}
             </dl>

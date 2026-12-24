@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::InvalidPath);
     }
 
-    /// Puts a real file in the user's Recycle Bin, so it only runs on request:
+    /// Puts a real file and folder in the user's Recycle Bin and takes them out again, so it only runs on request:
     /// `cargo test -- --ignored recycles_to_recycle_bin`
     #[cfg(windows)]
     #[tokio::test]
@@ -215,8 +215,18 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("nexus-recycle-test.txt");
         fs::write(&f, "nexus test").unwrap();
-        let report = delete(vec![f.to_string_lossy().into()], false).await.unwrap();
+        let dir = d.path().join("nexus-recycle-test");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("inside.txt"), "inside").unwrap();
+        let now = || crate::transfer::vfs::ms(std::time::SystemTime::now()).unwrap();
+        let from = now();
+        let report = delete(vec![f.to_string_lossy().into(), dir.to_string_lossy().into()], false).await.unwrap();
         assert!(report.failed.is_empty(), "{:?}", report.failed);
-        assert!(!f.exists());
+        assert!(!f.exists() && !dir.exists());
+        for (p, r) in crate::recycle_bin::restore(&report.deleted, from, now()) {
+            r.unwrap_or_else(|e| panic!("{p}: {e:?}"));
+        }
+        assert_eq!(fs::read_to_string(&f).unwrap(), "nexus test");
+        assert_eq!(fs::read_to_string(dir.join("inside.txt")).unwrap(), "inside");
     }
 }

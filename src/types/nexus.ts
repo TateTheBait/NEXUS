@@ -173,9 +173,27 @@ export interface WindowsClipboard {
 /** When a copy is read back and compared with its source, on top of the size check. */
 export type VerifyMode = "size" | "moves" | "always";
 
+/** The newest action Ctrl+Z can undo. */
+export interface UndoInfo {
+  id: number;
+  /** Follows "Undo": `rename of "a.txt"`. */
+  label: string;
+  /** What undoing can't bring back; confirm first. */
+  note: string | null;
+}
+
+export interface UndoResult {
+  label: string;
+  /** A move is undone by this transfer. */
+  jobId: number | null;
+  folders: { providerId: string; path: string }[];
+}
+
 export interface TransferJob {
   id: number;
   kind: TransferKind;
+  /** It puts back what an earlier move moved. */
+  undo: boolean;
   providerId: string;
   destinationProviderId: string;
   sources: string[];

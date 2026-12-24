@@ -88,6 +88,11 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 - Pasted again: "Nothing to paste". Settings › Files shows Compare contents after copying: Never / Moves / Always. ✅
 - Not checked: pasting into and from Windows Explorer (it would replace the owner's clipboard).
 
+## Manual verification log — undo, browser demo (2026-12-24)
+- With the keyboard only: new folder, opened it, pasted cut files into the empty folder. ✅
+- The folder menu said `Undo move of "Videos"`; Ctrl+Z moved both files back; Ctrl+Z again removed the new folder. ✅
+- Real Recycle Bin round trip: `cargo test --lib recycles_to_recycle_bin -- --ignored` (a file and a folder). ✅
+
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md
 without a real integration test or on-screen verification.

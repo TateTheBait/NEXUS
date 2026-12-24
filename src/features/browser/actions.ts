@@ -82,6 +82,24 @@ export async function renameEntry(paneId: string | null, providerId: string, ent
   }
 }
 
+/** Undo the newest rename, move, new folder or Recycle Bin delete (Ctrl+Z). */
+export async function undoLast() {
+  try {
+    const top = await api.undoPeek();
+    if (!top) {
+      toast({ tone: "info", title: "Nothing to undo", body: "Renames, moves, new folders and Recycle Bin deletes can be undone until NEXUS closes." });
+      return;
+    }
+    if (top.note && !(await confirmDialog({ title: `Undo ${top.label}?`, body: top.note, confirmLabel: "Undo" }))) return;
+    const r = await api.undoLast(top.id);
+    r.folders.forEach((f) => refreshFolder(f.providerId, f.path));
+    // A move back is a transfer, which reports for itself when it's done.
+    if (r.jobId == null) toast({ tone: "success", title: `Undid ${r.label}` });
+  } catch (err) {
+    toastError(err, "Couldn't undo");
+  }
+}
+
 /** Delete after confirming. Returns the paths that were deleted (empty if cancelled). */
 export async function deleteEntries(providerId: string, entries: Pick<Entry, "name" | "path">[], opts: { permanent: boolean; recycleAvailable: boolean }): Promise<string[]> {
   if (entries.length === 0) return [];
@@ -114,7 +132,7 @@ export async function deleteEntries(providerId: string, entries: Pick<Entry, "na
       toast({ tone: "error", title: `${report.failed.length} item${report.failed.length === 1 ? "" : "s"} couldn't be deleted`, body: report.failed[0]!.message });
     }
     if (report.deleted.length) {
-      toast({ tone: "success", title: report.recycled ? `Moved ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} to the Recycle Bin` : `Deleted ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} permanently` });
+      toast({ tone: "success", title: report.recycled ? `Moved ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} to the Recycle Bin` : `Deleted ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} permanently`, body: report.recycled ? "Ctrl+Z brings it back." : undefined });
     }
     return report.deleted;
   } catch (err) {

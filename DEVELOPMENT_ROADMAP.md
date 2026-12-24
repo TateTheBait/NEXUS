@@ -37,7 +37,8 @@ What people coming from Explorer or a two-pane manager miss first.
 
 - [x] Copy, cut and paste between NEXUS and Explorer
 - [x] Type to jump to a name; large folders stay quick
-- [ ] Undo (Ctrl+Z) for rename, move, new folder and Recycle Bin deletes
+- [x] Undo (Ctrl+Z) for rename, move, new folder and Recycle Bin deletes
+- [ ] Undo for copies, and redo
 - [ ] Drag files in from Explorer and out to other programs
 - [ ] Rename many files at once, with a preview
 - [ ] Space bar preview, and a command palette (Ctrl+Shift+P) for every action

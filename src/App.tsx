@@ -18,6 +18,7 @@ import { ConnectionDialogs } from "./features/connections/ConnectionDialogs";
 import { baseName, parentOf } from "./lib/paths";
 import { queryClient } from "./lib/queryClient";
 import { startTransferSync, useTransfers } from "./stores/transfers";
+import { startUndoSync } from "./stores/undo";
 import { toast } from "./stores/ui";
 import { isFinished, type TransferJob } from "./types/nexus";
 import { WindowControls, Logo } from "./components/WindowControls";
@@ -57,7 +58,7 @@ function onTransferFinished(j: TransferJob) {
     else if (j.status === "failed") toast({ tone: "error", title: "Compressing failed", body: j.message ?? j.errors[0]?.message ?? undefined });
     return;
   }
-  const verb = j.kind === "move" ? "Moved" : "Copied";
+  const verb = j.undo ? "Moved back" : j.kind === "move" ? "Moved" : "Copied";
   const files = `${j.doneFiles.toLocaleString()} file${j.doneFiles === 1 ? "" : "s"}`;
   if (j.status === "completed") toast({ tone: "success", title: `${verb} ${files}`, body: j.skippedFiles ? `${j.skippedFiles} skipped.` : undefined });
   else if (j.status === "completed_with_errors") toast({ tone: "warning", title: `${verb} ${files} with ${j.errors.length} error${j.errors.length === 1 ? "" : "s"}`, body: "See the Transfers panel for details." });
@@ -135,6 +136,11 @@ export default function App() {
       if (cancelled) un();
       else stop = un;
     });
+    let stopUndo: (() => void) | undefined;
+    startUndoSync().then((un) => {
+      if (cancelled) un();
+      else stopUndo = un;
+    });
     let stopEdits: (() => void) | undefined;
     startEditSync(notifyEditProblem).then((un) => {
       if (cancelled) un();
@@ -144,6 +150,7 @@ export default function App() {
       cancelled = true;
       stop?.();
       stopEdits?.();
+      stopUndo?.();
     };
   }, []);
 

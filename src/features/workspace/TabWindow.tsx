@@ -17,6 +17,7 @@ import { parentOf } from "../../lib/paths";
 import { queryClient } from "../../lib/queryClient";
 import { TAB_WINDOW_MIME, type TabPayload } from "../../lib/tabWindow";
 import { startTransferSync } from "../../stores/transfers";
+import { startUndoSync } from "../../stores/undo";
 import { currentPath, useWorkspace } from "../../stores/workspace";
 import { AnalyzerPanel } from "../analyzer/AnalyzerPanel";
 import { refreshFolder } from "../browser/actions";
@@ -68,6 +69,8 @@ export function TabWindow({ initial }: { initial: TabPayload }) {
       },
       () => {},
     ).then((f) => (stop = f));
+    let stopUndo: (() => void) | undefined;
+    startUndoSync().then((f) => (stopUndo = f));
     let stopEdits: (() => void) | undefined;
     startEditSync().then((f) => (stopEdits = f));
     return () => {
@@ -75,6 +78,7 @@ export function TabWindow({ initial }: { initial: TabPayload }) {
       unClose.then((f) => f());
       stop?.();
       stopEdits?.();
+      stopUndo?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

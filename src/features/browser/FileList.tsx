@@ -84,8 +84,11 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
     virt.measure();
   }, [lineHeight, perRow, virt]);
 
+  // Only when asked anew: a list that is merely drawn again must not take the keyboard.
+  const lastFocus = useRef(focusSignal);
   useEffect(() => {
-    if (focusSignal > 0) scrollRef.current?.focus();
+    if (focusSignal !== lastFocus.current) scrollRef.current?.focus();
+    lastFocus.current = focusSignal;
   }, [focusSignal]);
 
   const clip = useUi((s) => s.clipboard);
