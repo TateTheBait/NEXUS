@@ -42,6 +42,7 @@ import type {
   TreeNode,
   TransferJob,
   TransferKind,
+  VerifyMode,
   Volume,
 } from "../types/nexus";
 
@@ -151,6 +152,8 @@ export const api = {
     call<void>("transfer_resolve_conflict", { id, action, applyToRemaining }),
   transferRetry: (id: number) => call<number>("transfer_retry", { id }),
   transferClearFinished: () => call<void>("transfer_clear_finished"),
+  transferVerifyMode: () => call<VerifyMode>("transfer_verify_mode"),
+  transferSetVerifyMode: (mode: VerifyMode) => call<void>("transfer_set_verify_mode", { mode }),
 
   bookmarksList: () => call<Bookmark[]>("bookmarks_list"),
   bookmarkAdd: (providerId: string, path: string, label: string) => call<Bookmark>("bookmark_add", { providerId, path, label }),

@@ -1,6 +1,6 @@
 // Browser demo only: the transfer queue, run against the in-memory files.
 // The steps (plan, conflicts, verify) follow the desktop app; speed is simulated.
-import { isFinished, type Conflict, type ConflictAction, type ConflictPolicy, type HistoryEntry, type TransferJob, type TransferKind } from "../types/nexus";
+import { isFinished, type Conflict, type ConflictAction, type ConflictPolicy, type HistoryEntry, type TransferJob, type TransferKind, type VerifyMode } from "../types/nexus";
 import { fail, isWithin, makeNode, totals, type DemoNode, type Space } from "./vfs";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -20,6 +20,7 @@ export class DemoTransfers {
   private jobs = new Map<number, Running>();
   private next = 0;
   history: HistoryEntry[] = [];
+  verify: VerifyMode = "moves";
 
   constructor(
     private space: (providerId: string) => Space,
@@ -52,7 +53,7 @@ export class DemoTransfers {
     }
     const job: TransferJob = {
       id: ++this.next, kind, providerId, destinationProviderId: destProvider, sources, destination, policy, status: "queued",
-      totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, skippedFiles: 0, resumedFiles: 0,
+      totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, readBackFiles: 0, checking: false, skippedFiles: 0, resumedFiles: 0,
       current: null, bytesPerSec: 0, errors: [], warnings: [], conflict: null, message: null, createdAt: Date.now(), finishedAt: null,
     };
     const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1 };
@@ -253,6 +254,7 @@ export class DemoTransfers {
     dst.attach(dir, copy);
     job.doneFiles++;
     job.verifiedFiles++;
+    if (this.verify === "always" || (this.verify === "moves" && job.kind === "move")) job.readBackFiles++;
     if (job.kind === "move") {
       src.detach(n);
       this.changed(from);

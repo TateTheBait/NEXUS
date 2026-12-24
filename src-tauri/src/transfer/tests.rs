@@ -349,6 +349,8 @@ async fn compress_refuses_bad_targets() {
 struct FlakyFs;
 static ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const FAIL_AFTER: u64 = 1_500_000;
+/// Tests using FlakyFs take turns: `ARMED` is shared.
+static FLAKY_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct FlakyReader(Box<dyn std::io::Read + Send>, u64);
 impl std::io::Read for FlakyReader {
@@ -444,6 +446,7 @@ async fn interrupted_move_keeps_the_part_and_retry_resumes_it() {
     fs::write(&src, &data).unwrap();
     let dst = d.path().join("out");
     fs::create_dir(&dst).unwrap();
+    let _turn = FLAKY_TURN.lock().await;
     let m = flaky_mgr();
 
     ARMED.store(true, Ordering::SeqCst);
@@ -502,4 +505,138 @@ async fn a_partial_that_does_not_match_is_not_continued() {
     assert_eq!((r.status, r.resumed_files), (JobStatus::Completed, 1), "{r:?}");
     assert_eq!(fs::read(dst.join("f.bin")).unwrap(), data);
     assert!(!Path::new(&part).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_two_items_with_the_same_name_never_loses_one() {
+    let d = tempfile::tempdir().unwrap();
+    for (dir, text) in [("a", "first"), ("b", "second")] {
+        fs::create_dir_all(d.path().join(dir).join("set")).unwrap();
+        fs::write(d.path().join(dir).join("report.txt"), text).unwrap();
+        fs::write(d.path().join(dir).join("set/page.txt"), text).unwrap();
+        fs::write(d.path().join(dir).join(format!("set/only-{dir}.txt")), text).unwrap();
+    }
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let m = mgr();
+    let sources = ["a/report.txt", "b/report.txt", "a/set", "b/set"].iter().map(|p| s(&d.path().join(p.replace('/', "\\")))).collect();
+    let id = m.start(TransferKind::Move, "local", sources, "local", &s(&dst), ConflictPolicy::KeepBoth).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(fs::read_to_string(dst.join("report.txt")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(dst.join("report (2).txt")).unwrap(), "second");
+    // Folders with the same name merge, and their files follow the same rule.
+    assert_eq!(fs::read_to_string(dst.join("set/page.txt")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(dst.join("set/page (2).txt")).unwrap(), "second");
+    assert!(dst.join("set/only-a.txt").exists() && dst.join("set/only-b.txt").exists());
+    assert!(!d.path().join("b/set").exists(), "the merged source folder is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_file_onto_itself_through_another_route_keeps_it() {
+    // "flaky" reaches the same folder under another provider, as a share of this PC does.
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("only-copy.txt");
+    fs::write(&f, "precious").unwrap();
+    let _turn = FLAKY_TURN.lock().await;
+    let m = flaky_mgr();
+    for kind in [TransferKind::Move, TransferKind::Copy] {
+        let id = m.start(kind, "flaky", vec![s(&f)], "local", &s(d.path()), ConflictPolicy::Replace).unwrap();
+        let r = wait(&m, id).await;
+        assert_eq!(fs::read_to_string(&f).ok().as_deref(), Some("precious"), "{kind:?} {r:?}");
+        assert!(r.errors[0].message.contains("same file"), "{r:?}");
+        assert!(partials(d.path()).is_empty());
+    }
+}
+
+#[test]
+fn a_rename_without_replace_never_replaces() {
+    use vfs::Vfs;
+    let d = tempfile::tempdir().unwrap();
+    let (a, b) = (d.path().join("a.txt"), d.path().join("b.txt"));
+    fs::write(&a, "a").unwrap();
+    fs::write(&b, "b").unwrap();
+    let e = vfs::LocalFs.rename(&s(&a), &s(&b), false).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "b");
+    vfs::LocalFs.rename(&s(&a), &s(&b), true).unwrap();
+    assert_eq!(fs::read_to_string(&b).unwrap(), "a");
+    // Paths over the classic 260-character limit work too.
+    let deep = d.path().join("x".repeat(120)).join("y".repeat(120));
+    fs::create_dir_all(&deep).unwrap();
+    vfs::LocalFs.rename(&s(&b), &s(&deep.join("moved.txt")), false).unwrap();
+    assert_eq!(fs::read_to_string(deep.join("moved.txt")).unwrap(), "a");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moves_are_read_back_and_copies_when_asked() {
+    let d = tempfile::tempdir().unwrap();
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let _turn = FLAKY_TURN.lock().await;
+    let m = flaky_mgr();
+    let run = |kind, name: &str| {
+        let f = d.path().join(name);
+        fs::write(&f, pattern(2_500_000)).unwrap();
+        m.start(kind, "flaky", vec![s(&f)], "local", &s(&dst), ConflictPolicy::Ask).unwrap()
+    };
+    let r = wait(&m, run(TransferKind::Copy, "a.bin")).await;
+    assert_eq!((r.status, r.verified_files, r.read_back_files), (JobStatus::Completed, 1, 0), "{r:?}");
+    let r = wait(&m, run(TransferKind::Move, "b.bin")).await;
+    assert_eq!((r.status, r.verified_files, r.read_back_files), (JobStatus::Completed, 1, 1), "{r:?}");
+    assert!(!d.path().join("b.bin").exists());
+    m.set_verify_mode(VerifyMode::Always);
+    let r = wait(&m, run(TransferKind::Copy, "c.bin")).await;
+    assert_eq!((r.status, r.read_back_files), (JobStatus::Completed, 1), "{r:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_that_differs_early_on_is_caught_before_the_source_is_deleted() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("f.bin");
+    let data = pattern(1_500_000);
+    fs::write(&src, &data).unwrap();
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let st = vfs::LocalFs.lstat(&s(&src)).unwrap().unwrap();
+    // The end of the part matches (all that is compared to continue it), its beginning doesn't.
+    let mut bad = data[..1_000_000].to_vec();
+    bad[10] ^= 0xff;
+    let part = partial_path(&vfs::LocalFs, &s(&dst.join("f.bin")), &st);
+    fs::write(&part, &bad).unwrap();
+    let _turn = FLAKY_TURN.lock().await;
+    let m = flaky_mgr();
+    let id = m.start(TransferKind::Move, "flaky", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Failed, "{r:?}");
+    assert!(r.errors[0].message.contains("different contents"), "{r:?}");
+    assert_eq!(fs::read(&src).unwrap(), data, "the source is untouched");
+    assert!(!dst.join("f.bin").exists() && !Path::new(&part).exists());
+    // With the bad part gone, Retry starts over and succeeds.
+    let id = m.retry(id).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    assert_eq!(fs::read(dst.join("f.bin")).unwrap(), data);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_keep_the_came_from_the_internet_mark() {
+    use vfs::Vfs;
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("setup.exe");
+    fs::write(&f, "MZ").unwrap();
+    let mark = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+    vfs::LocalFs.set_origin_mark(&s(&f), mark);
+    if vfs::LocalFs.origin_mark(&s(&f)).is_none() {
+        return; // the temp folder is on a drive without streams
+    }
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let before = fs::metadata(&f).unwrap().modified().unwrap();
+    let m = mgr();
+    let id = m.start(TransferKind::Copy, "local", vec![s(&f)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    let copy = dst.join("setup.exe");
+    assert_eq!(vfs::LocalFs.origin_mark(&s(&copy)).as_deref(), Some(&mark[..]));
+    let after = fs::metadata(&copy).unwrap().modified().unwrap();
+    assert!(before.duration_since(after).unwrap_or_default().as_millis() < 2, "the date is kept too");
 }

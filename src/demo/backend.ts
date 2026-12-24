@@ -599,6 +599,10 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     transfer_resolve_conflict: (a) => transfers.resolve(a.id, a.action, a.applyToRemaining),
     transfer_retry: (a) => transfers.retry(a.id),
     transfer_clear_finished: () => transfers.clearFinished(),
+    transfer_verify_mode: () => transfers.verify,
+    transfer_set_verify_mode: (a) => {
+      transfers.verify = a.mode;
+    },
     transfer_history: (a) => transfers.history.slice(0, a.limit ?? 500),
     transfer_history_clear: (a) => {
       const before = transfers.history.length;

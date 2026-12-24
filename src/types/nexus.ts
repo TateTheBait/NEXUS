@@ -163,6 +163,9 @@ export interface ItemIssue {
   message: string;
 }
 
+/** When a copy is read back and compared with its source, on top of the size check. */
+export type VerifyMode = "size" | "moves" | "always";
+
 export interface TransferJob {
   id: number;
   kind: TransferKind;
@@ -177,6 +180,10 @@ export interface TransferJob {
   totalFiles: number;
   doneFiles: number;
   verifiedFiles: number;
+  /** Of those, files read back and compared by contents. */
+  readBackFiles: number;
+  /** The current file is written and is being read back. */
+  checking: boolean;
   skippedFiles: number;
   /** Files continued from a partial copy an earlier attempt left. */
   resumedFiles: number;

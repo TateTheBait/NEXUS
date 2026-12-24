@@ -1181,6 +1181,10 @@ impl Vfs for ArchiveFs {
     fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>> {
         self.0.open_entry(path)
     }
+    /// Files taken out of a downloaded archive are downloads too.
+    fn origin_mark(&self, _: &str) -> Option<Vec<u8>> {
+        crate::transfer::vfs::zone_mark(&self.0.archive)
+    }
     fn create(&self, _: &str) -> io::Result<Box<dyn VWrite>> {
         Err(read_only())
     }

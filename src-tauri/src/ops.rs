@@ -48,7 +48,7 @@ pub fn rename(path: &str, new_name: &str) -> NexusResult<Entry> {
             .op("rename")
             .hint("Choose a different name, or move the other item first."));
     }
-    fs::rename(&src, &dst).map_err(|e| NexusError::from_io(&e, &display(&src)).op("rename"))?;
+    crate::transfer::vfs::rename_new(&src, &dst).map_err(|e| NexusError::from_io(&e, &display(&src)).op("rename"))?;
     stat(&dst)
 }
 

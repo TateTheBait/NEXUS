@@ -10,6 +10,7 @@ import { queryClient } from "../../lib/queryClient";
 import { refreshEditors, useEdits } from "../../stores/edits";
 import { confirmDialog, toast, toastError } from "../../stores/ui";
 import { useWorkspace, type Density } from "../../stores/workspace";
+import type { VerifyMode } from "../../types/nexus";
 
 export const useSettingsDialog = create<{ open: boolean; setOpen: (o: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }));
 export const openSettings = () => useSettingsDialog.getState().setOpen(true);
@@ -126,10 +127,36 @@ function Appearance() {
 
 function Files() {
   const ws = useWorkspace();
+  const verify = useQuery({ queryKey: ["verifyMode"], queryFn: api.transferVerifyMode });
+  const setVerify = async (mode: VerifyMode) => {
+    try {
+      await api.transferSetVerifyMode(mode);
+      queryClient.setQueryData(["verifyMode"], mode);
+    } catch (e) {
+      toastError(e, "Couldn't change the setting");
+    }
+  };
   return (
     <>
       <Row label="Show hidden items" hint="Files and folders marked hidden, and names starting with a dot.">
         <Switch label="Show hidden items" checked={ws.showHidden} onChange={ws.setShowHidden} />
+      </Row>
+      <Row
+        label="Compare contents after copying"
+        hint="Reads each copy back and compares it with the original (SHA-256). Slower, above all on servers. Sizes are always checked. Moves within one drive or server don't copy anything."
+      >
+        {verify.data && (
+          <Segmented<VerifyMode>
+            label="Compare contents after copying"
+            value={verify.data}
+            onChange={setVerify}
+            options={[
+              { value: "size", label: "Never" },
+              { value: "moves", label: "Moves" },
+              { value: "always", label: "Always" },
+            ]}
+          />
+        )}
       </Row>
       <p className="pt-2.5 text-[11.5px] text-fg-3">
         NEXUS always asks before replacing a file, deleting permanently or deleting from a server, and only removes the source of a move once the copy is verified. These

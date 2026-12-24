@@ -3,6 +3,7 @@ pub mod checksum;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod instance;
 pub mod ops;
 pub mod path_safety;
 pub mod providers;
@@ -35,6 +36,7 @@ pub fn build_registry() -> Arc<ProviderRegistry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let Some(instance) = instance::claim("com.nexus.workstation.running") else { return };
     let registry = build_registry();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -64,6 +66,14 @@ pub fn run() {
         })
         .setup(move |app| {
             use tauri::{Emitter, Manager};
+            let first = app.handle().clone();
+            instance.on_second_start(move || {
+                if let Some(w) = first.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            });
             let store = match app.path().app_data_dir() {
                 Ok(dir) => db::Store::open(&dir.join("nexus.db")).unwrap_or_else(|e| {
                     eprintln!("NEXUS: settings database unavailable, using temporary storage: {e} {:?}", e.detail);
@@ -120,6 +130,9 @@ pub fn run() {
             });
             let edit_resolver = resolver.clone();
             let transfers = transfer::TransferManager::new(emitter, 2, resolver);
+            if let Some(mode) = app.state::<Arc<db::Store>>().get_setting(commands::VERIFY_MODE).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()) {
+                transfers.set_verify_mode(mode);
+            }
             app.manage(transfers.clone());
 
             // Folder rules run on their schedule while NEXUS is open.
@@ -138,7 +151,14 @@ pub fn run() {
             let edit_emit: edit::EditEmitter = Arc::new(move |s| {
                 let _ = handle.emit("edit://update", s);
             });
-            app.manage(edit::EditManager::new(std::env::temp_dir().join("nexus-edit"), edit_emit, edit_resolver));
+            // Not in %TEMP%: Windows may clean that up, and these can hold edits that were never uploaded.
+            let old = std::env::temp_dir().join("nexus-edit");
+            let edits = app.path().app_local_data_dir().map(|d| d.join("edit")).unwrap_or_else(|_| old.clone());
+            if !edits.exists() && old.exists() {
+                let _ = edits.parent().map(std::fs::create_dir_all);
+                let _ = std::fs::rename(&old, &edits);
+            }
+            app.manage(edit::EditManager::new(edits, edit_emit, edit_resolver));
 
             let handle = app.handle().clone();
             let progress: analyzer::ProgressEmitter = Arc::new(move |p| {
@@ -210,6 +230,8 @@ pub fn run() {
             commands::transfer_resolve_conflict,
             commands::transfer_retry,
             commands::transfer_clear_finished,
+            commands::transfer_verify_mode,
+            commands::transfer_set_verify_mode,
             commands::bookmarks_list,
             commands::transfer_history,
             commands::editors_list,

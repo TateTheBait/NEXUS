@@ -55,7 +55,9 @@ pub trait Vfs: Send + Sync {
     fn lstat(&self, path: &str) -> io::Result<Option<VStat>>;
     fn list(&self, path: &str) -> io::Result<Vec<(String, VStat)>>;
     fn mkdir_all(&self, path: &str) -> io::Result<()>;
-    /// Rename; when `replace` is true an existing file at `to` is replaced.
+    /// Rename. With `replace` an existing file at `to` is replaced; without it, an
+    /// existing item at `to` makes this fail with `AlreadyExists`, checked by the
+    /// system in the same step where possible (never a silent overwrite).
     fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()>;
     fn remove_file(&self, path: &str) -> io::Result<()>;
     fn remove_dir(&self, path: &str) -> io::Result<()>;
@@ -70,6 +72,21 @@ pub trait Vfs: Send + Sync {
         }
         Ok(r)
     }
+    /// Make sure a finished file is on the disk itself, not only in a write cache.
+    /// Called before the engine gives up the only other copy (a move's source, a replaced file).
+    fn sync_file(&self, _path: &str) -> io::Result<()> {
+        Ok(())
+    }
+    /// `new` is about to replace `existing`: give it the attributes that belong to the
+    /// place rather than the contents (Unix permissions). Best effort.
+    fn keep_attributes(&self, _existing: &str, _new: &str) {}
+    /// Windows' "came from the internet" mark (the Zone.Identifier stream), if the file has one.
+    fn origin_mark(&self, _path: &str) -> Option<Vec<u8>> {
+        None
+    }
+    /// Carry that mark to a copy, so Windows keeps warning before running it. Best effort:
+    /// FAT and exFAT drives and servers can't store it.
+    fn set_origin_mark(&self, _path: &str, _mark: &[u8]) {}
     /// Create or truncate.
     fn create(&self, path: &str) -> io::Result<Box<dyn VWrite>>;
     /// Open an existing file to continue writing at `offset` (its current size), for resuming.
@@ -84,6 +101,52 @@ pub fn ms(t: std::time::SystemTime) -> Option<i64> {
 }
 
 // ---------------------------------------------------------------------------
+
+const ZONE_STREAM: &str = "Zone.Identifier";
+
+/// The "came from the internet" mark Windows and browsers put on downloads.
+pub fn zone_mark(path: &Path) -> Option<Vec<u8>> {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(format!(":{ZONE_STREAM}"));
+    let mut v = Vec::new();
+    File::open(stream).ok()?.take(64 * 1024).read_to_end(&mut v).ok()?;
+    (!v.is_empty()).then_some(v)
+}
+
+/// Rename that fails with `AlreadyExists` instead of replacing. `std::fs::rename`
+/// replaces an existing file, and checking first leaves a gap another program can use.
+#[cfg(windows)]
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    // std adds the long-path prefix by itself; a direct call has to.
+    let wide = |p: &Path| -> io::Result<Vec<u16>> {
+        let s: Vec<u16> = std::path::absolute(p)?.as_os_str().encode_wide().collect();
+        let starts = |x: &str| s.starts_with(&x.encode_utf16().collect::<Vec<_>>());
+        let (prefix, skip) = if s.len() < 240 || starts(r"\\?\") || starts(r"\\.\") {
+            ("", 0)
+        } else if starts(r"\\") {
+            (r"\\?\UNC\", 2)
+        } else {
+            (r"\\?\", 0)
+        };
+        Ok(prefix.encode_utf16().chain(s[skip..].iter().copied()).chain(Some(0)).collect())
+    };
+    let (f, t) = (wide(from)?, wide(to)?);
+    // No flags: neither REPLACE_EXISTING nor COPY_ALLOWED.
+    if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
 
 pub struct LocalFs;
 
@@ -143,7 +206,8 @@ impl Vfs for LocalFs {
     }
 
     fn same_path(&self, a: &str, b: &str) -> bool {
-        a.trim_end_matches('\\').eq_ignore_ascii_case(b.trim_end_matches('\\'))
+        // Windows ignores case for every alphabet, not only A–Z.
+        a.trim_end_matches('\\').to_lowercase() == b.trim_end_matches('\\').to_lowercase()
     }
 
     fn is_within(&self, path: &str, ancestor: &str) -> bool {
@@ -188,10 +252,28 @@ impl Vfs for LocalFs {
         fs::create_dir_all(path)
     }
 
-    fn rename(&self, from: &str, to: &str, _replace: bool) -> io::Result<()> {
-        // MoveFileEx(REPLACE_EXISTING): atomic replace on the same volume. The
-        // engine checks for an existing destination itself when !replace.
-        fs::rename(from, to)
+    fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()> {
+        if replace {
+            fs::rename(from, to) // atomic replace on the same volume
+        } else {
+            rename_new(Path::new(from), Path::new(to))
+        }
+    }
+
+    fn sync_file(&self, path: &str) -> io::Result<()> {
+        match fs::OpenOptions::new().write(true).open(path)?.sync_all() {
+            // ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED: some network servers have no flush.
+            Err(e) if matches!(e.raw_os_error(), Some(1 | 50)) => Ok(()),
+            r => r,
+        }
+    }
+
+    fn origin_mark(&self, path: &str) -> Option<Vec<u8>> {
+        zone_mark(Path::new(path))
+    }
+
+    fn set_origin_mark(&self, path: &str, mark: &[u8]) {
+        let _ = fs::write(format!("{path}:{ZONE_STREAM}"), mark);
     }
 
     fn remove_file(&self, path: &str) -> io::Result<()> {

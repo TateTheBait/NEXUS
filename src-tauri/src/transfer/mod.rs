@@ -2,9 +2,13 @@
 //!
 //! Guarantees:
 //! - Files are written to a temporary name, size-verified, then renamed into place.
-//! - Existing files are never overwritten unless the user chose Replace.
-//! - A move deletes a source file only after its copy has been verified
-//!   (or uses an atomic same-volume rename).
+//! - Existing files are never overwritten unless the user chose Replace. That is checked
+//!   when each file is put in place, not only when the job is planned.
+//! - A move deletes a source file only after its copy has been verified and is on the
+//!   disk (or uses an atomic same-volume rename).
+//! - Verified means the size matches; for moves (or every copy, see `VerifyMode`) the copy
+//!   is also read back and its SHA-256 compared with what was read from the source.
+//! - A source that changes while it is copied is reported, never moved.
 //! - Links are never followed; they are skipped and reported.
 //! - Cancel leaves already-completed files in place and removes the partial one.
 //! - A copy that fails part-way keeps its partial file (named after the source's
@@ -19,6 +23,8 @@ pub mod vfs;
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::io::{self, Read};
 use vfs::{VKind, VStat, Vfs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -73,6 +79,19 @@ impl JobStatus {
     }
 }
 
+/// When a copy is read back and compared with its source, on top of the size check.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifyMode {
+    /// Size only.
+    Size,
+    /// Before a move deletes its source.
+    #[default]
+    Moves,
+    /// Every copy.
+    Always,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conflict {
@@ -111,6 +130,10 @@ pub struct JobSnapshot {
     pub done_files: u64,
     /// Files whose destination size was checked against the source after writing.
     pub verified_files: u64,
+    /// Of those, files read back and compared by contents.
+    pub read_back_files: u64,
+    /// The current file is written and is being read back.
+    pub checking: bool,
     pub skipped_files: u64,
     /// Files continued from a partial copy left by an earlier attempt.
     pub resumed_files: u64,
@@ -145,6 +168,7 @@ struct Inner {
     slots: Arc<Semaphore>,
     emit: Emitter,
     resolve: Resolver,
+    verify: Mutex<VerifyMode>,
 }
 
 #[derive(Clone)]
@@ -171,7 +195,9 @@ pub fn unique_destination(fs: &dyn Vfs, dst: &str) -> String {
     };
     (2..)
         .map(|n| fs.join(&parent, &format!("{stem} ({n}){ext}")))
-        .find(|p| matches!(fs.lstat(p), Ok(None)))
+        // An error (say, the connection dropped) ends the search too: the write that follows
+        // reports it, and never replaces anything.
+        .find(|p| !matches!(fs.lstat(p), Ok(Some(_))))
         .expect("unbounded range")
 }
 
@@ -184,8 +210,18 @@ impl TransferManager {
                 slots: Arc::new(Semaphore::new(concurrency.max(1))),
                 emit,
                 resolve,
+                verify: Mutex::new(VerifyMode::default()),
             }),
         }
+    }
+
+    pub fn verify_mode(&self) -> VerifyMode {
+        *self.inner.verify.lock().unwrap()
+    }
+
+    /// Applies from the next file on, also in running jobs.
+    pub fn set_verify_mode(&self, mode: VerifyMode) {
+        *self.inner.verify.lock().unwrap() = mode;
     }
 
     pub fn list(&self) -> Vec<JobSnapshot> {
@@ -281,6 +317,8 @@ impl TransferManager {
             total_files: 0,
             done_files: 0,
             verified_files: 0,
+            read_back_files: 0,
+            checking: false,
             skipped_files: 0,
             resumed_files: 0,
             current: None,
@@ -320,6 +358,7 @@ impl TransferManager {
             s.status = status;
             s.current = None;
             s.conflict = None;
+            s.checking = false;
             s.bytes_per_sec = 0.0;
             if message.is_some() {
                 s.message = message;
@@ -527,7 +566,8 @@ impl Runner {
             s.status = if paused { JobStatus::Paused } else { JobStatus::Running };
         });
 
-        for step in steps {
+        let mut steps = VecDeque::from(steps);
+        while let Some(step) = steps.pop_front() {
             self.wait_if_paused();
             if self.cancelled() {
                 return self.mgr.finish(self.id, JobStatus::Cancelled, Some(CANCELLED_MSG.into()));
@@ -540,7 +580,24 @@ impl Runner {
                 }
                 Step::RenameWhole { src, dst, bytes, files } => {
                     self.mgr.update(self.id, true, |s| s.current = Some(src.clone()));
-                    match self.src_fs.rename(&src, &dst, false) {
+                    // The plan may be old by now: something with this name can have appeared since,
+                    // also from an earlier step (two sources with the same name).
+                    let renamed = match self.dst_fs.lstat(&dst) {
+                        Ok(Some(_)) => Err(io::ErrorKind::AlreadyExists.into()),
+                        _ => self.src_fs.rename(&src, &dst, false),
+                    };
+                    match renamed {
+                        // Then it is an ordinary conflict: folders merge, files ask or follow the policy.
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                            let mut again = vec![];
+                            match self.src_fs.lstat(&src) {
+                                Ok(Some(st)) if st.kind == VKind::Dir => self.plan_dir(&src, &dst, &mut again),
+                                Ok(Some(st)) => again.push(Step::File { src, dst, size: st.size }),
+                                Ok(None) => self.issue(false, &src, "It no longer exists.".into()),
+                                Err(e) => self.issue(false, &src, io_msg(&e, &src)),
+                            }
+                            again.into_iter().rev().for_each(|st| steps.push_front(st));
+                        }
                         Ok(()) => {
                             self.mgr.update(self.id, true, |s| {
                                 s.done_files += files;
@@ -811,6 +868,25 @@ impl Runner {
                 (input, out)
             }
         };
+        if let Some(mark) = src_fs.origin_mark(src) {
+            dst_fs.set_origin_mark(&tmp, &mark);
+        }
+        // What is read from the source is hashed as it passes, to compare with the copy later.
+        let read_back = match self.mgr.verify_mode() {
+            VerifyMode::Size => false,
+            VerifyMode::Moves => self.kind == TransferKind::Move,
+            VerifyMode::Always => true,
+        };
+        let mut hash = read_back.then(Sha256::new);
+        if let (Some(h), true) = (&mut hash, written > 0) {
+            // Continuing an earlier part: only its end was compared so far, so check all of it.
+            let part = src_fs.open_read(src).map_err(|e| io_msg(&e, src))?;
+            if !self.hash_into(h, part.take(written)).map_err(|e| io_msg(&e, src))? {
+                drop(out);
+                cleanup();
+                return Ok(false);
+            }
+        }
         // A failure part-way keeps what was copied so a retry can continue from it.
         let kept = |written: u64, msg: String| -> String {
             if written > 0 {
@@ -847,6 +923,9 @@ impl Runner {
                 }
                 return Err(kept(written, io_msg(&e, dst)));
             }
+            if let Some(h) = &mut hash {
+                h.update(&buf[..n]);
+            }
             written += n as u64;
             self.progress(n as u64, false);
         }
@@ -862,15 +941,82 @@ impl Runner {
             cleanup();
             return Err(format!("Verification failed: wrote {actual} bytes but the source has {} bytes. The source was not changed.", src_st.size));
         }
-        if !replace && !matches!(dst_fs.lstat(dst), Ok(None)) {
-            cleanup();
-            return Err(format!("\"{dst}\" appeared while copying; it was not overwritten."));
+        // The source must still be the file that was read.
+        match src_fs.lstat(src) {
+            Ok(Some(now)) if now.size == src_st.size && now.modified == src_st.modified => {}
+            _ => {
+                cleanup();
+                return Err("It changed while it was being copied, so the copy was discarded. Try again when nothing is writing to it.".into());
+            }
+        }
+        if let Some(h) = hash {
+            self.mgr.update(self.id, true, |s| s.checking = true);
+            let mut copy = Sha256::new();
+            let done = dst_fs.open_read(&tmp).and_then(|r| self.hash_into(&mut copy, r));
+            self.mgr.update(self.id, true, |s| s.checking = false);
+            match done {
+                Ok(true) if copy.finalize() == h.finalize() => self.mgr.update(self.id, false, |s| s.read_back_files += 1),
+                Ok(true) => {
+                    cleanup();
+                    return Err("Verification failed: reading the copy back gave different contents, so it was discarded. The source was not changed. The destination drive or connection may be faulty.".into());
+                }
+                Ok(false) => {
+                    cleanup();
+                    return Ok(false);
+                }
+                Err(e) => {
+                    cleanup();
+                    return Err(format!("The copy could not be read back to check it: {}", io_msg(&e, dst)));
+                }
+            }
+        }
+        if replace {
+            // The same folder can be reachable in two ways (a drive and a share of it). Replacing a
+            // file with itself, and then removing the "source" of a move, would delete the only copy.
+            let same_name = match (src_fs.file_name(src), dst_fs.file_name(dst)) {
+                (Some(a), Some(b)) => a.to_lowercase() == b.to_lowercase(),
+                _ => false,
+            };
+            if let (true, Some(dir), Some(t)) = (same_name, src_fs.parent(src), dst_fs.file_name(&tmp)) {
+                if !matches!(src_fs.lstat(&src_fs.join(&dir, &t)), Ok(None)) {
+                    cleanup();
+                    return Err("The source and the destination are the same file, reached in two ways. Nothing was changed.".into());
+                }
+            }
+            dst_fs.keep_attributes(dst, &tmp);
+        }
+        if replace || self.kind == TransferKind::Move {
+            if let Err(e) = dst_fs.sync_file(&tmp) {
+                cleanup();
+                return Err(format!("The copy could not be written to the disk completely: {}", io_msg(&e, dst)));
+            }
         }
         if let Err(e) = dst_fs.rename(&tmp, dst, replace) {
             cleanup();
-            return Err(io_msg(&e, dst));
+            return Err(if e.kind() == io::ErrorKind::AlreadyExists && !replace {
+                format!("\"{dst}\" appeared while copying; it was not overwritten.")
+            } else {
+                io_msg(&e, dst)
+            });
         }
         Ok(true)
+    }
+
+    /// Hash everything `r` gives. Ok(false) = cancelled.
+    fn hash_into(&mut self, h: &mut Sha256, mut r: impl Read) -> io::Result<bool> {
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            self.wait_if_paused();
+            if self.cancelled() {
+                return Ok(false);
+            }
+            match r.read(&mut buf) {
+                Ok(0) => return Ok(true),
+                Ok(n) => h.update(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 

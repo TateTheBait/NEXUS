@@ -340,6 +340,7 @@ impl russh_sftp::server::Handler for FsHandler {
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, Self::Error> {
         fs::remove_file(self.real(&filename)).map_err(io_status)?;
+        MODES.lock().unwrap().remove(&self.real(&filename));
         Ok(ok(id))
     }
 
@@ -354,7 +355,12 @@ impl russh_sftp::server::Handler for FsHandler {
         if exists {
             return Err(StatusCode::Failure);
         }
-        fs::rename(self.real(&oldpath), to).map_err(io_status)?;
+        fs::rename(self.real(&oldpath), &to).map_err(io_status)?;
+        // A file's permissions belong to the file, not to its name.
+        let mut modes = MODES.lock().unwrap();
+        if let Some(m) = modes.remove(&self.real(&oldpath)) {
+            modes.insert(to, m);
+        }
         Ok(ok(id))
     }
 }

@@ -84,5 +84,7 @@ required-features = ["dev-sftp-server"]
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# Unwind, not abort: a panic while reading a damaged file ends that task with an error
+# instead of closing NEXUS together with every running transfer.
+panic = "unwind"
 strip = true

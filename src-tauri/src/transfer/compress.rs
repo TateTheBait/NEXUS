@@ -228,11 +228,11 @@ impl Runner {
             }
             Resolution::Cancel => return self.mgr.finish(self.id, JobStatus::Cancelled, Some(CANCELLED_MSG.into())),
         };
-        let (final_path, tmp) = match local_path(&target) {
+        let tmp = match local_path(&target) {
             Ok(p) => {
-                let mut t = p.clone().into_os_string();
+                let mut t = p.into_os_string();
                 t.push(".nexus-partial");
-                (p, std::path::PathBuf::from(t))
+                std::path::PathBuf::from(t)
             }
             Err(e) => return self.mgr.finish(self.id, JobStatus::Failed, Some(io_msg(&e, &target))),
         };
@@ -271,12 +271,11 @@ impl Runner {
                 return self.mgr.finish(self.id, JobStatus::Failed, Some(format!("Verification failed: {msg} No archive was made.")));
             }
         }
-        if !replace && final_path.exists() {
-            let _ = fs::remove_file(&tmp);
-            return self.mgr.finish(self.id, JobStatus::Failed, Some(format!("\"{target}\" appeared while compressing; it was not overwritten.")));
-        }
         if let Err(e) = self.dst_fs.rename(&tmp.to_string_lossy(), &target, replace) {
             let _ = fs::remove_file(&tmp);
+            if !replace && e.kind() == io::ErrorKind::AlreadyExists {
+                return self.mgr.finish(self.id, JobStatus::Failed, Some(format!("\"{target}\" appeared while compressing; it was not overwritten.")));
+            }
             return self.mgr.finish(self.id, JobStatus::Failed, Some(io_msg(&e, &target)));
         }
         let warnings = self.mgr.get(self.id).map(|s| s.warnings.len()).unwrap_or(0);

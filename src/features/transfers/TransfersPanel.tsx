@@ -96,8 +96,15 @@ function JobRow({ j }: { j: TransferJob }) {
         {j.status === "running" && j.bytesPerSec > 0 && <span>{formatBytes(j.bytesPerSec)}/s</span>}
         {eta(j) && <span>{eta(j)}</span>}
         {j.verifiedFiles > 0 && (
-          <span className="flex items-center gap-1" title="Each file's size was checked against the source after writing.">
-            <ShieldCheck size={11} aria-hidden /> {j.verifiedFiles.toLocaleString()} size-verified
+          <span
+            className="flex items-center gap-1"
+            title={
+              j.readBackFiles > 0
+                ? `${j.readBackFiles.toLocaleString()} read back and compared with the source (SHA-256); every file's size was checked.`
+                : "Each file's size was checked against the source after writing. Settings › Files can also compare contents."
+            }
+          >
+            <ShieldCheck size={11} aria-hidden /> {j.verifiedFiles.toLocaleString()} {j.readBackFiles === j.verifiedFiles ? "verified by contents" : "size-verified"}
           </span>
         )}
         {j.skippedFiles > 0 && <span>{j.skippedFiles} skipped</span>}
@@ -116,6 +123,7 @@ function JobRow({ j }: { j: TransferJob }) {
       </div>
       {j.current && !done && (
         <div className="mt-0.5 truncate font-mono text-[10.5px] text-fg-3" title={j.current}>
+          {j.checking && "Checking the copy: "}
           {j.current}
         </div>
       )}

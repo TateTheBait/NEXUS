@@ -517,12 +517,21 @@ impl Vfs for SftpFs {
     fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()> {
         if replace && self.lstat(to)?.is_some() {
             // Atomic where the server supports posix-rename. Some servers advertise it but
-            // fail it (e.g. game-panel SFTP servers), so any failure falls back to
-            // remove then rename (the verified copy is already complete at this point).
+            // fail it (e.g. game-panel SFTP servers), so any failure falls back to setting the
+            // old file aside, and it is put back if the new one can't take its place.
             if matches!(self.0.rt.block_on(self.0.sftp.posix_rename(from, to)), Ok(true)) {
                 return Ok(());
             }
-            self.block(self.0.sftp.remove_file(to))?;
+            let aside = (1..).map(|n| format!("{to}.nexus-old{n}")).find(|p| !matches!(self.lstat(p), Ok(Some(_)))).expect("unbounded range");
+            self.block(self.0.sftp.rename(to, aside.clone()))?;
+            if let Err(e) = self.block(self.0.sftp.rename(from, to)) {
+                return Err(match self.block(self.0.sftp.rename(aside.clone(), to)) {
+                    Ok(()) => e,
+                    Err(_) => io::Error::new(e.kind(), format!("{e} The previous version is kept as \"{aside}\".")),
+                });
+            }
+            let _ = self.block(self.0.sftp.remove_file(aside));
+            return Ok(());
         }
         self.block(self.0.sftp.rename(from, to))
     }
@@ -532,6 +541,18 @@ impl Vfs for SftpFs {
     }
     fn remove_dir(&self, path: &str) -> io::Result<()> {
         self.block(self.0.sftp.remove_dir(path))
+    }
+
+    /// The uploaded file is a new one with the server's default mode; without this, replacing
+    /// a script would lose its execute bit and a private file would become readable by others.
+    fn keep_attributes(&self, existing: &str, new: &str) {
+        let mode = |p: &str| self.block(self.0.sftp.symlink_metadata(p)).ok().and_then(|m| m.permissions);
+        if let (Some(old), Some(now)) = (mode(existing), mode(new)) {
+            if (old ^ now) & 0o7777 != 0 {
+                let attrs = FileAttributes { permissions: Some((now & !0o7777) | (old & 0o7777)), ..FileAttributes::empty() };
+                let _ = self.block(self.0.sftp.set_metadata(new, attrs));
+            }
+        }
     }
 
     fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>> {

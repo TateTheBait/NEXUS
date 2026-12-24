@@ -8,7 +8,7 @@
 //!   last synced it, nothing is overwritten: the session waits for a decision.
 //! - Archives: a read-only copy (NEXUS can't write into archives yet).
 //!
-//! Working copies live in `%TEMP%\nexus-edit\<session>`, with a small state
+//! Working copies live in `%LOCALAPPDATA%\<app>\edit\<session>`, with a small state
 //! file so edits not yet uploaded survive a restart and are offered again.
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
@@ -25,6 +25,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const MAX_WORKING_COPY: u64 = 1024 * 1024 * 1024;
 const STATE_FILE: &str = ".nexus-edit.json";
 const POLL: Duration = Duration::from_millis(700);
+/// A failed upload is tried again after this long, or at once on the next save.
+const RETRY: Duration = Duration::from_secs(20);
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -249,15 +251,31 @@ fn copy_down(fs: &dyn Vfs, remote: &str, local: &Path) -> NexusResult<()> {
     std::fs::rename(&tmp, local).map_err(|e| NexusError::from_io(&e, &local.to_string_lossy()))
 }
 
+type Stamp = (Option<i64>, u64);
+
+/// Written aside and renamed, so a crash can't leave half a state file.
+fn save_state(dir: &Path, state: &Persisted) {
+    let tmp = dir.join(format!("{STATE_FILE}.new"));
+    if serde_json::to_vec(state).is_ok_and(|b| std::fs::write(&tmp, b).is_ok()) {
+        let _ = std::fs::rename(&tmp, dir.join(STATE_FILE));
+    }
+}
+
 /// Upload a working copy: temporary name, size check, then replace `remote`.
-fn copy_up(fs: &dyn Vfs, local: &Path, remote: &str) -> NexusResult<(Option<i64>, u64)> {
+/// Returns the server's new stamp and the working copy's stamp from before it was read:
+/// a save made during the upload then still counts as not uploaded.
+fn copy_up(fs: &dyn Vfs, local: &Path, remote: &str) -> NexusResult<(Stamp, Stamp)> {
     let parent = fs.parent(remote).ok_or_else(|| NexusError::new(ErrorKind::InvalidPath, "Can't write to the server root."))?;
     let name = fs.file_name(remote).unwrap_or_default();
     let tmp = fs.join(&parent, &format!(".{name}.nexus-upload"));
     let io = |e: std::io::Error, p: &str| NexusError::from_io(&e, p);
+    let before = local_stat(local).unwrap_or((None, 0));
     let mut src = std::fs::File::open(local).map_err(|e| io(e, &local.to_string_lossy()))?;
     let size = src.metadata().map_err(|e| io(e, &local.to_string_lossy()))?.len();
+    let _ = fs.remove_file(&tmp); // left by an upload that broke off
     let mut w = fs.create(&tmp).map_err(|e| io(e, &tmp))?;
+    // Before any contents arrive: a private file's upload must not be readable by others.
+    fs.keep_attributes(remote, &tmp);
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         let n = src.read(&mut buf).map_err(|e| io(e, &local.to_string_lossy()))?;
@@ -279,7 +297,7 @@ fn copy_up(fs: &dyn Vfs, local: &Path, remote: &str) -> NexusResult<(Option<i64>
         let _ = fs.remove_file(&tmp);
         io(e, remote)
     })?;
-    remote_stat(fs, remote)
+    Ok((remote_stat(fs, remote)?, before))
 }
 
 impl EditManager {
@@ -300,7 +318,7 @@ impl EditManager {
             let mut s = self.sessions.lock().unwrap();
             let Some(l) = s.get_mut(&id) else { return };
             f(l);
-            let _ = std::fs::write(l.dir.join(STATE_FILE), serde_json::to_vec(&l.state).unwrap_or_default());
+            save_state(&l.dir, &l.state);
             l.snap.clone()
         };
         (self.emit)(&snap);
@@ -313,7 +331,11 @@ impl EditManager {
             let dir = d.path();
             let state: Option<Persisted> = std::fs::read(dir.join(STATE_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
             let Some(state) = state else {
-                let _ = std::fs::remove_dir_all(&dir);
+                // Which server file it belonged to is unknown, but it may hold unsent work: keep it.
+                let holds_file = std::fs::read_dir(&dir).map(|d| d.flatten().any(|f| !f.file_name().to_string_lossy().starts_with(STATE_FILE))).unwrap_or(true);
+                if !holds_file {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
                 continue;
             };
             let local = dir.join(&state.file);
@@ -389,7 +411,7 @@ impl EditManager {
         };
         let stop = Arc::new(AtomicBool::new(read_only));
         let kick = Arc::new(AtomicBool::new(false));
-        let _ = std::fs::write(dir.join(STATE_FILE), serde_json::to_vec(&state).unwrap_or_default());
+        save_state(&dir, &state);
         self.sessions.lock().unwrap().insert(id, Live { snap: snap.clone(), state, dir, stop: stop.clone(), kick: kick.clone() });
         (self.emit)(&snap);
         if !read_only {
@@ -402,6 +424,8 @@ impl EditManager {
     /// Poll the working copy; upload each save once the file has stopped changing.
     fn watch(self: Arc<Self>, id: u64, stop: Arc<AtomicBool>, kick: Arc<AtomicBool>) {
         let mut last_seen = None;
+        // The version whose upload failed last, and when.
+        let mut failed: Option<(Option<Stamp>, std::time::Instant)> = None;
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(POLL);
             let Some((local, baseline, status)) = self.sessions.lock().unwrap().get(&id).map(|l| (l.dir.join(&l.state.file), l.state.local, l.snap.status)) else { return };
@@ -412,11 +436,14 @@ impl EditManager {
             if status == EditStatus::Conflict && !forced {
                 continue;
             }
-            if forced || (stable && now != Some(baseline)) {
+            let waiting = failed.is_some_and(|(v, at)| v == now && at.elapsed() < RETRY);
+            if forced || (stable && now != Some(baseline) && !waiting) {
                 if !forced {
                     self.update(id, |l| l.snap.pending = true);
                 }
                 self.sync(id, false);
+                let error = self.sessions.lock().unwrap().get(&id).is_some_and(|l| l.snap.status == EditStatus::Error);
+                failed = error.then(|| (now, std::time::Instant::now()));
             }
         }
     }
@@ -428,7 +455,7 @@ impl EditManager {
             l.snap.status = EditStatus::Uploading;
             l.snap.message = None;
         });
-        let result = (|| -> NexusResult<(Option<i64>, u64)> {
+        let result = (|| -> NexusResult<(Stamp, Stamp)> {
             let fs = (self.resolve)(&provider)?;
             if !force {
                 match remote_stat(fs.as_ref(), &remote_path) {
@@ -440,8 +467,7 @@ impl EditManager {
             copy_up(fs.as_ref(), &local, &remote_path)
         })();
         match result {
-            Ok(remote) => {
-                let local_now = local_stat(&local).unwrap_or((None, 0));
+            Ok((remote, local_now)) => {
                 self.update(id, |l| {
                     l.state.remote = remote;
                     l.state.local = local_now;
@@ -460,7 +486,7 @@ impl EditManager {
             Err(e) => self.update(id, |l| {
                 l.snap.status = EditStatus::Error;
                 l.snap.pending = true;
-                l.snap.message = Some(format!("Not uploaded: {} NEXUS tries again when you save, or use Upload now.", e.message));
+                l.snap.message = Some(format!("Not uploaded: {} NEXUS tries again every 20 seconds and when you save, or use Upload now.", e.message));
             }),
         }
     }
@@ -516,8 +542,7 @@ impl EditManager {
                 };
                 let first = fs.join(&parent, &format!("{stem} (my edit){ext}"));
                 let target = if fs.lstat(&first).ok().flatten().is_none() { first } else { crate::transfer::unique_destination(fs.as_ref(), &first) };
-                let remote = copy_up(fs.as_ref(), &local, &target)?;
-                let local_now = local_stat(&local).unwrap_or((None, 0));
+                let (remote, local_now) = copy_up(fs.as_ref(), &local, &target)?;
                 self.update(id, |l| {
                     l.state.remote_path = target.clone();
                     l.snap.remote_path = target.clone();
@@ -556,7 +581,7 @@ fn not_found() -> NexusError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transfer::vfs::LocalFs;
+    use crate::transfer::vfs::{LocalFs, VStat, VWrite};
 
     fn wait_for(m: &EditManager, id: u64, want: EditStatus) -> EditSession {
         for _ in 0..60 {
@@ -617,6 +642,112 @@ mod tests {
 
         m.close(s.id).unwrap();
         assert!(!local.exists(), "working copy removed");
+    }
+
+    /// This PC, except that the first upload is interrupted by another save of the working copy.
+    struct SaveDuringUpload(PathBuf, AtomicBool);
+    struct HookWriter(Box<dyn VWrite>, Option<PathBuf>);
+    impl std::io::Write for HookWriter {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+    impl VWrite for HookWriter {
+        fn finish(self: Box<Self>, m: Option<i64>) -> std::io::Result<()> {
+            if let Some(p) = &self.1 {
+                std::fs::write(p, "v3, saved while v2 was uploading").unwrap();
+            }
+            self.0.finish(m)
+        }
+    }
+    impl Vfs for SaveDuringUpload {
+        fn provider_id(&self) -> &str {
+            "sftp:test"
+        }
+        fn join(&self, d: &str, n: &str) -> String {
+            LocalFs.join(d, n)
+        }
+        fn file_name(&self, p: &str) -> Option<String> {
+            LocalFs.file_name(p)
+        }
+        fn parent(&self, p: &str) -> Option<String> {
+            LocalFs.parent(p)
+        }
+        fn same_path(&self, a: &str, b: &str) -> bool {
+            LocalFs.same_path(a, b)
+        }
+        fn is_within(&self, p: &str, a: &str) -> bool {
+            LocalFs.is_within(p, a)
+        }
+        fn normalize(&self, p: &str) -> std::io::Result<String> {
+            LocalFs.normalize(p)
+        }
+        fn can_rename(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn lstat(&self, p: &str) -> std::io::Result<Option<VStat>> {
+            LocalFs.lstat(p)
+        }
+        fn list(&self, p: &str) -> std::io::Result<Vec<(String, VStat)>> {
+            LocalFs.list(p)
+        }
+        fn mkdir_all(&self, p: &str) -> std::io::Result<()> {
+            LocalFs.mkdir_all(p)
+        }
+        fn rename(&self, f: &str, t: &str, r: bool) -> std::io::Result<()> {
+            LocalFs.rename(f, t, r)
+        }
+        fn remove_file(&self, p: &str) -> std::io::Result<()> {
+            LocalFs.remove_file(p)
+        }
+        fn remove_dir(&self, p: &str) -> std::io::Result<()> {
+            LocalFs.remove_dir(p)
+        }
+        fn open_read(&self, p: &str) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+            LocalFs.open_read(p)
+        }
+        fn create(&self, p: &str) -> std::io::Result<Box<dyn VWrite>> {
+            let once = (!self.1.swap(true, Ordering::SeqCst)).then(|| self.0.clone());
+            Ok(Box::new(HookWriter(LocalFs.create(p)?, once)))
+        }
+    }
+
+    #[test]
+    fn a_save_made_during_an_upload_is_uploaded_too() {
+        let server = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let remote = server.path().join("notes.txt");
+        std::fs::write(&remote, "v1").unwrap();
+        let fs: Arc<Mutex<Arc<dyn Vfs>>> = Arc::new(Mutex::new(Arc::new(LocalFs)));
+        let f = fs.clone();
+        let m = EditManager::new(work.path().to_path_buf(), Arc::new(|_| {}), Arc::new(move |_| Ok(f.lock().unwrap().clone())));
+        let (s, local) = m.open("sftp:test", &remote.to_string_lossy(), false).unwrap();
+        *fs.lock().unwrap() = Arc::new(SaveDuringUpload(local.clone(), AtomicBool::new(false)));
+        bump(&local, "v2");
+        let mut now = String::new();
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(100));
+            now = std::fs::read_to_string(&remote).unwrap_or_default();
+            if now.starts_with("v3") {
+                break;
+            }
+        }
+        assert!(now.starts_with("v3"), "the server has {now:?}: {:?}", m.list());
+        m.close(s.id).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_state_file_never_deletes_the_edits() {
+        let work = tempfile::tempdir().unwrap();
+        let dir = work.path().join("7");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "hours of work").unwrap();
+        std::fs::write(dir.join(STATE_FILE), "{\"provi").unwrap();
+        let _m = EditManager::new(work.path().to_path_buf(), Arc::new(|_| {}), Arc::new(|_| Ok(Arc::new(LocalFs) as Arc<dyn Vfs>)));
+        assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "hours of work");
     }
 
     #[test]

@@ -174,6 +174,20 @@ pub fn transfer_clear_finished(transfers: State<'_, TransferManager>) {
     transfers.clear_finished()
 }
 
+pub const VERIFY_MODE: &str = "transfers.verify";
+
+#[tauri::command]
+pub fn transfer_verify_mode(transfers: State<'_, TransferManager>) -> crate::transfer::VerifyMode {
+    transfers.verify_mode()
+}
+
+#[tauri::command]
+pub fn transfer_set_verify_mode(transfers: State<'_, TransferManager>, store: State<'_, std::sync::Arc<Store>>, mode: crate::transfer::VerifyMode) -> NexusResult<()> {
+    store.set_setting(VERIFY_MODE, &serde_json::to_string(&mode).unwrap_or_default())?;
+    transfers.set_verify_mode(mode);
+    Ok(())
+}
+
 // ---- Bookmarks ---------------------------------------------------------------
 
 use crate::db::{Bookmark, Store};

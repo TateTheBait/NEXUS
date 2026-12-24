@@ -634,3 +634,23 @@ async fn host_certificates_from_a_trusted_authority_are_verified() {
     assert!(err.message.contains("revoked"), "{}", err.message);
     std::env::remove_var("NEXUS_TEST_KNOWN_HOSTS");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_a_server_file_keeps_its_permissions() {
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    let provider = e.registry.get(&pid).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let t = transfers(&e);
+    for (name, mode) in [("deploy.sh", 0o755), ("secrets.env", 0o600)] {
+        fs::write(e.root.join(name), b"old").unwrap();
+        provider.set_unix_mode(&format!("/{name}"), mode).await.unwrap();
+        fs::write(local.path().join(name), b"new contents").unwrap();
+        let id = t.start(TransferKind::Copy, "local", vec![local.path().join(name).to_string_lossy().into()], &pid, "/", ConflictPolicy::Replace).unwrap();
+        let r = wait(&t, id).await;
+        assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+        assert_eq!(fs::read(e.root.join(name)).unwrap(), b"new contents");
+        let got = provider.unix_permissions(&format!("/{name}")).await.unwrap().unwrap().mode;
+        assert_eq!(got, mode, "{name}: {got:o}");
+    }
+}

@@ -835,6 +835,8 @@ mod tests {
             total_files: 1,
             done_files: 0,
             verified_files: 0,
+            read_back_files: 0,
+            checking: false,
             skipped_files: 0,
             resumed_files: 0,
             current: None,
