@@ -6,7 +6,7 @@ import { formatBytes, formatDate } from "../../lib/format";
 import { typeLabel, type SortKey, type SortSpec } from "../../lib/sort";
 import { isContainer, type Entry } from "../../types/nexus";
 import { useUi } from "../../stores/ui";
-import { NEXUS_MIME, setDrag } from "./dnd";
+import { draggedItems, dragsNatively, filesFromOutside, NEXUS_MIME, setDrag, startNativeDrag, type DragPayload } from "./dnd";
 import type { PaneView, Selection } from "../../stores/workspace";
 import { useThumbnail } from "../../lib/systemIcons";
 import { clickSelect, moveSelect, typeAhead } from "./selection";
@@ -28,8 +28,10 @@ interface Props {
   /** Paths being dragged when a drag starts on `entry`. */
   onDragStartEntries: (entry: Entry) => string[];
   /** Drop onto a folder row (its path) or onto the list background (null). */
-  onDropInto: (target: string, mods: { ctrl: boolean; shift: boolean }) => void;
-  canDropInto: (target: string) => boolean;
+  onDropInto: (target: string, drag: DragPayload, mods: { ctrl: boolean; shift: boolean }) => void;
+  canDropInto: (target: string, drag: DragPayload | null) => boolean;
+  /** Files dropped from another program onto a folder row. */
+  onDropFiles: (target: string, files: globalThis.FileList) => void;
 }
 
 type Col = { key: SortKey; label: string; width: string; align?: "right" };
@@ -50,7 +52,7 @@ export function columnsForWidth(width: number): Col[] {
 /** Tile size per density (width; height adds two lines of name). */
 const TILE = { 22: 96, 26: 112, 30: 136 } as Record<number, number>;
 
-export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto }: Props) {
+export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
   const grid = view === "grid";
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -186,27 +188,36 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
     onDragStart: (ev: DragEvent) => {
       if (!selected.has(entry.path)) onSelect({ selection: [entry.path], anchor: entry.path, cursor: entry.path });
       const paths = onDragStartEntries(entry);
+      if (dragsNatively(providerId)) {
+        ev.preventDefault(); // Windows takes over from here
+        startNativeDrag();
+        return;
+      }
       ev.dataTransfer.setData(NEXUS_MIME, JSON.stringify(paths));
       ev.dataTransfer.setData("text/plain", paths.join("\n"));
-      ev.dataTransfer.effectAllowed = "copyMove";
+      ev.dataTransfer.effectAllowed = "all"; // "link" is for the bookmarks
     },
     onDragEnd: () => setDrag(null),
     onDragLeave: () => {
       if (dropTarget === entry.path) setDropTarget(null);
     },
     onDragOver: (ev: DragEvent) => {
-      if (!isContainer(entry) || !ev.dataTransfer.types.includes(NEXUS_MIME) || !canDropInto(entry.path)) return;
+      const drag = draggedItems(ev.dataTransfer);
+      const outside = filesFromOutside(ev.dataTransfer);
+      if (!isContainer(entry) || !(drag || outside) || !canDropInto(entry.path, drag)) return;
       ev.preventDefault();
       ev.stopPropagation();
-      ev.dataTransfer.dropEffect = ev.ctrlKey ? "copy" : "move";
+      ev.dataTransfer.dropEffect = outside || ev.ctrlKey ? "copy" : "move";
       if (dropTarget !== entry.path) setDropTarget(entry.path);
     },
     onDrop: (ev: DragEvent) => {
-      if (!isContainer(entry) || !canDropInto(entry.path)) return;
+      const drag = draggedItems(ev.dataTransfer);
+      if (!isContainer(entry) || !(drag || filesFromOutside(ev.dataTransfer)) || !canDropInto(entry.path, drag)) return;
       ev.preventDefault();
       ev.stopPropagation();
       setDropTarget(null);
-      onDropInto(entry.path, { ctrl: ev.ctrlKey, shift: ev.shiftKey });
+      if (!drag) onDropFiles(entry.path, ev.dataTransfer.files);
+      else onDropInto(entry.path, drag, { ctrl: ev.ctrlKey, shift: ev.shiftKey });
     },
   });
 

@@ -9,7 +9,7 @@ import { currentPath, useWorkspace } from "../../stores/workspace";
 import type { Bookmark } from "../../types/nexus";
 import { addBookmark } from "../browser/actions";
 import { BrowserMenu } from "../browser/BrowserMenu";
-import { getDrag, NEXUS_MIME, setDrag } from "../browser/dnd";
+import { draggedItems, setDrag } from "../browser/dnd";
 import { qk, useBookmarks } from "../queries";
 import { addBrowserPane, openLocation } from "../workspace/dock";
 
@@ -62,7 +62,7 @@ export function BookmarksSection({ isActive }: { isActive: (p: string) => boolea
   const [sectionDrop, setSectionDrop] = useState(false);
 
   const onSectionDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes(NEXUS_MIME) && (getDrag()?.folders.length ?? 0) > 0) {
+    if ((draggedItems(e.dataTransfer)?.folders.length ?? 0) > 0) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "link";
       setSectionDrop(true);
@@ -70,9 +70,9 @@ export function BookmarksSection({ isActive }: { isActive: (p: string) => boolea
   };
   const onSectionDrop = async (e: React.DragEvent) => {
     setSectionDrop(false);
-    const drag = getDrag();
+    const drag = draggedItems(e.dataTransfer);
+    if (!drag) return;
     setDrag(null);
-    if (!drag || !e.dataTransfer.types.includes(NEXUS_MIME)) return;
     e.preventDefault();
     let added = 0;
     for (const f of drag.folders) {

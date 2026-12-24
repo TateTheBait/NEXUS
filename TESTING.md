@@ -93,6 +93,13 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 - The folder menu said `Undo move of "Videos"`; Ctrl+Z moved both files back; Ctrl+Z again removed the new folder. ✅
 - Real Recycle Bin round trip: `cargo test --lib recycles_to_recycle_bin -- --ignored` (a file and a folder). ✅
 
+## Needs a real mouse — drag and drop (from 0.2.1)
+Not yet done; use copies of files you don't need.
+1. A file, several files and a folder from a pane to the desktop, and to another program (mail, a browser upload box).
+2. The same from Explorer onto a pane, onto a folder row, and onto a server pane.
+3. Between two panes, onto a folder row, and a folder onto Bookmarks. Press Esc during one drag: nothing happens.
+4. A tab window: drop a file there from the main window.
+
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md
 without a real integration test or on-screen verification.

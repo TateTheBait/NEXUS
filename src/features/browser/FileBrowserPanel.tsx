@@ -16,7 +16,7 @@ import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
 import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane, undoLast } from "./actions";
-import { getDrag, NEXUS_MIME, setDrag } from "./dnd";
+import { draggedItems, filesFromOutside, pathsOf, setDrag, type DragPayload } from "./dnd";
 import { useFolderWatch } from "./useFolderWatch";
 import { useUi } from "../../stores/ui";
 import { FileList } from "./FileList";
@@ -149,19 +149,27 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
     refresh,
   };
 
-  const canDropInto = (target: string) => {
-    const drag = getDrag();
-    if (!drag) return false;
+  /** `drag` null: files from another program, whose paths aren't known before the drop. */
+  const canDropInto = (target: string, drag: DragPayload | null) => {
+    if (!drag) return !isArchiveProvider(providerId);
     if (drag.providerId !== providerId) return true;
     if (samePath(drag.sourceFolder, target)) return false;
     return !drag.paths.some((p) => samePath(p, target));
   };
-  const dropInto = (target: string, mods: { ctrl: boolean; shift: boolean }) => {
-    const drag = getDrag();
+  const dropInto = (target: string, drag: DragPayload, mods: { ctrl: boolean; shift: boolean }) => {
     setDrag(null);
-    if (!drag || !canDropInto(target)) return;
+    if (!canDropInto(target, drag)) return;
     const kind = dropKind({ providerId: drag.providerId, path: drag.paths[0]! }, { providerId, path: target }, mods);
     startTransfer(kind, drag.providerId, drag.paths, providerId, target);
+  };
+
+  /**
+   * Always a copy. Told that its files were "moved", the other program may delete
+   * them right away, before NEXUS has copied and checked them.
+   */
+  const dropFiles = async (target: string, files: globalThis.FileList) => {
+    const paths = await pathsOf(files);
+    if (paths.length > 0) startTransfer("copy", "local", paths, providerId, target);
   };
 
   const paneKeys = (e: KeyboardEvent<HTMLDivElement>): boolean => {
@@ -340,9 +348,11 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         <div
           className={`flex min-h-0 flex-1 flex-col ${bgDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
           onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes(NEXUS_MIME) || !canDropInto(path)) return;
+            const drag = draggedItems(e.dataTransfer);
+            const outside = filesFromOutside(e.dataTransfer);
+            if (!(drag || outside) || !canDropInto(path, drag)) return;
             e.preventDefault();
-            e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+            e.dataTransfer.dropEffect = outside || e.ctrlKey ? "copy" : "move";
             if (!bgDrop) setBgDrop(true);
           }}
           onDragLeave={(e) => {
@@ -351,7 +361,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
           onDrop={(e) => {
             e.preventDefault();
             setBgDrop(false);
-            dropInto(path, { ctrl: e.ctrlKey, shift: e.shiftKey });
+            const drag = draggedItems(e.dataTransfer);
+            if (drag) dropInto(path, drag, { ctrl: e.ctrlKey, shift: e.shiftKey });
+            else if (filesFromOutside(e.dataTransfer) && canDropInto(path, null)) dropFiles(path, e.dataTransfer.files);
           }}
         >
       {listing.isPending ? (
@@ -418,7 +430,8 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
                   return paths;
                 }}
                 canDropInto={canDropInto}
-                onDropInto={(t, m) => dropInto(t, m)}
+                onDropInto={dropInto}
+                onDropFiles={dropFiles}
               />
             )}
           </>

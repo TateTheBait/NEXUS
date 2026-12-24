@@ -43,6 +43,8 @@ interface WorkspaceStore {
   showHidden: boolean;
   /** Use Windows' own icons for files and folders where available. */
   systemIcons: boolean;
+  /** Drag files on this PC and shares with Windows, so other programs can take them. */
+  dragOut: boolean;
 
   ensurePane: (id: string, providerId: string, path: string) => void;
   removePane: (id: string) => void;
@@ -58,6 +60,7 @@ interface WorkspaceStore {
   setDensity: (d: Density) => void;
   setShowHidden: (v: boolean) => void;
   setSystemIcons: (v: boolean) => void;
+  setDragOut: (v: boolean) => void;
   setView: (id: string, view: PaneView) => void;
 }
 
@@ -95,6 +98,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         density: (isTabWindow && mainPrefs().density) || "default",
         showHidden: (isTabWindow && mainPrefs().showHidden) || false,
         systemIcons: isTabWindow ? (mainPrefs().systemIcons ?? true) : true,
+        dragOut: isTabWindow ? (mainPrefs().dragOut ?? true) : true,
 
         ensurePane: (id, providerId, path) =>
           set((s) =>
@@ -131,6 +135,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         setDensity: (density) => set({ density }),
         setShowHidden: (showHidden) => set({ showHidden }),
         setSystemIcons: (systemIcons) => set({ systemIcons }),
+        setDragOut: (dragOut) => set({ dragOut }),
         setView: (id, view) => update(id, (p) => ({ ...p, view })),
       };
     },
@@ -147,6 +152,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         density: s.density,
         showHidden: s.showHidden,
         systemIcons: s.systemIcons,
+        dragOut: s.dragOut,
         activePaneId: s.activePaneId,
         panes: Object.fromEntries(
           Object.entries(s.panes).map(([k, p]) => [k, { ...p, selection: [], anchor: null, cursor: null, filter: "", history: [p.history[p.index]!], providers: [p.providerId], index: 0 }]),
@@ -161,6 +167,6 @@ if (isTabWindow && typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
     if (e.key !== MAIN_PREFS_KEY) return;
     const p = mainPrefs();
-    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, accent: isAccent(p.accent) ? p.accent : s.accent, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden, systemIcons: p.systemIcons ?? s.systemIcons }));
+    useWorkspace.setState((s) => ({ theme: p.theme ?? s.theme, accent: isAccent(p.accent) ? p.accent : s.accent, density: p.density ?? s.density, showHidden: p.showHidden ?? s.showHidden, systemIcons: p.systemIcons ?? s.systemIcons, dragOut: p.dragOut ?? s.dragOut }));
   });
 }

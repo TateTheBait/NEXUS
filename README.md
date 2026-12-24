@@ -10,7 +10,7 @@ Repository: https://github.com/TateTheBait/NEXUS
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
 across local drives, network shares, remote servers, cloud storage and archives from one workspace.
 
-> Status: pre-release (0.2.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
+> Status: pre-release (0.2.1). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
 > and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares and
 > archives. FTP, WebDAV, cloud and object storage are not built yet.
 
@@ -23,6 +23,7 @@ across local drives, network shares, remote servers, cloud storage and archives 
 - Copy, move, rename, delete (Recycle Bin), new folder, bookmarks; one verified transfer queue with
   conflicts, pause, cancel and retry; moves are read back and compared before the original is deleted
 - Copy, cut and paste files between NEXUS and Windows Explorer
+- Drag files to and from Explorer and other programs
 - Undo (Ctrl+Z) for renames, moves, new folders and Recycle Bin deletes
 - Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
   Compress to ZIP, 7z or TAR (.gz/.bz2/.xz/.zst) with read-back verification

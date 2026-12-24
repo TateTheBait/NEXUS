@@ -21,6 +21,7 @@ pub mod edit;
 pub mod office;
 pub mod sftp;
 pub mod smb;
+pub mod drag;
 pub mod recycle_bin;
 pub mod transfer;
 pub mod undo;
@@ -77,6 +78,11 @@ pub fn run() {
                     let _ = w.set_focus();
                 }
             });
+            let drops = Arc::new(drag::Drops::default());
+            app.manage(drops.clone());
+            if let Some(w) = app.get_webview_window("main") {
+                drag::accept_drops(&w, drops);
+            }
             let store = match app.path().app_data_dir() {
                 Ok(dir) => db::Store::open(&dir.join("nexus.db")).unwrap_or_else(|e| {
                     eprintln!("NEXUS: settings database unavailable, using temporary storage: {e} {:?}", e.detail);
@@ -183,6 +189,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             windows::open_tab_window,
+            drag::drag_out,
+            drag::dropped_files,
             commands::undo_peek,
             commands::undo_last,
             commands::archive_open,

@@ -36,7 +36,7 @@ fn drop_files(paths: &[String]) -> Vec<u8> {
 }
 
 /// What NEXUS puts on the clipboard for other programs must be complete paths.
-fn check(paths: &[String]) -> NexusResult<()> {
+pub(crate) fn check(paths: &[String]) -> NexusResult<()> {
     if paths.is_empty() || paths.iter().any(|p| p.contains('\0') || !std::path::Path::new(p).is_absolute()) {
         return Err(NexusError::new(ErrorKind::InvalidPath, "These items can't be shared with other programs.").op("clipboard"));
     }
@@ -109,7 +109,7 @@ mod win {
         true
     }
 
-    pub(super) fn paths_in(h: HGLOBAL) -> Vec<String> {
+    pub(crate) fn paths_in(h: HGLOBAL) -> Vec<String> {
         unsafe {
             let drop = h as HDROP;
             let n = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
@@ -175,6 +175,8 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{clear, read, write};
+#[cfg(all(test, windows))]
+pub(crate) use win::paths_in;
 
 #[cfg(all(test, windows))]
 mod tests {

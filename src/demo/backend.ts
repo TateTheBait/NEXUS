@@ -650,6 +650,12 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
       throw desktopOnly("Sharing copied files with other programs isn't possible from a web page.");
     },
     clipboard_clear: () => {},
+    drag_out: () => {
+      throw desktopOnly("Files can't be dragged out of a web page.");
+    },
+    dropped_files: () => {
+      throw desktopOnly("The demo can't take files from your PC.");
+    },
     undo_peek: undoTop,
     undo_last: ({ id: which }) => {
       const top = undos[undos.length - 1];

@@ -48,7 +48,8 @@ pub async fn open_tab_window(app: AppHandle, payload: String, title: String, x: 
     if let (Some(x), Some(y)) = (x, y) {
         b = b.position(x, y);
     }
-    b.build().map_err(|e| NexusError::new(ErrorKind::Internal, "Windows could not open a new window for this tab.").with_detail(e.to_string()).op("move_tab"))?;
+    let w = b.build().map_err(|e| NexusError::new(ErrorKind::Internal, "Windows could not open a new window for this tab.").with_detail(e.to_string()).op("move_tab"))?;
+    crate::drag::accept_drops(&w, app.state::<std::sync::Arc<crate::drag::Drops>>().inner().clone());
     Ok(label)
 }
 

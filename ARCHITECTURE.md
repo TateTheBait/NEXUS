@@ -71,6 +71,14 @@ ordinary transfer with a fixed destination per item, so conflicts are asked abou
 are found by original path and deletion time in `$Recycle.Bin` and renamed back. Folder rules start transfers with
 `start` and are not recorded; user actions use `start_by_user`.
 
+## Drag and drop with other programs (`drag.rs`, `features/browser/dnd.ts`)
+Out: the page cancels its own drag and asks the backend to run Windows' (`SHDoDragDrop` with the shell's data object).
+It comes back to the page as plain "Files", so the page remembers what it is dragging and treats such a drop as its own.
+Server and archive items keep the page's own drag: they have no path another program could open.
+In: the page posts the dropped `File`s to its host with an id (`postMessageWithAdditionalObjects`), the host reads their
+paths (`ICoreWebView2File`), and the page asks for them by that id (`dropped_files`). Always a copy: a source that is told
+"moved" may delete its files before NEXUS has checked the copy.
+
 ## One process, shared clipboard
 `instance.rs`: a named event per Windows sign-in; a second start signals the first window and exits.
 `clipboard.rs`: copied files are also put on the Windows clipboard (`CF_HDROP` plus the preferred drop effect).

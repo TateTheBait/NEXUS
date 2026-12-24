@@ -141,6 +141,9 @@ function Files() {
       <Row label="Show hidden items" hint="Files and folders marked hidden, and names starting with a dot.">
         <Switch label="Show hidden items" checked={ws.showHidden} onChange={ws.setShowHidden} />
       </Row>
+      <Row label="Drag files to other programs" hint="Files on this PC and on shares can be dropped into Explorer, mail and other apps. Turn it off if dragging inside NEXUS misbehaves.">
+        <Switch label="Drag files to other programs" checked={ws.dragOut} onChange={ws.setDragOut} />
+      </Row>
       <Row
         label="Compare contents after copying"
         hint="Reads each copy back and compares it with the original (SHA-256). Slower, above all on servers. Sizes are always checked. Moves within one drive or server don't copy anything."
