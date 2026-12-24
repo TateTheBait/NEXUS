@@ -163,6 +163,13 @@ export interface ItemIssue {
   message: string;
 }
 
+/** Files on the Windows clipboard, put there by any program. */
+export interface WindowsClipboard {
+  /** Changes whenever any program changes the clipboard. */
+  sequence: number;
+  files: { paths: string[]; cut: boolean } | null;
+}
+
 /** When a copy is read back and compared with its source, on top of the size check. */
 export type VerifyMode = "size" | "moves" | "always";
 

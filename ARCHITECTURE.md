@@ -55,6 +55,20 @@ Menu/shortcut/drop → `actions.startTransfer` → `transfer_start` → `Transfe
 dialog, toasts, listing refresh. A conflict pauses the job until the user decides; nothing is
 overwritten without that decision.
 
+Safety rules every provider follows: `Vfs::rename` without `replace` must fail when the target exists;
+`sync_file` runs before a source is deleted or a file is replaced; a move that copies is read back and compared
+(SHA-256) unless the user turned that off; a source whose size or date changed while it was read fails the item.
+
+## Remote editing (`edit.rs`)
+Working copies and their state files live in the app's local data folder (`edit\`), not in `%TEMP%`, so cleanup
+tools can't remove unsent edits. The working copy's stamp is taken before an upload starts: a save made during
+the upload counts as new and is uploaded next.
+
+## One process, shared clipboard
+`instance.rs`: a named event per Windows sign-in; a second start signals the first window and exits.
+`clipboard.rs`: copied files are also put on the Windows clipboard (`CF_HDROP` plus the preferred drop effect).
+Paste uses whichever was copied last, judged by the clipboard's sequence number. Server paths are never shared.
+
 ## Data flow (folder rules)
 Automation dialog → `automation_save` (validated, stored as JSON in `automation_rules`, schema v5).
 A background loop in `lib.rs` wakes every 30 s and calls `automation::run_due`: for each enabled rule

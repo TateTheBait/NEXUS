@@ -2,9 +2,9 @@ import { api } from "../../lib/ipc";
 import { validateName } from "../../lib/names";
 import { baseName, parentOf, samePath, volumeRoot } from "../../lib/paths";
 import { queryClient } from "../../lib/queryClient";
-import { confirmDialog, promptDialog, toast, toastError, useUi } from "../../stores/ui";
+import { confirmDialog, promptDialog, toast, toastError, useUi, type ClipboardState } from "../../stores/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import type { Entry, TransferKind } from "../../types/nexus";
+import { usesWindowsPaths, type Entry, type TransferKind, type WindowsClipboard } from "../../types/nexus";
 import { qk } from "../queries";
 import { getDockApi } from "../workspace/dock";
 
@@ -123,12 +123,14 @@ export async function deleteEntries(providerId: string, entries: Pick<Entry, "na
   }
 }
 
-export async function startTransfer(kind: TransferKind, providerId: string, paths: string[], destinationProviderId: string, destination: string) {
-  if (paths.length === 0) return;
+export async function startTransfer(kind: TransferKind, providerId: string, paths: string[], destinationProviderId: string, destination: string): Promise<boolean> {
+  if (paths.length === 0) return false;
   try {
     await api.transferStart(kind, providerId, paths, destinationProviderId, destination, "ask");
+    return true;
   } catch (err) {
     toastError(err, kind === "move" ? "Couldn't start the move" : kind === "compress" ? "Couldn't start compressing" : "Couldn't start the copy");
+    return false;
   }
 }
 
@@ -153,17 +155,49 @@ export async function compressItems(providerId: string, folder: string, paths: s
   await startTransfer("compress", providerId, paths, providerId, `${folder}${sep}${name.trim()}`);
 }
 
-export function copyToClipboard(mode: "copy" | "cut", providerId: string, paths: string[]) {
+/** Copy or cut. Files on this PC and on shares also go to the Windows clipboard. */
+export async function copyToClipboard(mode: "copy" | "cut", providerId: string, paths: string[]) {
   if (paths.length === 0) return;
-  useUi.getState().setClipboard({ mode, providerId, paths });
-  toast({ tone: "info", title: `${mode === "cut" ? "Cut" : "Copied"} ${paths.length} item${paths.length === 1 ? "" : "s"}`, body: "Paste with Ctrl+V in any pane." });
+  const clip = { mode, providerId, paths };
+  const { setClipboard } = useUi.getState();
+  setClipboard(clip);
+  let shared = false;
+  try {
+    // Files on a server can't be handed to other programs; only remember what was there before.
+    const sequence = usesWindowsPaths(providerId) ? await api.clipboardWriteFiles(paths, mode === "cut") : (await api.clipboardReadFiles()).sequence;
+    shared = usesWindowsPaths(providerId);
+    if (useUi.getState().clipboard === clip) setClipboard({ ...clip, shared, sequence });
+  } catch {
+    // Pasting inside NEXUS still works.
+  }
+  toast({
+    tone: "info",
+    title: `${mode === "cut" ? "Cut" : "Copied"} ${paths.length} item${paths.length === 1 ? "" : "s"}`,
+    body: shared ? "Paste with Ctrl+V in any pane, or in Windows Explorer." : "Paste with Ctrl+V in any pane.",
+  });
+}
+
+/** What Paste would use: whichever was copied last, in NEXUS or in another program. */
+export function currentClip(own: ClipboardState | null, win: WindowsClipboard | null): ClipboardState | null {
+  if (!win || (own && own.sequence === win.sequence)) return own;
+  if (win.files) return { mode: win.files.cut ? "cut" : "copy", providerId: "local", paths: win.files.paths, shared: true, sequence: win.sequence };
+  // Shared files that are no longer on the Windows clipboard were pasted or replaced elsewhere.
+  return own?.shared ? null : own;
 }
 
 export async function pasteInto(providerId: string, destination: string) {
-  const clip = useUi.getState().clipboard;
-  if (!clip) return;
-  await startTransfer(clip.mode === "cut" ? "move" : "copy", clip.providerId, clip.paths, providerId, destination);
-  if (clip.mode === "cut") useUi.getState().setClipboard(null);
+  const { clipboard, setClipboard } = useUi.getState();
+  const clip = currentClip(clipboard, await api.clipboardReadFiles().catch(() => null));
+  if (!clip) {
+    setClipboard(null);
+    toast({ tone: "info", title: "Nothing to paste", body: "Copy or cut files first, here or in Windows Explorer." });
+    return;
+  }
+  const started = await startTransfer(clip.mode === "cut" ? "move" : "copy", clip.providerId, clip.paths, providerId, destination);
+  if (started && clip.mode === "cut") {
+    setClipboard(null);
+    if (clip.shared && clip.sequence != null) await api.clipboardClear(clip.sequence).catch(() => {});
+  }
 }
 
 export async function addBookmark(providerId: string, path: string, suggested: string) {

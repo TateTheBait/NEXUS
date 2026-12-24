@@ -42,6 +42,10 @@ export interface ClipboardState {
   mode: "copy" | "cut";
   providerId: string;
   paths: string[];
+  /** Also on the Windows clipboard, where Explorer can paste it (this PC and shares). */
+  shared?: boolean;
+  /** The Windows clipboard's sequence number when this was copied. */
+  sequence?: number;
 }
 
 interface UiStore {

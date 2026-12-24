@@ -137,3 +137,19 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Feature | Status | Notes |
 |---|---|---|
 | Browser demo with simulated files (`npm run demo`) | ✅ | 10 vitest tests. Seen on screen: browsing, host-key and two-factor dialogs, transfer, comparison, storage map, picture grid and preview. Not simulated: editing in desktop apps, tab windows, resuming transfers, PDF and video previews. |
+
+## 0.2 — Trust and everyday work
+
+| Feature | Status | Notes |
+|---|---|---|
+| Conflicts checked when each file is put in place (two moved items with one name, files appearing meanwhile) | ✅ | Tests failed before the fix. |
+| Source and destination being the same file by two routes is refused | ✅ | Test failed before the fix (the only copy was deleted). |
+| Read back and compare (SHA-256): never / moves / always, in Settings › Files | ✅ | Default: moves. Also catches a resumed part that differs. The read may come from Windows' cache. |
+| Source changed during a copy: copy discarded, source kept | ✅ | Unit-tested. |
+| Copies and extracted files keep Windows' "came from the internet" mark | ✅ | Unit-tested for copies; not storable on FAT/exFAT or servers. |
+| Remote editing: a save during an upload is uploaded too; damaged state never deletes edits; failed uploads retry every 20 s | ✅ | First two have tests that failed before. |
+| Replacing a server file keeps its Unix permissions | ✅ | Test failed before the fix. |
+| Failed replace on servers without posix-rename puts the old file back | ✅ | Tested against the built-in SFTP server. |
+| One NEXUS at a time; a second start shows the first | ✅ | Unit-tested. |
+| Files on the Windows clipboard, both ways with Explorer | 🟡 | Format and choice of clipboard unit-tested; not yet pasted in Explorer by hand. |
+| Type to jump; selection and arrow keys no longer re-sort the folder | ✅ | Unit-tested. |

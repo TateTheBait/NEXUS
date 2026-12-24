@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-21 · All work committed. Phases 1–8 built; what remains needs real hardware (a NAS, a two-factor server), hand checks on screen, or the owner's decision (code signing, public repository) — see FEATURE_STATUS.md_
+_Last updated: 2026-12-24 · Version 0.2.0. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
 
 ## Summary
 
@@ -100,6 +100,15 @@ See ARCHITECTURE.md. Additions this phase:
   before continuing; `Vfs::open_read_at` / `Vfs::append` (local seek, SFTP offsets, skip fallback).
 - SFTP sign-in through the SSH agent (`sftp/agent.rs`): Windows OpenSSH agent pipe, Pageant fallback.
 - F6 / Shift+F6 to the other pane; dialogs gain a close button; rotating tips bar in the sidebar.
+
+## 0.2 audit (2026-12-24)
+
+- Engine: `Vfs::rename` without `replace` fails on an existing target (`MoveFileExW` without flags); planned
+  whole-folder renames are planned again when the target appeared; `VerifyMode`; `sync_file` before a source or
+  a replaced file is given up; `keep_attributes`; `origin_mark`.
+- `edit.rs`: working copies moved from `%TEMP%` to `%LOCALAPPDATA%\<app>\edit`; state files written atomically.
+- `instance.rs` (one process per sign-in), `clipboard.rs` (`CF_HDROP`), release profile `panic = "unwind"`.
+- Tests: Rust **138 passed**, 5 ignored; vitest **67 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

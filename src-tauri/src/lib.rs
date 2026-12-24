@@ -1,5 +1,6 @@
 pub mod automation;
 pub mod checksum;
+pub mod clipboard;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -230,6 +231,9 @@ pub fn run() {
             commands::transfer_resolve_conflict,
             commands::transfer_retry,
             commands::transfer_clear_finished,
+            commands::clipboard_write_files,
+            commands::clipboard_read_files,
+            commands::clipboard_clear,
             commands::transfer_verify_mode,
             commands::transfer_set_verify_mode,
             commands::bookmarks_list,

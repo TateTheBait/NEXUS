@@ -654,3 +654,18 @@ async fn replacing_a_server_file_keeps_its_permissions() {
         assert_eq!(got, mode, "{name}: {got:o}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_replace_puts_the_old_file_back() {
+    // This server has no posix-rename, so replacing sets the old file aside first.
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    fs::write(e.root.join("live.conf"), b"old").unwrap();
+    let remote = e.mgr.vfs(&pid).unwrap();
+    // The new file is gone by the time it should take the old one's place.
+    let r = tokio::task::spawn_blocking(move || remote.rename("/missing.tmp", "/live.conf", true)).await.unwrap();
+    assert!(r.is_err());
+    assert_eq!(fs::read(e.root.join("live.conf")).unwrap(), b"old");
+    let names: Vec<_> = fs::read_dir(&e.root).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+    assert!(!names.iter().any(|n| n.contains("nexus-old")), "{names:?}");
+}

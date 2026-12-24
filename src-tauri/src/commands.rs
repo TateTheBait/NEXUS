@@ -174,6 +174,29 @@ pub fn transfer_clear_finished(transfers: State<'_, TransferManager>) {
     transfers.clear_finished()
 }
 
+// ---- Files on the Windows clipboard ------------------------------------------
+
+#[cfg(windows)]
+fn window_handle(w: &tauri::WebviewWindow) -> isize {
+    w.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+/// Put files on the Windows clipboard. Returns the clipboard's sequence number.
+#[tauri::command]
+pub fn clipboard_write_files(window: tauri::WebviewWindow, paths: Vec<String>, cut: bool) -> NexusResult<u32> {
+    crate::clipboard::write(window_handle(&window), &paths, cut)
+}
+
+#[tauri::command]
+pub fn clipboard_read_files(window: tauri::WebviewWindow) -> NexusResult<crate::clipboard::ClipboardState> {
+    crate::clipboard::read(window_handle(&window))
+}
+
+#[tauri::command]
+pub fn clipboard_clear(window: tauri::WebviewWindow, sequence: u32) -> NexusResult<()> {
+    crate::clipboard::clear(window_handle(&window), sequence)
+}
+
 pub const VERIFY_MODE: &str = "transfers.verify";
 
 #[tauri::command]

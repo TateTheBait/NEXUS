@@ -42,7 +42,7 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
   if (c.selected.length === 0) {
     return [
       { label: "New folder", shortcut: "Ctrl+Shift+N", onSelect: () => newFolder(c.paneId, c.providerId, c.path), disabled: why(c.can("create_directory"), notHere) },
-      { label: clip ? `Paste ${clip.paths.length} item${clip.paths.length === 1 ? "" : "s"}` : "Paste", shortcut: "Ctrl+V", onSelect: () => pasteInto(c.providerId, c.path), disabled: why(!!clip, "Nothing to paste. Copy or cut files first.") },
+      { label: clip ? `Paste ${clip.paths.length} item${clip.paths.length === 1 ? "" : "s"}` : "Paste", shortcut: "Ctrl+V", onSelect: () => pasteInto(c.providerId, c.path), disabled: why(c.can("create_directory"), notHere) },
       "sep",
       { label: "Refresh", shortcut: "F5", onSelect: c.refresh },
       { label: "Bookmark this folder", shortcut: "Ctrl+D", onSelect: () => addBookmarkCurrent(c.providerId, c.path) },

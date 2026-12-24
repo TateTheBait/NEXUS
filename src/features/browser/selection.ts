@@ -24,6 +24,24 @@ export function moveSelect(paths: string[], cur: Selection, toIndex: number, ext
   return { selection: [target], anchor: target, cursor: target };
 }
 
+/**
+ * Type to jump, as in Explorer: `typed` is what was typed in quick succession.
+ * One letter, or the same letter again, steps through the names starting with it;
+ * more letters narrow it down, staying on the current item while it still matches.
+ */
+export function typeAhead(names: string[], cursor: number, typed: string): number {
+  const t = typed.toLowerCase();
+  if (!t || names.length === 0) return -1;
+  const step = [...t].every((c) => c === t[0]);
+  const prefix = step ? t[0]! : t;
+  const from = step ? cursor + 1 : Math.max(0, cursor);
+  for (let i = 0; i < names.length; i++) {
+    const at = (from + i) % names.length;
+    if (names[at]!.toLowerCase().startsWith(prefix)) return at;
+  }
+  return -1;
+}
+
 function range(paths: string[], a: string, b: string): string[] {
   const i = paths.indexOf(a);
   const j = paths.indexOf(b);

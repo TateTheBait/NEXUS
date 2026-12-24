@@ -65,15 +65,20 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
 
   useEffect(() => setNotice(null), [path]);
 
+  // Only what changes the order: not the selection, or every arrow key would sort the folder again.
+  const { filter, sort, selection } = pane ?? {};
   const visible = useMemo(() => {
-    if (!listing.data || !pane) return [];
-    return sortEntries(filterEntries(listing.data.entries, pane.filter, ws.showHidden), pane.sort);
-  }, [listing.data, pane, ws.showHidden]);
+    if (!listing.data || filter == null || !sort) return [];
+    return sortEntries(filterEntries(listing.data.entries, filter, ws.showHidden), sort);
+  }, [listing.data, filter, sort, ws.showHidden]);
+  const selectedEntries = useMemo(() => {
+    const chosen = new Set(selection);
+    return chosen.size ? visible.filter((e) => chosen.has(e.path)) : [];
+  }, [visible, selection]);
 
   if (!pane || !path) return null;
 
   const hiddenCount = listing.data ? listing.data.entries.filter((e) => e.hidden || e.system).length : 0;
-  const selectedEntries = visible.filter((e) => pane.selection.includes(e.path));
   const selectedBytes = selectedEntries.reduce((n, e) => n + (e.size ?? 0), 0);
   // At the top of an archive, "up" leaves it for the folder that holds the ZIP file.
   const archiveParent = archive && path === "/" ? parentOf(archive.archivePath) : null;
@@ -165,7 +170,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       copyToClipboard("copy", providerId, selectedEntries.map((x) => x.path));
     } else if (e.ctrlKey && !e.shiftKey && k === "x" && selectedEntries.length > 0 && can("move")) {
       copyToClipboard("cut", providerId, selectedEntries.map((x) => x.path));
-    } else if (e.ctrlKey && !e.shiftKey && k === "v" && clipboard) {
+    } else if (e.ctrlKey && !e.shiftKey && k === "v") {
       pasteInto(providerId, path);
     } else if (e.ctrlKey && k === "d") {
       addBookmarkCurrent(providerId, path);
@@ -385,8 +390,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
                 onKeyDown={paneKeys}
                 focusSignal={listFocus}
                 onDragStartEntries={(entry) => {
-                  const paths = pane.selection.includes(entry.path) ? visible.filter((v) => pane.selection.includes(v.path)).map((v) => v.path) : [entry.path];
-                  setDrag({ providerId, paths, sourceFolder: path, folders: visible.filter((v) => paths.includes(v.path) && isContainer(v)).map((v) => v.path) });
+                  const dragged = selectedEntries.includes(entry) ? selectedEntries : [entry];
+                  const paths = dragged.map((v) => v.path);
+                  setDrag({ providerId, paths, sourceFolder: path, folders: dragged.filter(isContainer).map((v) => v.path) });
                   return paths;
                 }}
                 canDropInto={canDropInto}

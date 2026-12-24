@@ -348,6 +348,7 @@ async fn compress_refuses_bad_targets() {
 /// This PC, except that reading a source fails after `FAIL_AFTER` bytes while `ARMED`.
 struct FlakyFs;
 static ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TOUCH: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 const FAIL_AFTER: u64 = 1_500_000;
 /// Tests using FlakyFs take turns: `ARMED` is shared.
 static FLAKY_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -355,6 +356,10 @@ static FLAKY_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 struct FlakyReader(Box<dyn std::io::Read + Send>, u64);
 impl std::io::Read for FlakyReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // Same length, new contents: another program saves the source while it is being read.
+        if let Some(p) = TOUCH.lock().unwrap().take() {
+            fs::write(p, "newer").unwrap();
+        }
         if ARMED.load(Ordering::SeqCst) && self.1 >= FAIL_AFTER {
             return Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection lost"));
         }
@@ -639,4 +644,23 @@ async fn copies_keep_the_came_from_the_internet_mark() {
     assert_eq!(vfs::LocalFs.origin_mark(&s(&copy)).as_deref(), Some(&mark[..]));
     let after = fs::metadata(&copy).unwrap().modified().unwrap();
     assert!(before.duration_since(after).unwrap_or_default().as_millis() < 2, "the date is kept too");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_that_changes_while_it_is_moved_is_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("log.txt");
+    fs::write(&src, "older").unwrap();
+    fs::File::options().write(true).open(&src).unwrap().set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+    let dst = d.path().join("out");
+    fs::create_dir(&dst).unwrap();
+    let _turn = FLAKY_TURN.lock().await;
+    let m = flaky_mgr();
+    *TOUCH.lock().unwrap() = Some(src.clone());
+    let id = m.start(TransferKind::Move, "flaky", vec![s(&src)], "local", &s(&dst), ConflictPolicy::Ask).unwrap();
+    let r = wait(&m, id).await;
+    assert_eq!(r.status, JobStatus::Failed, "{r:?}");
+    assert!(r.errors[0].message.contains("changed while"), "{r:?}");
+    assert_eq!(fs::read_to_string(&src).unwrap(), "newer");
+    assert!(walk(&dst).is_empty(), "no copy or partial file is left");
 }

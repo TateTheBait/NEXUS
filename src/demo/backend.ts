@@ -599,6 +599,12 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     transfer_resolve_conflict: (a) => transfers.resolve(a.id, a.action, a.applyToRemaining),
     transfer_retry: (a) => transfers.retry(a.id),
     transfer_clear_finished: () => transfers.clearFinished(),
+    // The page can't reach the Windows clipboard; copy and paste work inside the demo.
+    clipboard_read_files: () => ({ sequence: 0, files: null }),
+    clipboard_write_files: () => {
+      throw desktopOnly("Sharing copied files with other programs isn't possible from a web page.");
+    },
+    clipboard_clear: () => {},
     transfer_verify_mode: () => transfers.verify,
     transfer_set_verify_mode: (a) => {
       transfers.verify = a.mode;

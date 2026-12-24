@@ -82,6 +82,12 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
   (Other, Programs and data, Archives, Code, Images…) with counts, sizes and shares. ✅
 - Largest files and Duplicates: see FEATURE_STATUS.md for their latest on-screen state.
 
+## Manual verification log — 0.2, browser demo (2026-12-24)
+- Typed "p" in a folder: the cursor jumped to Pictures. ✅
+- Cut a folder, pasted it on the sample USB stick: 12 files, "12 verified by contents", source gone. ✅
+- Pasted again: "Nothing to paste". Settings › Files shows Compare contents after copying: Never / Moves / Always. ✅
+- Not checked: pasting into and from Windows Explorer (it would replace the owner's clipboard).
+
 ## Rules
 Mocks are allowed in unit tests only. A provider is never marked working in FEATURE_STATUS.md
 without a real integration test or on-screen verification.

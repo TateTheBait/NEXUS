@@ -43,6 +43,7 @@ import type {
   TransferJob,
   TransferKind,
   VerifyMode,
+  WindowsClipboard,
   Volume,
 } from "../types/nexus";
 
@@ -152,6 +153,9 @@ export const api = {
     call<void>("transfer_resolve_conflict", { id, action, applyToRemaining }),
   transferRetry: (id: number) => call<number>("transfer_retry", { id }),
   transferClearFinished: () => call<void>("transfer_clear_finished"),
+  clipboardWriteFiles: (paths: string[], cut: boolean) => call<number>("clipboard_write_files", { paths, cut }),
+  clipboardReadFiles: () => call<WindowsClipboard>("clipboard_read_files"),
+  clipboardClear: (sequence: number) => call<void>("clipboard_clear", { sequence }),
   transferVerifyMode: () => call<VerifyMode>("transfer_verify_mode"),
   transferSetVerifyMode: (mode: VerifyMode) => call<void>("transfer_set_verify_mode", { mode }),
 

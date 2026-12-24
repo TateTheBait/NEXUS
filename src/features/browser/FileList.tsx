@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { EntryIcon } from "../../components/icons";
 import { formatBytes, formatDate } from "../../lib/format";
 import { typeLabel, type SortKey, type SortSpec } from "../../lib/sort";
@@ -9,7 +9,7 @@ import { useUi } from "../../stores/ui";
 import { NEXUS_MIME, setDrag } from "./dnd";
 import type { PaneView, Selection } from "../../stores/workspace";
 import { useThumbnail } from "../../lib/systemIcons";
-import { clickSelect, moveSelect } from "./selection";
+import { clickSelect, moveSelect, typeAhead } from "./selection";
 
 interface Props {
   providerId: string;
@@ -70,8 +70,9 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
   const lineCount = grid ? Math.ceil(entries.length / perRow) : entries.length;
   const lineHeight = grid ? tileH : rowHeight;
   const gridTemplateColumns = cols.map((c) => c.width).join(" ");
-  const selected = new Set(sel.selection);
-  const paths = entries.map((e) => e.path);
+  const selected = useMemo(() => new Set(sel.selection), [sel.selection]);
+  const paths = useMemo(() => entries.map((e) => e.path), [entries]);
+  const typed = useRef({ text: "", at: 0 });
   const virt = useVirtualizer({
     count: lineCount,
     getScrollElement: () => scrollRef.current,
@@ -88,7 +89,7 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
   }, [focusSignal]);
 
   const clip = useUi((s) => s.clipboard);
-  const cutPaths = clip?.mode === "cut" ? new Set(clip.paths) : null;
+  const cutPaths = useMemo(() => (clip?.mode === "cut" ? new Set(clip.paths) : null), [clip]);
   const cursorIndex = sel.cursor ? paths.indexOf(sel.cursor) : -1;
 
   const clickRow = (ev: MouseEvent, idx: number) => {
@@ -104,6 +105,16 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
 
   const handleKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (onKeyDown(e)) return;
+    const jump = () => {
+      if (e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return false;
+      const now = Date.now();
+      const text = now - typed.current.at < 900 ? typed.current.text + e.key : e.key;
+      if (text === " ") return false;
+      typed.current = { text, at: now };
+      const to = typeAhead(entries.map((x) => x.name), cursorIndex, text);
+      if (to >= 0) moveTo(to, false);
+      return true;
+    };
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 300) / lineHeight) - 1) * perRow;
     const handled = (() => {
       switch (e.key) {
@@ -144,9 +155,9 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
             onSelect({ ...sel, selection: paths });
             return true;
           }
-          return false;
+          return jump();
         default:
-          return false;
+          return jump();
       }
     })();
     if (handled) e.preventDefault();
