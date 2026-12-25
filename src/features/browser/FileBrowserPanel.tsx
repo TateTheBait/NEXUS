@@ -22,7 +22,9 @@ import { useFolderWatch } from "./useFolderWatch";
 import { useUi } from "../../stores/ui";
 import { FileList } from "./FileList";
 import { PathBar } from "./PathBar";
-import { BrowserMenu } from "./BrowserMenu";
+import { BrowserMenu, type MenuItem } from "./BrowserMenu";
+import { commandsOf, offerCommands, type Command } from "../palette/commands";
+import { quickLook } from "../workspace/QuickLook";
 
 export interface BrowserParams {
   providerId: string;
@@ -87,6 +89,10 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
     const chosen = new Set(selection);
     return chosen.size ? visible.filter((e) => chosen.has(e.path)) : [];
   }, [visible, selection]);
+
+  // For the command palette, which asks only when it opens; filled in below.
+  const commands = useRef<() => Command[]>(() => []);
+  useEffect(() => offerCommands(id, () => commands.current()), [id]);
 
   if (!pane || !path) return null;
 
@@ -171,6 +177,27 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
   const dropFiles = async (target: string, files: globalThis.FileList) => {
     const paths = await pathsOf(files);
     if (paths.length > 0) startTransfer("copy", "local", paths, providerId, target);
+  };
+
+  const preview = (e: Entry) => quickLook({ paneId: id, providerId, entries: visible, index: visible.indexOf(e), canPreview: can("file_preview"), open });
+
+  // What both menus of this pane offer, and moving around in it.
+  commands.current = () => {
+    const one = selectedEntries.length === 1 ? selectedEntries[0]! : null;
+    const go: MenuItem[] = [
+      { label: "Go to a path…", shortcut: "Ctrl+L", onSelect: () => setPathFocus((n) => n + 1) },
+      { label: "Filter this folder", shortcut: "Ctrl+F", onSelect: () => setFilterOpen(true) },
+      { label: "Back", shortcut: "Alt+Left", onSelect: () => ws.back(id), disabled: pane.index === 0 && "There is no earlier folder." },
+      { label: "Forward", shortcut: "Alt+Right", onSelect: () => ws.forward(id), disabled: pane.index >= pane.history.length - 1 && "There is no later folder." },
+      { label: "Up one level", shortcut: "Backspace", onSelect: up, disabled: !parent && "This is the top." },
+      { label: "Show as large icons", shortcut: "Ctrl+Shift+2", onSelect: () => ws.setView(id, "grid") },
+      { label: "Show as details", shortcut: "Ctrl+Shift+6", onSelect: () => ws.setView(id, "details") },
+    ];
+    return [
+      ...(one ? commandsOf(one.name, [{ label: "Preview", shortcut: "Space", onSelect: () => preview(one) }]) : []),
+      ...(selectedEntries.length ? commandsOf(one?.name ?? `${selectedEntries.length} items`, buildMenu(ctx)) : []),
+      ...commandsOf("This folder", [...buildMenu({ ...ctx, selected: [] }), ...go]),
+    ];
   };
 
   const paneKeys = (e: KeyboardEvent<HTMLDivElement>): boolean => {
@@ -425,6 +452,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
                 onSort={(s) => ws.setSort(id, s)}
                 onSelect={(s) => ws.setSelection(id, s)}
                 onOpen={open}
+                onPreview={preview}
                 onKeyDown={paneKeys}
                 focusSignal={listFocus}
                 onDragStartEntries={(entry) => {

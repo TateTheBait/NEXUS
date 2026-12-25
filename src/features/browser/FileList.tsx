@@ -22,6 +22,8 @@ interface Props {
   onSort: (s: SortSpec) => void;
   onSelect: (sel: Selection) => void;
   onOpen: (e: Entry) => void;
+  /** Space bar. */
+  onPreview: (e: Entry) => void;
   /** Pane-level shortcuts; return true if handled. */
   onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
   focusSignal: number;
@@ -52,7 +54,7 @@ export function columnsForWidth(width: number): Col[] {
 /** Tile size per density (width; height adds two lines of name). */
 const TILE = { 22: 96, 26: 112, 30: 136 } as Record<number, number>;
 
-export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
+export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onPreview, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
   const grid = view === "grid";
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -114,7 +116,11 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
       if (e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return false;
       const now = Date.now();
       const text = now - typed.current.at < 900 ? typed.current.text + e.key : e.key;
-      if (text === " ") return false;
+      // Within a typed name a space is part of it.
+      if (text === " ") {
+        if (cursorIndex >= 0) onPreview(entries[cursorIndex]!);
+        return true;
+      }
       typed.current = { text, at: now };
       const to = typeAhead(entries.map((x) => x.name), cursorIndex, text);
       if (to >= 0) moveTo(to, false);

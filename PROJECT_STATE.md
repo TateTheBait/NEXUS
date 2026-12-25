@@ -110,7 +110,7 @@ See ARCHITECTURE.md. Additions this phase:
 - `instance.rs` (one process per sign-in), `clipboard.rs` (`CF_HDROP`), release profile `panic = "unwind"`.
 - Undo added after 0.2.0 was built: `undo.rs`, `recycle_bin.rs`, `src/stores/undo.ts`.
 - Drag and drop with other programs: `drag.rs` (uses the `windows` and `webview2-com` versions Tauri already brings).
-- Tests: Rust **156 passed**, 5 ignored; vitest **77 passed**; `tsc` clean.
+- Tests: Rust **156 passed**, 5 ignored; vitest **80 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

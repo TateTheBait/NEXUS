@@ -24,6 +24,7 @@ across local drives, network shares, remote servers, cloud storage and archives 
   conflicts, pause, cancel and retry; moves are read back and compared before the original is deleted
 - Copy, cut and paste files between NEXUS and Windows Explorer
 - Drag files to and from Explorer and other programs
+- Space bar preview, and a command palette (Ctrl+Shift+P) for every action
 - Rename many files at once with a live preview: find and replace, numbers, dates, upper and lower case
 - Undo and redo (Ctrl+Z, Ctrl+Y) for renames, moves, copies, new folders and Recycle Bin deletes
 - Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;

@@ -78,6 +78,10 @@ The page works out the new names for the preview (`planRename`, no file access);
 against the folder before the first rename. An item waits until its new name is free, and a circle is opened with a
 temporary name (`~nexus-rename-1`). Each rename is the provider's own `rename`, which never replaces anything.
 
+## Command palette (`features/palette`)
+Panes offer their commands through `offerCommands`, built from the same `buildMenu` as the context menus, so a new menu
+entry appears in the palette by itself. The list is made once, when the palette opens.
+
 ## Drag and drop with other programs (`drag.rs`, `features/browser/dnd.ts`)
 Out: the page cancels its own drag and asks the backend to run Windows' (`SHDoDragDrop` with the shell's data object).
 It comes back to the page as plain "Files", so the page remembers what it is dragging and treats such a drop as its own.

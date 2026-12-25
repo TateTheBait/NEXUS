@@ -8,6 +8,8 @@ import { LayoutsMenu } from "./features/workspace/LayoutsMenu";
 import { QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowDownUp, Columns2, Moon, PanelRight, Rows3, Settings, Square, Sun, Shapes, Workflow } from "lucide-react";
+import { CommandPalette } from "./features/palette/CommandPalette";
+import { QuickLook } from "./features/workspace/QuickLook";
 import { RenameDialog } from "./features/rename/RenameDialog";
 import { DialogHost } from "./components/DialogHost";
 import { AuthPromptHost } from "./features/connections/AuthPromptHost";
@@ -181,6 +183,8 @@ export default function App() {
           <ConnectionDialogs />
           <DialogHost />
           <RenameDialog />
+          <QuickLook />
+          <CommandPalette />
           <AuthPromptHost />
           <EditWithDialog />
           <ConflictDialog />

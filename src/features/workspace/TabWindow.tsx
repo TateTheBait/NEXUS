@@ -8,6 +8,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { IDockviewPanelProps } from "dockview-react";
 import { Folder, PanelTopClose, PieChart } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CommandPalette } from "../palette/CommandPalette";
+import { QuickLook } from "../workspace/QuickLook";
 import { RenameDialog } from "../rename/RenameDialog";
 import { DialogHost } from "../../components/DialogHost";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -134,6 +136,8 @@ export function TabWindow({ initial }: { initial: TabPayload }) {
           <ConnectionDialogs />
           <DialogHost />
           <RenameDialog />
+          <QuickLook />
+          <CommandPalette />
           <EditWithDialog />
         </ErrorBoundary>
         <Toasts />
