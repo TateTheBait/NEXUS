@@ -128,6 +128,17 @@ pub async fn rename_entry(state: State<'_, AppState>, transfers: State<'_, Trans
     Ok(e)
 }
 
+/// Rename several items of one folder. Nothing is renamed if any new name can't be used.
+#[tauri::command]
+pub async fn rename_many(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, items: Vec<crate::rename::NewName>) -> NexusResult<crate::rename::RenameReport> {
+    let fs = transfers.vfs(&provider_id)?;
+    let report = crate::rename::rename_many(state.registry.get(&provider_id)?, fs.clone(), items).await?;
+    if let Some((label, action)) = crate::undo::renamed(&provider_id, fs.as_ref(), &report.renamed) {
+        transfers.undo_log().push(label, None, action);
+    }
+    Ok(report)
+}
+
 #[tauri::command]
 pub async fn delete_entries(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
     let from = crate::undo::now_ms();

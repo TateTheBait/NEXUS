@@ -73,6 +73,11 @@ Undoing a copy deletes a file only while its size and date are what was written 
 are found by original path and deletion time in `$Recycle.Bin` and renamed back. Folder rules start transfers with
 `start` and are not recorded; user actions use `start_by_user`.
 
+## Renaming many items (`rename.rs`, `features/rename/plan.ts`)
+The page works out the new names for the preview (`planRename`, no file access); the backend checks them all again
+against the folder before the first rename. An item waits until its new name is free, and a circle is opened with a
+temporary name (`~nexus-rename-1`). Each rename is the provider's own `rename`, which never replaces anything.
+
 ## Drag and drop with other programs (`drag.rs`, `features/browser/dnd.ts`)
 Out: the page cancels its own drag and asks the backend to run Windows' (`SHDoDragDrop` with the shell's data object).
 It comes back to the page as plain "Files", so the page remembers what it is dragging and treats such a drop as its own.

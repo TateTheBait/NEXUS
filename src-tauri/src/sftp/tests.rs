@@ -704,3 +704,23 @@ async fn a_move_to_the_server_can_be_undone() {
     assert_eq!(r.status, JobStatus::Completed, "{r:?}");
     assert_eq!(fs::read(e.root.join("tree/sub/a.bin")).unwrap(), vec![3u8; 300_000]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renames_many_on_the_server() {
+    let e = env().await;
+    let (_, pid) = connected(&e).await;
+    let dir = e.root.join("many");
+    fs::create_dir(&dir).unwrap();
+    for n in ["a", "b", "c"] {
+        fs::write(dir.join(n), n).unwrap();
+    }
+    let name = |p: &str, n: &str| crate::rename::NewName { path: format!("/many/{p}"), name: n.into() };
+    let go = |names| crate::rename::rename_many(e.registry.get(&pid).unwrap(), e.mgr.vfs(&pid).unwrap(), names);
+    assert!(go(vec![name("a", "x"), name("b", "c")]).await.is_err());
+    assert!(go(vec![name("a", "x"), name("b", "y/z")]).await.is_err());
+    assert!(dir.join("a").exists(), "nothing was renamed");
+    let r = go(vec![name("a", "b"), name("b", "a"), name("c", "c d.txt")]).await.unwrap();
+    assert_eq!((r.renamed.len(), r.failed.len()), (3, 0), "{r:?}");
+    assert_eq!(fs::read_to_string(dir.join("a")).unwrap(), "b");
+    assert_eq!(fs::read_to_string(dir.join("c d.txt")).unwrap(), "c");
+}

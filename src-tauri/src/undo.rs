@@ -8,7 +8,8 @@
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
 use crate::providers::ProviderRegistry;
-use crate::transfer::{vfs::VKind, Again, Replay, TransferManager};
+use crate::rename::{NewName, Renamed};
+use crate::transfer::{vfs::{VKind, Vfs}, Again, Replay, TransferManager};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +20,7 @@ const KEEP: usize = 50;
 pub enum Action {
     /// `now` is the item's present path.
     Rename { provider: String, now: String, old_name: String },
+    RenameMany { provider: String, names: Vec<NewName> },
     /// Remove a new folder.
     NewFolder { provider: String, path: String },
     CreateFolder { provider: String, parent: String, name: String },
@@ -121,6 +123,13 @@ pub fn what(names: &[String]) -> String {
         [one] => format!("\"{one}\""),
         _ => format!("{} items", names.len()),
     }
+}
+
+/// How to undo renaming several items.
+pub fn renamed(provider: &str, fs: &dyn Vfs, done: &[Renamed]) -> Option<(String, Action)> {
+    let names: Vec<NewName> = done.iter().filter_map(|r| Some(NewName { path: r.to.clone(), name: fs.file_name(&r.from)? })).collect();
+    let old: Vec<String> = names.iter().map(|n| n.name.clone()).collect();
+    (!names.is_empty()).then(|| (format!("rename of {}", what(&old)), Action::RenameMany { provider: provider.into(), names }))
 }
 
 pub fn now_ms() -> i64 {
@@ -242,6 +251,16 @@ async fn run(action: &mut Action, back: bool, label: &str, epoch: u64, registry:
             let e = registry.get(provider)?.rename(now, old_name).await?;
             let opposite = name.map(|old_name| Action::Rename { provider: provider.clone(), now: e.path, old_name });
             Ok(Outcome { folders: folder(provider, now), opposite, ..Default::default() })
+        }
+        Action::RenameMany { provider, names } => {
+            let fs = transfers.vfs(provider)?;
+            let folders = names.first().map(|n| folder(provider, &n.path)).unwrap_or_default();
+            let report = crate::rename::rename_many(registry.get(provider)?, fs.clone(), names.clone()).await?;
+            let problem = report.failed.first().map(|f| format!("{} of {} items couldn't be renamed. {}", report.failed.len(), names.len(), f.message));
+            match renamed(provider, fs.as_ref(), &report.renamed) {
+                Some((_, opposite)) => Ok(Outcome { folders, opposite: Some(opposite), problem, ..Default::default() }),
+                None => Err(NexusError::new(ErrorKind::Io, problem.unwrap_or_else(|| "Nothing was renamed.".into()))),
+            }
         }
         Action::NewFolder { provider, path } => {
             let fs = transfers.vfs(provider)?;
@@ -461,6 +480,25 @@ mod tests {
         // An undo that began before that and ends only now is not offered either.
         log.replayed(true, epoch, "late".into(), None, Action::NewFolder { provider: "local".into(), path: s(&dir) });
         assert!(log.state().redo.is_none());
+    }
+
+    #[tokio::test]
+    async fn renaming_many_is_one_step() {
+        let (d, r, m) = setup();
+        for n in ["a", "b", "c"] {
+            fs::write(d.path().join(n), n).unwrap();
+        }
+        let names = [("a", "b"), ("b", "a"), ("c", "d")].map(|(p, n)| NewName { path: s(&d.path().join(p)), name: n.into() });
+        let report = crate::rename::rename_many(r.get("local").unwrap(), Arc::new(vfs::LocalFs), names.to_vec()).await.unwrap();
+        let (label, action) = renamed("local", &vfs::LocalFs, &report.renamed).unwrap();
+        m.undo_log().push(label, None, action);
+        let read = |n: &str| fs::read_to_string(d.path().join(n)).ok();
+        for _ in 0..2 {
+            assert_eq!((read("a").as_deref(), read("b").as_deref(), read("d").as_deref()), (Some("b"), Some("a"), Some("c")));
+            assert_eq!(undo(&r, &m).await.unwrap().label, "rename of 3 items");
+            assert_eq!((read("a").as_deref(), read("b").as_deref(), read("c").as_deref(), read("d")), (Some("a"), Some("b"), Some("c"), None));
+            redo(&r, &m).await.unwrap();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

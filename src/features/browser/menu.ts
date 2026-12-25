@@ -9,6 +9,7 @@ import { useEdits } from "../../stores/edits";
 import { useWorkspace } from "../../stores/workspace";
 import type { MenuEntry } from "./BrowserMenu";
 import { addBookmark, compressItems, copyToClipboard, deleteEntries, newFolder, otherPaneId, panePath, pasteInto, renameEntry, startTransfer, stepBack } from "./actions";
+import { openRenameMany } from "../rename/RenameDialog";
 import { useUndo } from "../../stores/undo";
 
 export interface MenuContext {
@@ -101,7 +102,12 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       disabled: why(!!transferTarget && c.can("move"), !other ? "Open a second pane first." : sameFolder ? "The other pane shows this same folder." : notHere),
     },
     "sep",
-    { label: "Rename", shortcut: "F2", onSelect: () => single && renameEntry(c.paneId, c.providerId, single), disabled: why(!!single && c.can("rename"), single ? notHere : "Select one item to rename.") },
+    {
+      label: single ? "Rename" : `Rename ${c.selected.length} items…`,
+      shortcut: "F2",
+      onSelect: () => (single ? renameEntry(c.paneId, c.providerId, single) : openRenameMany({ paneId: c.paneId, providerId: c.providerId, folder: c.path, entries: c.selected })),
+      disabled: why(c.can("rename"), notHere),
+    },
     {
       label: c.recycleAvailable ? "Move to Recycle Bin" : "Delete permanently",
       shortcut: "Del",

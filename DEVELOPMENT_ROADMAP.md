@@ -40,7 +40,7 @@ What people coming from Explorer or a two-pane manager miss first.
 - [x] Undo (Ctrl+Z) for rename, move, new folder and Recycle Bin deletes
 - [x] Undo for copies, and redo (Ctrl+Y)
 - [x] Drag files in from Explorer and out to other programs
-- [ ] Rename many files at once, with a preview
+- [x] Rename many files at once, with a preview (F2 on a selection)
 - [ ] Space bar preview, and a command palette (Ctrl+Shift+P) for every action
 - [ ] Transfers: reorder the queue, a speed limit, and a retry of only the failed files
 

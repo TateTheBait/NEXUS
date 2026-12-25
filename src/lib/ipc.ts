@@ -42,6 +42,7 @@ import type {
   TreeNode,
   TransferJob,
   TransferKind,
+  RenameReport,
   UndoResult,
   UndoState,
   VerifyMode,
@@ -144,6 +145,8 @@ export const api = {
 
   createFolder: (providerId: string, parent: string, name: string) => call<Entry>("create_folder", { providerId, parent, name }),
   renameEntry: (providerId: string, path: string, newName: string) => call<Entry>("rename_entry", { providerId, path, newName }),
+  /** Rename items of one folder. Refused as a whole if a new name can't be used. */
+  renameMany: (providerId: string, items: { path: string; name: string }[]) => call<RenameReport>("rename_many", { providerId, items }),
   deleteEntries: (providerId: string, paths: string[], permanent: boolean) => call<DeleteReport>("delete_entries", { providerId, paths, permanent }),
 
   transferStart: (kind: TransferKind, providerId: string, sources: string[], destinationProviderId: string, destination: string, policy: ConflictPolicy = "ask") =>

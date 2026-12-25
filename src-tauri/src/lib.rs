@@ -23,6 +23,7 @@ pub mod sftp;
 pub mod smb;
 pub mod drag;
 pub mod recycle_bin;
+pub mod rename;
 pub mod transfer;
 pub mod undo;
 pub mod vault;
@@ -240,6 +241,7 @@ pub fn run() {
             commands::reveal_in_explorer,
             commands::create_folder,
             commands::rename_entry,
+            commands::rename_many,
             commands::delete_entries,
             commands::transfer_start,
             commands::transfer_list,

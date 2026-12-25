@@ -100,6 +100,21 @@ describe("browser demo backend", () => {
     expect((await call("undo_state")).redo).toBeNull();
   });
 
+  it("renames many at once, also when names are swapped, and undoes it as one step", async () => {
+    const { call, names } = setup();
+    const at = "D:\\Footage";
+    for (const n of ["one", "two"]) await call("create_folder", { providerId: "local", parent: at, name: n });
+    await call("create_folder", { providerId: "local", parent: `${at}\\one`, name: "inside" });
+    const items = [{ path: `${at}\\one`, name: "two" }, { path: `${at}\\two`, name: "one" }];
+    expect((await call("rename_many", { providerId: "local", items })).renamed).toHaveLength(2);
+    expect(await names(`${at}\\two`)).toEqual(["inside"]);
+    await expect(call("rename_many", { providerId: "local", items: [{ path: `${at}\\one`, name: "exports" }] })).rejects.toMatchObject({ kind: "already_exists" });
+    const top = (await call("undo_state")).undo;
+    expect(top.label).toBe("rename of 2 items");
+    await call("undo_last", { id: top.id });
+    expect(await names(`${at}\\one`)).toEqual(["inside"]);
+  });
+
   it("undoes a copy, keeps what may be the only version, and copies again", async () => {
     const { call, names, done, start } = setup();
     await call("create_folder", { providerId: "local", parent: "E:\\", name: "Backup" });

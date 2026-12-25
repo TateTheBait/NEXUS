@@ -174,6 +174,11 @@ export interface WindowsClipboard {
 /** When a copy is read back and compared with its source, on top of the size check. */
 export type VerifyMode = "size" | "moves" | "always";
 
+export interface RenameReport {
+  renamed: { from: string; to: string }[];
+  failed: { path: string; message: string }[];
+}
+
 /** An action that can be undone or redone. */
 export interface UndoInfo {
   id: number;

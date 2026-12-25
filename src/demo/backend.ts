@@ -573,6 +573,32 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
       undoable(`rename of "${old}"`, null, back(old, newName));
       return s.entry(n);
     },
+    rename_many: ({ providerId, items }) => {
+      const s = writable(providerId);
+      const list = (items as { path: string; name: string }[]).map((i) => ({ n: s.get(i.path), to: i.name.trim() })).filter((i) => i.n.name !== i.to);
+      const d = list[0]?.n.parent;
+      if (!d) return { renamed: [], failed: [] };
+      const apply = (names: { n: DemoNode; to: string }[]): Step => () => {
+        const moving = new Set(names.map((i) => i.n));
+        const taken = names.find((i, at) => {
+          const clash = s.child(d, i.to);
+          return (clash && !moving.has(clash)) || names.findIndex((j) => j.to.toLowerCase() === i.to.toLowerCase()) !== at;
+        });
+        if (taken) throw fail("already_exists", `An item named "${taken.to}" already exists in this folder. Nothing was renamed.`);
+        const back = names.map((i) => ({ n: i.n, to: i.n.name }));
+        names.forEach((i) => s.detach(i.n));
+        for (const i of names) {
+          i.n.name = i.to;
+          s.attach(d, i.n);
+        }
+        changed(d);
+        return { jobId: null, folders: here(providerId, s, d), opposite: apply(back) };
+      };
+      const from = list.map((i) => ({ path: s.pathOf(i.n), name: i.n.name }));
+      const { opposite } = apply(list)();
+      undoable(`rename of ${what(from.map((f) => f.name))}`, null, opposite!);
+      return { renamed: list.map((i, at) => ({ from: from[at]!.path, to: s.pathOf(i.n) })), failed: [] };
+    },
     delete_entries: ({ providerId, paths, permanent }) => {
       const s = writable(providerId);
       const recycles = (p: string) => providerId === "local" && !p.toUpperCase().startsWith("E:");

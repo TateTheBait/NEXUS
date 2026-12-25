@@ -15,6 +15,7 @@ import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
+import { openRenameMany } from "../rename/RenameDialog";
 import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane, stepBack } from "./actions";
 import { draggedItems, filesFromOutside, pathsOf, setDrag, type DragPayload } from "./dnd";
 import { useFolderWatch } from "./useFolderWatch";
@@ -174,8 +175,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
 
   const paneKeys = (e: KeyboardEvent<HTMLDivElement>): boolean => {
     const k = e.key.toLowerCase();
-    if (e.key === "F2" && selectedEntries.length === 1 && can("rename")) {
-      renameEntry(id, providerId, selectedEntries[0]!);
+    if (e.key === "F2" && selectedEntries.length > 0 && can("rename")) {
+      if (selectedEntries.length === 1) renameEntry(id, providerId, selectedEntries[0]!);
+      else openRenameMany({ paneId: id, providerId, folder: path, entries: selectedEntries });
     } else if (e.key === "Delete" && selectedEntries.length > 0 && can("delete")) {
       deleteEntries(providerId, selectedEntries, { permanent: e.shiftKey, recycleAvailable });
     } else if (e.key === "F3" || (e.ctrlKey && e.shiftKey && k === "f")) {
