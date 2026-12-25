@@ -607,7 +607,14 @@ impl StorageProvider for FtpProvider {
         validate_name(name)?;
         let path = join(&normalize(parent_dir)?, name.trim());
         let p = path.clone();
-        self.run("create_folder", name.trim(), move |s| make_dir(s, &p)).await?;
+        self.run("create_folder", name.trim(), move |s| {
+            // Some servers answer "created" about a folder that is already there.
+            if item(s, &p)?.is_some() {
+                return Err(taken());
+            }
+            make_dir(s, &p)
+        })
+        .await?;
         self.stat(&path).await
     }
 

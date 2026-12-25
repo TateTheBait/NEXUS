@@ -424,3 +424,14 @@ fn real_services_understand_the_requests() {
         assert!(matches!(r, Err(OpenError::NeedsSecret { rejected: true })), "{host}: {steps:?} {:?}", r.err().map(|e| if let OpenError::Failed(e) = e { e.message } else { String::new() }));
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_makes_files_of_folders_is_noticed() {
+    let s = start();
+    s.how.no_folders.store(true, SeqCst);
+    let c = connect(&s);
+    let e = S3Provider(c.clone()).create_dir("/files", "new").await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    assert!(S3Fs(c.clone()).mkdir_all("/files/a/b").is_err());
+    assert!(s.keys("files").is_empty(), "no stray files: {:?}", s.keys("files"));
+}

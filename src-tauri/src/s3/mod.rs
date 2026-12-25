@@ -352,6 +352,18 @@ impl S3Conn {
         self.unless_taken(replace, h, |h| self.api.send(&Request { method: "PUT", target: target(bucket, key), query: &[], headers: h, body })).map(drop)
     }
 
+    /// An empty folder is an empty object whose name ends in a slash. Servers that keep objects
+    /// as files on a disk (rclone, for one) can drop the slash and store a file instead.
+    fn put_folder(&self, bucket: &str, key: &str) -> io::Result<()> {
+        self.put(bucket, &format!("{key}/"), &[], None, true)?;
+        // The caller has seen that nothing had this name.
+        if self.head(bucket, key)?.is_some_and(|i| i.size == 0) {
+            self.delete_one(bucket, key)?;
+            return Err(io::Error::new(K::Unsupported, "This server can't keep empty folders. Copy files into it instead: their folders appear with them"));
+        }
+        Ok(())
+    }
+
     /// Run a request that stores an object. Without `replace` the server is asked to refuse if
     /// the name is taken; servers that don't know how to are asked without it (the caller has
     /// looked before).
@@ -515,7 +527,7 @@ impl S3Conn {
         if self.item(path)?.is_some() {
             return Err(taken());
         }
-        self.put(bucket, &format!("{key}/"), &[], None, true)
+        self.put_folder(bucket, key)
     }
 }
 
@@ -963,7 +975,7 @@ impl Vfs for S3Fs {
         if exact || key.is_empty() {
             return if self.0.item(path)?.is_some() { Ok(()) } else { Err(no_bucket_changes()) };
         }
-        self.0.put(bucket, &format!("{key}/"), &[], None, true)
+        self.0.put_folder(bucket, key)
     }
 
     fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()> {

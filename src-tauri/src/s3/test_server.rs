@@ -44,6 +44,8 @@ pub struct Behaviour {
     pub cut_download: AtomicU64,
     pub page: AtomicU64,
     pub web_page: AtomicBool,
+    /// The slash at the end of a name is lost, as with rclone.
+    pub no_folders: AtomicBool,
     /// Keys that may not be deleted.
     pub locked: Mutex<BTreeSet<String>>,
     /// "METHOD target" of every request.
@@ -85,6 +87,7 @@ pub fn start() -> TestServer {
         cut_download: Default::default(),
         page: AtomicU64::new(1000),
         web_page: Default::default(),
+        no_folders: Default::default(),
         locked: Default::default(),
         log: Default::default(),
     });
@@ -341,6 +344,7 @@ fn answer(method: &str, wire: &str, headers: &HashMap<String, String>, body: &[u
             }
             Some(None) => no(404, "NoSuchKey"),
             None => {
+                let key = if how.no_folders.load(Ordering::SeqCst) { key.trim_end_matches('/').to_string() } else { key };
                 objects.insert(key, Object { data: body.into(), ..object });
                 Reply { status: 200, headers: "ETag: \"x\"\r\n".into(), body: vec![] }
             }

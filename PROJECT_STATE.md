@@ -143,7 +143,7 @@ See ARCHITECTURE.md. Additions this phase:
   install to uninstall. `.github/workflows/release.yml`: started by hand, makes a draft release.
 - ZIP archives can be changed: `archive/rewrite.rs`, `archive::OpenArchive`, `transfer/into_archive.rs`. Not yet used in
   the desktop app.
-- Tests (2026-12-24): Rust **244 passed**, 15 ignored; vitest **124 passed**; `tsc` clean; Clippy no new remarks.
+- Tests (2026-12-24): Rust **245 passed**, 15 ignored; vitest **124 passed**; `tsc` clean; Clippy no new remarks.
 - License, code signing and updates each wait for the owner's decision.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)

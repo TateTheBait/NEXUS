@@ -38,6 +38,8 @@ pub struct Behaviour {
     pub no_private_files: AtomicBool,
     /// Add an answer in the clear right after `AUTH TLS`.
     pub inject: AtomicBool,
+    /// MKD succeeds for a folder that exists, as with rclone.
+    pub always_made: AtomicBool,
     /// Extra lines put into every listing.
     pub extra: Mutex<String>,
     /// Shown as a folder, but really a link to one: DELE removes only the link.
@@ -334,6 +336,7 @@ impl Conn {
                 fs::File::options().write(true).open(self.local(name)).unwrap().set_modified(t).unwrap();
                 self.say("213 ok");
             }
+            "MKD" if self.how.always_made.load(std::sync::atomic::Ordering::SeqCst) && self.local(arg).is_dir() => self.say("257 made"),
             "MKD" => match fs::create_dir(self.local(arg)) {
                 Ok(()) => self.say("257 made"),
                 Err(_) => self.say("550 Create directory operation failed."),

@@ -152,6 +152,7 @@ async fn browses_and_changes_folders_on_new_and_old_servers() {
         let s = start(false);
         s.how.old.store(old, SeqCst);
         s.how.wrong_address.store(old, SeqCst);
+        s.how.always_made.store(old, SeqCst);
         let root = s.root.path();
         fs::create_dir_all(root.join("Büro & Co #1/-a sub")).unwrap();
         fs::write(root.join("Büro & Co #1/a  b.TXT"), "hello").unwrap();

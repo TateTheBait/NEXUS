@@ -120,7 +120,7 @@ before a public launch because this scope covers the whole Drive.
 
 - [ ] A license for the public repository (owner's choice)
 - [ ] Code signing certificate, so SmartScreen stops warning (owner's purchase)
-- [ ] Install, update and uninstall on a clean PC
+- [x] Install, update and uninstall on a clean PC (on every change, on GitHub's Windows machines; your data is kept)
 - [x] Check for a newer version (Settings › Updates; off until switched on)
 - [ ] Updates that install themselves: only after code signing, so that NEXUS can tell a real installer from a swapped one
 - [x] Accessibility pass: screen reader, high contrast, keyboard only (built and tested; listening to it with Narrator and

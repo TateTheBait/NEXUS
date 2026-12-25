@@ -13,7 +13,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-const FOLDER: &str = "nexus live ü #1";
 const NAME: &str = "it's 100% ü & [x].bin";
 
 async fn finished(t: &TransferManager, id: u64) -> JobSnapshot {
@@ -34,6 +33,8 @@ fn text(p: &Path) -> String {
 async fn round_trip(line: &str) {
     let f: Vec<&str> = line.split('|').collect();
     let [protocol, host, port, user, password, start] = f[..] else { panic!("not a server: {} fields", f.len()) };
+    // Several of the servers show the same folder of the PC.
+    let folder = format!("nexus live ü #{protocol} {port}");
     let registry = Arc::new(ProviderRegistry::default());
     registry.register(Arc::new(LocalProvider));
     let mgr = Arc::new(SftpManager::new(Arc::new(Store::in_memory()), registry.clone()));
@@ -84,8 +85,8 @@ async fn round_trip(line: &str) {
     fs::write(tree.join("empty.txt"), "").unwrap();
     fs::write(tree.join("sub folder").join("ä.txt"), "deep").unwrap();
 
-    let made = p.create_dir(&start, FOLDER).await.unwrap_or_else(|e| panic!("new folder: {e:?}")).path;
-    assert!(p.create_dir(&start, FOLDER).await.is_err(), "made the same folder twice");
+    let made = p.create_dir(&start, &folder).await.unwrap_or_else(|e| panic!("new folder: {e:?}")).path;
+    assert!(p.create_dir(&start, &folder).await.is_err(), "made the same folder twice");
     let r = finished(&t, t.start(TransferKind::Copy, "local", vec![text(&tree)], &pid, &made, ConflictPolicy::Ask).unwrap()).await;
     assert_eq!((r.status, r.done_files), (JobStatus::Completed, 3), "upload: {r:?}");
     let there = fs_there.join(&made, "tree");
@@ -102,8 +103,14 @@ async fn round_trip(line: &str) {
     assert_eq!(fs::read(back.join("tree/sub folder/ä.txt")).unwrap(), b"deep");
 
     // From the middle, as previews and continued downloads do.
-    let mut part = vec![];
-    std::io::Read::read_to_end(&mut fs_there.open_read_at(&file, 8_999_990).unwrap(), &mut part).unwrap();
+    let (there_fs, path) = (fs_there.clone(), file.clone());
+    let part = tokio::task::spawn_blocking(move || {
+        let mut part = vec![];
+        std::io::Read::read_to_end(&mut there_fs.open_read_at(&path, 8_999_990).unwrap(), &mut part).unwrap();
+        part
+    })
+    .await
+    .unwrap();
     assert!(part == big[8_999_990..], "reading from the middle");
 
     // Nothing is replaced without being asked to.
@@ -127,7 +134,7 @@ async fn round_trip(line: &str) {
 
     let r = p.delete(vec![made], true).await.unwrap();
     assert!(r.failed.is_empty(), "delete: {r:?}");
-    assert!(!names(start).await.contains(&FOLDER.to_string()));
+    assert!(!names(start).await.contains(&folder));
 }
 
 #[tokio::test(flavor = "multi_thread")]
