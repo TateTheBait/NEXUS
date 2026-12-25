@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-24 · Version 0.3.0. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
+_Last updated: 2026-12-24 · Version 0.4.0. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
 
 ## Summary
 

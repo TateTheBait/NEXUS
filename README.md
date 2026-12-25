@@ -10,7 +10,7 @@ Repository: https://github.com/TateTheBait/NEXUS
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
 across local drives, network shares, remote servers, cloud storage and archives from one workspace.
 
-> Status: pre-release (0.3.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
+> Status: pre-release (0.4.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
 > and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares,
 > WebDAV and FTP/FTPS servers, S3-compatible storage, and archives. Cloud drives are not built yet.
 

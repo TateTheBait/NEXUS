@@ -45,7 +45,7 @@ What people coming from Explorer or a two-pane manager miss first.
 - [x] Transfers: reorder the queue, a speed limit, and a retry of only the failed files
 - [ ] Hand checks by the owner in the desktop app: undo and redo, renaming many, Space, the palette, the queue
 
-## 0.4 — More places (in progress)
+## 0.4 — More places (built)
 
 One provider at a time, each finished before the next: same safety tests, same capability report.
 
