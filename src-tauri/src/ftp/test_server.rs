@@ -38,7 +38,7 @@ pub struct Behaviour {
     pub no_private_files: AtomicBool,
     /// Add an answer in the clear right after `AUTH TLS`.
     pub inject: AtomicBool,
-    /// MKD succeeds for a folder that exists, as with rclone.
+    /// As with rclone: MKD succeeds for a folder that exists, and SIZE answers about folders.
     pub always_made: AtomicBool,
     /// Extra lines put into every listing.
     pub extra: Mutex<String>,
@@ -275,7 +275,7 @@ impl Conn {
                     self.say("550 No such file");
                 }
             }
-            "SIZE" => match fs::metadata(self.local(arg)).ok().filter(|m| m.is_file()) {
+            "SIZE" => match fs::metadata(self.local(arg)).ok().filter(|m| m.is_file() || self.how.always_made.load(std::sync::atomic::Ordering::SeqCst)) {
                 Some(m) => self.say(&format!("213 {}", m.len())),
                 None => self.say("550 Could not get file size."),
             },

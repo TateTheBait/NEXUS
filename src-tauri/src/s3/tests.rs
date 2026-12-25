@@ -435,3 +435,22 @@ async fn a_server_that_makes_files_of_folders_is_noticed() {
     assert!(S3Fs(c.clone()).mkdir_all("/files/a/b").is_err());
     assert!(s.keys("files").is_empty(), "no stray files: {:?}", s.keys("files"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn empty_folders_that_are_left_out_of_listings() {
+    let s = start();
+    s.how.shy_folders.store(true, SeqCst);
+    let c = connect(&s);
+    let p = S3Provider(c.clone());
+    p.create_dir("/files", "new").await.unwrap();
+    assert_eq!(p.create_dir("/files", "new").await.unwrap_err().kind, ErrorKind::AlreadyExists);
+    assert!(p.list_dir("/files/new").await.unwrap().entries.is_empty());
+    p.create_dir("/files/new", "sub").await.unwrap();
+    s.put("files", "new/a", b"1");
+    p.rename("/files/new", "other").await.unwrap();
+    assert_eq!(s.keys("files"), ["other/", "other/a", "other/sub/"]);
+    S3Fs(c.clone()).remove_dir("/files/other/sub").unwrap();
+    assert!(S3Fs(c.clone()).remove_dir("/files/other").is_err());
+    let r = p.delete(vec!["/files/other".into()], true).await.unwrap();
+    assert!(r.failed.is_empty() && s.keys("files").is_empty(), "{r:?} {:?}", s.keys("files"));
+}

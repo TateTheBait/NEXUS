@@ -233,6 +233,9 @@ impl S3Conn {
             }
             next = p.next;
             if next.is_none() {
+                if !all.iter().any(|o| o.0 == prefix) {
+                    all.extend(self.own_object(bucket, prefix)?.map(|i| (prefix.to_string(), i)));
+                }
                 return Ok(all);
             }
         }
@@ -298,7 +301,7 @@ impl S3Conn {
                 break;
             }
         }
-        if !any && !key.is_empty() {
+        if !any && !key.is_empty() && self.own_object(bucket, &prefix)?.is_none() {
             return Err(match self.head(bucket, key)? {
                 Some(_) => io::Error::new(K::NotADirectory, "It is not a folder"),
                 None => missing(),
@@ -335,8 +338,15 @@ impl S3Conn {
         if let Some(i) = self.head(bucket, key)? {
             return Ok(Some(i));
         }
-        let p = self.page(bucket, &format!("{key}/"), true, 1, None)?;
-        Ok((!p.objects.is_empty()).then_some(FOLDER))
+        let prefix = format!("{key}/");
+        let there = !self.page(bucket, &prefix, true, 1, None)?.objects.is_empty() || self.own_object(bucket, &prefix)?.is_some();
+        Ok(there.then_some(FOLDER))
+    }
+
+    /// The object that keeps a folder itself. Some servers (SeaweedFS) leave it out when the
+    /// folder is listed, so an empty folder has to be asked about by name.
+    fn own_object(&self, bucket: &str, prefix: &str) -> io::Result<Option<Item>> {
+        if prefix.ends_with('/') { self.head(bucket, prefix) } else { Ok(None) }
     }
 
     // ---- Changes ----
@@ -408,6 +418,10 @@ impl S3Conn {
 
     /// Copy one object within the server.
     fn copy(&self, from: (&str, &str), to: (&str, &str), size: u64) -> io::Result<()> {
+        if size == 0 && from.1.ends_with('/') && to.1.ends_with('/') {
+            // An empty folder. Not every server copies those, and there is nothing in it to copy.
+            return self.put(to.0, to.1, &[], None, true);
+        }
         let source = target(from.0, from.1);
         let done = |x: &Node| x.get("ETag").map(str::to_string).ok_or_else(|| io::Error::other("The server could not copy an object"));
         if size <= COPY_PART {
@@ -441,7 +455,9 @@ impl S3Conn {
 
     fn delete_many(&self, bucket: &str, keys: &[String]) -> io::Result<()> {
         use base64::Engine;
-        let (odd, plain): (Vec<_>, Vec<_>) = keys.iter().partition(|k| k.contains(char::is_control));
+        let (odd, mut plain): (Vec<_>, Vec<_>) = keys.iter().partition(|k| k.contains(char::is_control));
+        // What is in a folder goes before the folder: servers that store real folders need that.
+        plain.sort_by(|a, b| b.cmp(a));
         // XML can't carry control characters.
         for k in odd {
             self.delete_one(bucket, k)?;
@@ -1011,7 +1027,7 @@ impl Vfs for S3Fs {
             return Err(io::Error::new(K::DirectoryNotEmpty, "The folder is not empty"));
         }
         // Without its own object it went away with the last thing in it.
-        if p.objects.is_empty() {
+        if p.objects.is_empty() && self.0.own_object(bucket, &own)?.is_none() {
             Ok(())
         } else {
             self.0.delete_one(bucket, &own)

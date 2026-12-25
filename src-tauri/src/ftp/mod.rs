@@ -268,14 +268,15 @@ fn item(s: &mut Session, path: &str) -> io::Result<Option<Item>> {
     // Older servers. A listing of the parent would say more, but asking for it with every
     // file would make copying into a large folder very slow.
     let size = s.cmd("SIZE", Some(path))?;
-    if size.code == 213 {
+    let is_dir = s.cmd("CWD", Some(path))?.ok();
+    // Some servers tell a size for folders too.
+    if size.code == 213 && !is_dir {
         let modified = s.cmd("MDTM", Some(path))?;
         let modified = (modified.code == 213).then(|| listing::from_stamp(&modified.text())).flatten();
         if let Ok(n) = size.text().parse() {
             return Ok(Some(Item { name, kind: VKind::File, size: Some(n), modified }));
         }
     }
-    let is_dir = s.cmd("CWD", Some(path))?.ok();
     if is_dir || size.unknown() {
         let found = match items(s, &parent(path).unwrap_or_else(|| "/".into())) {
             Ok((all, _)) => all.into_iter().find(|i| i.name == name),

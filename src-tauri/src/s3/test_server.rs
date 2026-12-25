@@ -46,6 +46,8 @@ pub struct Behaviour {
     pub web_page: AtomicBool,
     /// The slash at the end of a name is lost, as with rclone.
     pub no_folders: AtomicBool,
+    /// A folder's own object isn't in its listing and can't be copied, as with SeaweedFS.
+    pub shy_folders: AtomicBool,
     /// Keys that may not be deleted.
     pub locked: Mutex<BTreeSet<String>>,
     /// "METHOD target" of every request.
@@ -88,6 +90,7 @@ pub fn start() -> TestServer {
         page: AtomicU64::new(1000),
         web_page: Default::default(),
         no_folders: Default::default(),
+        shy_folders: Default::default(),
         locked: Default::default(),
         log: Default::default(),
     });
@@ -241,7 +244,7 @@ fn answer(method: &str, wire: &str, headers: &HashMap<String, String>, body: &[u
         let after = q("continuation-token").unwrap_or("").to_string();
         let most = q("max-keys").and_then(|m| m.parse().ok()).unwrap_or(1000u64).min(how.page.load(Ordering::SeqCst)) as usize;
         let (mut out, mut n, mut last, mut more) = (String::new(), 0, String::new(), false);
-        for (k, o) in objects.iter().filter(|(k, _)| k.starts_with(prefix)) {
+        for (k, o) in objects.iter().filter(|(k, _)| k.starts_with(prefix) && !(*k == prefix && how.shy_folders.load(Ordering::SeqCst))) {
             let folder = q("delimiter").and_then(|d| k[prefix.len()..].find(d)).map(|at| &k[..prefix.len() + at + 1]);
             let id = folder.unwrap_or(k);
             if id <= after.as_str() || id == last {
@@ -334,6 +337,7 @@ fn answer(method: &str, wire: &str, headers: &HashMap<String, String>, body: &[u
             Reply { status: 204, headers: String::new(), body: vec![] }
         }
         ("PUT", None) => match source {
+            Some(Some(_)) if key.ends_with('/') && how.shy_folders.load(Ordering::SeqCst) => no(400, "InvalidRequest"),
             Some(Some(o)) => {
                 let until = how.copies_until.load(Ordering::SeqCst);
                 if until > 0 && how.copies.fetch_add(1, Ordering::SeqCst) >= until {
