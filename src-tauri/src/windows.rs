@@ -38,6 +38,7 @@ pub async fn open_tab_window(app: AppHandle, payload: String, title: String, x: 
     let label = format!("tab-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let url = WebviewUrl::App(format!("index.html?tab={}", percent_encode(&payload)).into());
     let mut b = WebviewWindowBuilder::new(&app, &label, url)
+        .zoom_hotkeys_enabled(true)
         .title(format!("{title} — NEXUS"))
         .decorations(false)
         .inner_size(width.unwrap_or(900.0).clamp(480.0, 3000.0), height.unwrap_or(620.0).clamp(320.0, 2000.0))

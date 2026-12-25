@@ -78,7 +78,7 @@ export function EditWithDialog() {
               <input type="radio" name="editor" className="accent-[var(--accent)]" checked={choice === e.id} onChange={() => setChoice(e.id)} />
               <span className="min-w-0 flex-1">
                 <span className="text-fg-1">{e.name}</span>
-                {e.id === suggested && <span className="ml-2 rounded-[2px] bg-accent-soft px-1 text-[10.5px] text-accent">Suggested for text and code</span>}
+                {e.id === suggested && <span className="ml-2 rounded-[2px] bg-accent-soft px-1 text-[10.5px] text-accent-text">Suggested for text and code</span>}
                 {list.defaultEditor === e.id && <span className="ml-2 text-[11px] text-fg-3">(remembered)</span>}
                 <span className="block truncate font-mono text-[10.5px] text-fg-3" title={e.path}>
                   {e.path}
@@ -103,7 +103,7 @@ export function EditWithDialog() {
       {text && list && !hasVsCode && (
         <p className="mb-2 text-fg-2">
           For text and code, Visual Studio Code is a good free choice.{" "}
-          <button type="button" className="inline-flex items-center gap-0.5 text-accent hover:underline" onClick={() => api.openVscodeWebsite().catch((e) => toastError(e))}>
+          <button type="button" className="inline-flex items-center gap-0.5 text-accent-text hover:underline" onClick={() => api.openVscodeWebsite().catch((e) => toastError(e))}>
             Get it from code.visualstudio.com <ExternalLink size={11} />
           </button>
         </p>
@@ -121,14 +121,14 @@ export function EditWithDialog() {
             autoFocus
             aria-label="Editor name"
             placeholder="Name, e.g. Kate"
-            className="w-full rounded-[3px] border border-line bg-bg-0 px-2 py-1 text-fg-1 outline-none focus:border-accent"
+            className="w-full rounded-[3px] border border-field bg-bg-0 px-2 py-1 text-fg-1 outline-none focus:border-accent"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />
           <input
             aria-label="Path of the editor's .exe file"
             placeholder="C:\Program Files\…\editor.exe"
-            className="w-full rounded-[3px] border border-line bg-bg-0 px-2 py-1 font-mono text-fg-1 outline-none focus:border-accent"
+            className="w-full rounded-[3px] border border-field bg-bg-0 px-2 py-1 font-mono text-fg-1 outline-none focus:border-accent"
             value={newPath}
             onChange={(e) => setNewPath(e.target.value)}
           />
@@ -142,7 +142,7 @@ export function EditWithDialog() {
           </div>
         </form>
       ) : (
-        <button type="button" className="mb-2 flex items-center gap-1 text-accent hover:underline" onClick={() => setAdding(true)}>
+        <button type="button" className="mb-2 flex items-center gap-1 text-accent-text hover:underline" onClick={() => setAdding(true)}>
           <Plus size={12} /> Add an editor that isn't listed…
         </button>
       )}

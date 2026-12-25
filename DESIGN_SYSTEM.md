@@ -10,13 +10,15 @@ Tokens live in `src/styles.css` as CSS variables and are exposed to Tailwind via
 | `--bg-1` | Panels, list background |
 | `--bg-2` | Toolbars, headers, footers, tooltips |
 | `--bg-3` / `--bg-4` | Hover / pressed, scrollbar thumb |
-| `--border`, `--border-strong` | Dividers / input borders |
+| `--border`, `--border-strong` | Dividers |
+| `--field` | Edge of anything that can be typed in (≥ 3:1) |
 | `--text-1/2/3` | Primary / secondary / tertiary text |
 
 ## Semantic status colors
 | Token | Meaning — use only for this |
 |---|---|
-| `--accent` (blue by default; teal, green, violet, orange or pink in Settings) | Navigation, selection, active tab, focus ring, primary buttons. Set on `<html>` by `useApplyAppearance` (src/lib/appearance.ts) with a separate shade per theme; every shade keeps white button text at ≥ 3:1 contrast (unit-tested). |
+| `--accent` (blue by default; teal, green, violet, orange or pink in Settings) | Navigation, selection, active tab, focus ring, primary buttons. Set on `<html>` by `useApplyAppearance` (src/lib/appearance.ts) with a separate shade per theme. |
+| `--accent-text`, `--accent-fill`, `--danger-fill` | The accent as text or an icon; behind white text (buttons). Never `text-accent` or white on `bg-accent`: some shades can't be read that way. |
 | `--success` (green) | Completed, verified, healthy, "Native" capability |
 | `--warning` (amber) | Pending, conflicts, incomplete, unstable, "Not yet" capability, low disk space (≥85%) |
 | `--danger` (red) | Errors, destructive actions, failed transfers, critical disk space (≥95%) |
@@ -30,6 +32,15 @@ icon + "Native" / "Not yet" / "Unsupported"; usage bars have "X free of Y" text)
 ## File-category colors (separate family)
 `--cat-folder, -image, -video, -audio, -document, -spreadsheet, -archive, -code, -executable, -other`.
 Used for file icons and (later) analyzer charts. Never used to signal status.
+
+## Accessibility
+- Contrast: 4.5:1 for text, 3:1 for icons, field edges and focus outlines, in both themes, for all six accents and on
+  selected rows. `src/lib/contrast.test.ts` reads the colours from `styles.css`, so a colour that is too pale fails there.
+- Focus is always visible: don't write `outline-none` without something at least as clear in its place.
+- Tabs and choices made of buttons use `Choices` (components/ui.tsx): one Tab stop, arrow keys choose.
+- A background alone vanishes in Windows contrast themes. State goes in `aria-selected`, `aria-checked`, `aria-pressed`
+  or `aria-current`, which the `forced-colors` rules in `styles.css` draw.
+- The file list keeps the keyboard and names the current item with `aria-activedescendant`.
 
 ## Shape, type, density
 - Radius 3–4 px. No gradients, no glass, no decorative animation (spinners only for real work).

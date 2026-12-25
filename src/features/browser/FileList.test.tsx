@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Selection } from "../../stores/workspace";
 import type { Entry } from "../../types/nexus";
 import { FileList } from "./FileList";
@@ -29,13 +29,13 @@ function setup(names: string[], top = false) {
     const [s, setS] = useState(sel);
     sel = s;
     return (
-      <FileList providerId="local" view="details" entries={entries} up={top ? null : { name: "C:", target: "C:\\", go }} emptyNote="Nothing here" sel={s} sort={{ key: "name", dir: "asc" }} rowHeight={26}
+      <FileList providerId="local" view="details" label="Files in f" entries={entries} up={top ? null : { name: "C:", target: "C:\\", go }} emptyNote="Nothing here" sel={s} sort={{ key: "name", dir: "asc" }} rowHeight={26}
         onSort={() => {}} onSelect={setS} onOpen={onOpen} onPreview={onPreview} onKeyDown={() => false} focusSignal={0} onDragStartEntries={() => []} onDropInto={() => {}} canDropInto={() => true} onDropFiles={() => {}} />
     );
   }
   const r = render(<QueryClientProvider client={new QueryClient()}><Host /></QueryClientProvider>);
   const press = (key: string, mods = {}) => fireEvent.keyDown(r.getByRole("grid"), { key, ...mods });
-  return { go, onOpen, onPreview, press, sel: () => sel, text: () => r.container.textContent };
+  return { ...r, go, onOpen, onPreview, press, sel: () => sel, text: () => r.container.textContent };
 }
 
 describe('the ".." row', () => {
@@ -84,5 +84,42 @@ describe('the ".." row', () => {
     const t = setup([".git", "a"]);
     t.press(".");
     expect(t.sel().selection).toEqual(["C:\\f\\.git"]);
+  });
+});
+
+describe("without a mouse", () => {
+  const box = { clientHeight: 400, clientWidth: 800 };
+  const saved = Object.keys(box).map((k) => [k, Object.getOwnPropertyDescriptor(Element.prototype, k)!] as const);
+  // The list draws only what fits, and nothing has a size here.
+  beforeAll(() => Object.entries(box).forEach(([k, v]) => Object.defineProperty(Element.prototype, k, { configurable: true, value: v })));
+  afterAll(() => saved.forEach(([k, d]) => Object.defineProperty(Element.prototype, k, d)));
+
+  it("tells screen readers which item the keyboard is on", () => {
+    const t = setup(["a", "b"]);
+    const grid = t.getByRole("grid", { name: "Files in f" });
+    expect(grid.getAttribute("aria-activedescendant")).toBeNull();
+    t.press("ArrowDown");
+    t.press("ArrowDown");
+    const at = document.getElementById(grid.getAttribute("aria-activedescendant")!)!;
+    expect(at.textContent).toContain("b");
+    expect(at.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("the Menu key means the item it is on, and keeps the selection", async () => {
+    const t = setup(["a", "b", "c"]);
+    t.press("ArrowDown");
+    t.press("ArrowDown", { shiftKey: true });
+    const seen: string[] = [];
+    const see = (e: Event) => seen.push((e.target as HTMLElement).textContent ?? "");
+    document.body.addEventListener("contextmenu", see);
+    fireEvent.contextMenu(t.getByRole("grid"), { button: 0 });
+    await new Promise((r) => requestAnimationFrame(r));
+    document.body.removeEventListener("contextmenu", see);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("b");
+    expect(t.sel().selection).toEqual(["C:\\f\\a", "C:\\f\\b"]);
+    // With the mouse, the empty part of the list is the folder itself.
+    fireEvent.contextMenu(t.getByRole("grid"), { button: 2 });
+    expect(t.sel().selection).toEqual([]);
   });
 });

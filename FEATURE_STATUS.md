@@ -61,8 +61,20 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | `+` next to the tabs opens a new tab at the home folder | ✅ | Verified on screen. |
 | Move a tab to its own window (button next to the tabs, or drag the tab outside the main window) | 🟡 | Button verified on screen (the window shows only that tab). Dragging out needs a real-mouse check. |
 | Put a tab back in the main window (button in the tab window, or drag its tab chip onto the main window) | 🟡 | Button verified on screen. Drag back needs a real-mouse check. |
-| Settings dialog (gear in the title bar): theme Dark / Light / follow Windows, six accent colours (each with a dark- and light-theme shade, white text kept at ≥ 3:1 contrast), row spacing, Windows icons, hidden items, default editor (or ask each time) and removing added editors, where NEXUS keeps its data (Show in Explorer), clearing transfer history. Changes apply at once | ✅ | Unit-tested (theme resolution, accent list, contrast). Verified on screen: light theme with violet accent across the app, Data and Editors sections showing this PC's real paths and editors. |
+| Settings dialog (gear in the title bar): theme Dark / Light / follow Windows, six accent colours (each with a dark- and light-theme shade, white button text kept at ≥ 4.5:1 contrast), row spacing, Windows icons, hidden items, default editor (or ask each time) and removing added editors, where NEXUS keeps its data (Show in Explorer), clearing transfer history. Changes apply at once | ✅ | Unit-tested (theme resolution, accent list, contrast). Verified on screen: light theme with violet accent across the app, Data and Editors sections showing this PC's real paths and editors. |
 | Tab windows follow the main window's theme, accent, density and hidden-items settings | 🟡 | Implemented through the `storage` event; not checked on screen. |
+
+## Accessibility (1.0)
+| Feature | Status | Notes |
+|---|---|---|
+| Readable colours: 4.5:1 for text, 3:1 for icons, field edges and focus outlines, in both themes and all accents | ✅ | Unit-tested against `styles.css`; the demo's panels and main dialogs scanned in both themes. |
+| Tabs by keyboard: Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+W, arrow keys along the tabs, Delete closes | 🟡 | Seen working in the demo with simulated keys (browsers keep Ctrl+Tab and Ctrl+W for themselves). Not tried in the desktop app. |
+| Menu key and Shift+F10 open the current item's menu and keep the selection | 🟡 | Unit-tested, and in the demo with a simulated event. Not tried with the real key. |
+| Arrow keys in tabs and choices (Settings, connections, analyzer, transfers, comparison) | ✅ | Unit-tested; Settings and connections tried in the demo. |
+| Screen readers: current file, tab names and state, sort order, each message read once | 🟡 | Labels and roles checked; never heard with Narrator or NVDA. |
+| Messages stay longer (6 s, errors 15 s) and don't leave while the mouse or keyboard is on them | 🟡 | Not tried on screen. |
+| Windows contrast themes, and no animation when Windows has animations off | 🟡 | Rules written; not seen with a contrast theme on. |
+| Zoom with Ctrl and + / - / 0 or the wheel | 🟡 | Setting of the desktop app; can't be tried in the demo. |
 
 ## Archives (Phase 7)
 

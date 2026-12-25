@@ -66,7 +66,6 @@ export const useUi = create<UiStore>()((set) => ({
   toast: (t) => {
     const id = ++toastId;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { ...t, id }] }));
-    window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), t.tone === "error" ? 9000 : 4500);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
   setDialog: (dialog) => set({ dialog }),

@@ -6,13 +6,14 @@ import { useEffect, useState } from "react";
 import { TAB_WINDOW_MIME, type TabPayload } from "../../lib/tabWindow";
 import { toastError } from "../../stores/ui";
 import { useWorkspace } from "../../stores/workspace";
+import { TabHeader } from "./TabHeader";
 import { FileBrowserPanel } from "../browser/FileBrowserPanel";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TransfersPanel } from "../transfers/TransfersPanel";
 import { AnalyzerPanel } from "../analyzer/AnalyzerPanel";
 import { SearchPanel } from "../search/SearchPanel";
 import { ComparePanel } from "../compare/ComparePanel";
-import { addBrowserPane, buildLayout, isMovable, moveToNewWindow, movingPanels, receiveTab, setDockApi } from "./dock";
+import { addBrowserPane, buildLayout, closeTab, isMovable, moveToNewWindow, movingPanels, receiveTab, setDockApi, stepTab } from "./dock";
 import { api } from "../../lib/ipc";
 
 const LAYOUT_KEY = "nexus.layout.v1";
@@ -34,7 +35,7 @@ function Watermark(_: IWatermarkPanelProps) {
       <p>No panes open. Pick a location in the sidebar, or</p>
       <button
         type="button"
-        className="rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110"
+        className="rounded-[3px] bg-accent-fill px-3 py-1 text-[12px] font-medium text-white hover:brightness-90"
         onClick={async () => addBrowserPane({ providerId: "local", path: (await defaultLocations())[0]! })}
       >
         Open This PC's system drive
@@ -128,7 +129,24 @@ function useTabWindows() {
   return dropTarget;
 }
 
+/** Ctrl+Tab and Ctrl+Shift+Tab go from tab to tab in every part of the window; Ctrl+W closes one. */
+function useTabKeys() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const step = e.key === "Tab";
+      if (!e.ctrlKey || e.altKey || !(step || (e.key.toLowerCase() === "w" && !e.shiftKey))) return;
+      e.preventDefault();
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (step) stepTab(e.shiftKey ? -1 : 1);
+      else closeTab();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+}
+
 export function Workspace() {
+  useTabKeys();
   useEffect(() => () => setDockApi(null), []);
   const dropTarget = useTabWindows();
 
@@ -193,6 +211,7 @@ export function Workspace() {
       <DockviewReact
         className="h-full"
         components={components}
+        defaultTabComponent={TabHeader}
         watermarkComponent={Watermark}
         leftHeaderActionsComponent={NewTabAction}
         rightHeaderActionsComponent={PopOutAction}

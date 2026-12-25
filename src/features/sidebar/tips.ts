@@ -1,5 +1,7 @@
 /** Short tips shown one at a time at the bottom of the sidebar. Each describes a real feature. */
 export const TIPS: string[] = [
+  "Ctrl+Tab goes to the next tab in any part of the window; Ctrl+W closes a tab.",
+  "Ctrl with + or - makes everything larger or smaller; Ctrl+0 goes back.",
   "Space shows a large preview; the arrow keys go to the next file.",
   "Ctrl+Shift+P finds any command by typing a few letters of it.",
   "Select several items and press F2 to rename them together, with a preview.",

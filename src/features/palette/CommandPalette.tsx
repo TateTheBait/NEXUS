@@ -10,7 +10,7 @@ import { openAutomation } from "../automation/AutomationDialog";
 import { openConnectionEditor } from "../connections/store";
 import { qk } from "../queries";
 import { openSettings } from "../settings/SettingsDialog";
-import { addBrowserPane, applyPreset, openLocation, toggleProperties, toggleTransfers } from "../workspace/dock";
+import { addBrowserPane, applyPreset, closeTab, openLocation, stepTab, toggleProperties, toggleTransfers } from "../workspace/dock";
 import { defaultLocations } from "../workspace/Workspace";
 import { commandsOf, matchCommands, paneCommands, type Command } from "./commands";
 
@@ -28,6 +28,9 @@ function windowCommands(): Command[] {
   const dark = resolveTheme(ws.theme, matchMedia("(prefers-color-scheme: dark)").matches) === "dark";
   const items: MenuItem[] = [
     { label: "New tab", onSelect: () => defaultLocations().then((l) => addBrowserPane({ providerId: "local", path: l[0]! })) },
+    { label: "Next tab", shortcut: "Ctrl+Tab", onSelect: () => stepTab(1) },
+    { label: "Previous tab", shortcut: "Ctrl+Shift+Tab", onSelect: () => stepTab(-1) },
+    { label: "Close tab", shortcut: "Ctrl+W", onSelect: closeTab },
     { label: "Single pane", onSelect: () => preset("single") },
     { label: "Dual pane", onSelect: () => preset("dual") },
     { label: "Show or hide properties", onSelect: toggleProperties },

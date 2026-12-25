@@ -19,7 +19,9 @@ export function LayoutsMenu() {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+      if (!(e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node))) return;
+      setOpen(false);
+      if (e instanceof KeyboardEvent) box.current?.querySelector("button")?.focus();
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", close);
@@ -91,11 +93,11 @@ export function LayoutsMenu() {
               aria-label="Name for the current layout"
               placeholder="Save current layout as…"
               maxLength={60}
-              className="min-w-0 flex-1 rounded-[3px] border border-line bg-bg-0 px-2 py-1 text-fg-1 outline-none placeholder:text-fg-3 focus:border-accent"
+              className="min-w-0 flex-1 rounded-[3px] border border-field bg-bg-0 px-2 py-1 text-fg-1 outline-none placeholder:text-fg-3 focus:border-accent"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <button type="submit" disabled={!name.trim()} className="rounded-[3px] bg-accent px-2.5 py-1 font-medium text-white disabled:opacity-50">
+            <button type="submit" disabled={!name.trim()} className="rounded-[3px] bg-accent-fill px-2.5 py-1 font-medium text-white disabled:opacity-50">
               Save
             </button>
           </form>

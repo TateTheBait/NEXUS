@@ -25,7 +25,7 @@ export const openRenameMany = (request: Request) => useRename.setState({ request
 
 /** More rows than this make typing slow; those with a problem are always shown. */
 const SHOWN = 300;
-const field = "h-7 rounded-[3px] border border-line-strong bg-bg-0 px-2 text-fg-1 outline-none focus:border-accent";
+const field = "h-7 rounded-[3px] border border-field bg-bg-0 px-2 text-fg-1 outline-none focus:border-accent";
 
 export function RenameDialog() {
   const request = useRename((s) => s.request);

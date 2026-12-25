@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, CircleHelp, ExternalLink, Info, KeyRound, Loader2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { btn, DialogFrame } from "../../components/DialogHost";
-import { Tip } from "../../components/ui";
+import { Choices, Tip } from "../../components/ui";
 import { CLOUDS, cloudOf } from "../../lib/cloud";
 import { api } from "../../lib/ipc";
 import { toastError } from "../../stores/ui";
@@ -13,7 +13,7 @@ import { GOALS, hostProblem, keyIdProblem, planFor, portProblem, STEP_LABEL, ste
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
 const input =
-  "h-7 w-full rounded-[3px] border border-line-strong bg-bg-0 px-2 text-[12.5px] text-fg-1 outline-none focus:border-accent aria-[invalid=true]:border-danger";
+  "h-7 w-full rounded-[3px] border border-field bg-bg-0 px-2 text-[12.5px] text-fg-1 outline-none focus:border-accent aria-[invalid=true]:border-danger";
 
 /** Inline code spans in help text written with `backticks`. */
 function Rich({ text }: { text: string }) {
@@ -90,7 +90,7 @@ function TestResult({ report, onTrust }: { report: TestReport; onTrust: () => vo
       {o?.status === "host_key_unknown" && (
         <div className="rounded-[3px] border border-line bg-bg-1 p-2 text-[12px] text-fg-2">
           The server is new to NEXUS. Its key fingerprint is <code className="font-mono text-fg-1">{o.key.fingerprint}</code>.{" "}
-          <button type="button" className="text-accent hover:underline" onClick={onTrust}>
+          <button type="button" className="text-accent-text hover:underline" onClick={onTrust}>
             Check and trust it…
           </button>
         </div>
@@ -559,7 +559,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
       {step === "goal" && (
         <>
           <h3 className="text-[13px] font-semibold text-fg-1">What are you trying to connect?</h3>
-          <div role="radiogroup" aria-label="What are you trying to connect?" className="grid grid-cols-2 gap-1.5">
+          <Choices role="radiogroup" aria-label="What are you trying to connect?" className="grid grid-cols-2 gap-1.5">
             {GOALS.map((g) => (
               <button
                 key={g.id}
@@ -573,7 +573,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                 <span className="block text-[11px] text-fg-3">{g.sub}</span>
               </button>
             ))}
-          </div>
+          </Choices>
           {goal && (
             <div className="space-y-1 rounded-[3px] border border-line bg-bg-0 p-2 text-[12px] text-fg-2" role="status">
               {planFor(goal, cloud).intro.map((t, i) => (
@@ -652,7 +652,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
           }}
         >
           {!d.initial && (
-            <div className="flex items-center justify-end gap-1 text-[11.5px]" role="radiogroup" aria-label="Setup mode">
+            <Choices className="flex items-center justify-end gap-1 text-[11.5px]" role="radiogroup" aria-label="Setup mode">
               {(
                 [
                   ["guided", "Guided"],
@@ -663,12 +663,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                   {label}
                 </button>
               ))}
-            </div>
+            </Choices>
           )}
           {guidedOn ? guided : (
             <>
               {!d.initial && (
-                <div role="radiogroup" aria-label="Connection type" className={`${cloud.length ? "grid grid-cols-4" : "flex"} rounded-[3px] border border-line-strong p-0.5`}>
+                <Choices role="radiogroup" aria-label="Connection type" className={`${cloud.length ? "grid grid-cols-4" : "flex"} rounded-[3px] border border-line-strong p-0.5`}>
                   {(
                     [
                       ["sftp", "SFTP", "Linux servers, web hosts"],
@@ -695,7 +695,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                       <span className="block text-[11px] text-fg-3">{sub}</span>
                     </button>
                   ))}
-                </div>
+                </Choices>
               )}
               {!d.initial && !dav && !s3 && !drive && (
                 <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : ftp ? FTP_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
@@ -810,7 +810,7 @@ function HostKeyDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "hos
   return (
     <DialogFrame title="Check the server's identity" onClose={() => answer("cancel")} width={500}>
       <div className="flex gap-2">
-        <ShieldCheck size={18} className="mt-px shrink-0 text-accent" aria-hidden />
+        <ShieldCheck size={18} className="mt-px shrink-0 text-accent-text" aria-hidden />
         <div className="space-y-2 text-fg-1">
           <p>
             This is the first time NEXUS has connected to <span className="font-mono">{d.key.host}:{d.key.port}</span> ({d.connectionName}). Before

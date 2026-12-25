@@ -3,7 +3,7 @@ import { Check, FolderOpen, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { btn, DialogFrame } from "../../components/DialogHost";
-import { IconButton } from "../../components/ui";
+import { Choices, IconButton } from "../../components/ui";
 import { ACCENT_IDS, ACCENTS, resolveTheme, useSystemDark, type ThemeChoice } from "../../lib/appearance";
 import { api } from "../../lib/ipc";
 import { queryClient } from "../../lib/queryClient";
@@ -32,7 +32,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string; icon?: React.ReactNode }[]; onChange: (v: T) => void }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-[3px] border border-line bg-bg-0 p-0.5">
+    <Choices role="radiogroup" aria-label={label} className="flex rounded-[3px] border border-line bg-bg-0 p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -40,13 +40,13 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[12px] ${value === o.value ? "bg-accent text-white" : "text-fg-2 hover:bg-bg-3 hover:text-fg-1"}`}
+          className={`flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[12px] ${value === o.value ? "bg-accent-fill text-white" : "text-fg-2 hover:bg-bg-3 hover:text-fg-1"}`}
         >
           {o.icon}
           {o.label}
         </button>
       ))}
-    </div>
+    </Choices>
   );
 }
 
@@ -84,7 +84,7 @@ function Appearance() {
         />
       </Row>
       <Row label="Accent colour" hint="Selection, focus and buttons.">
-        <div role="radiogroup" aria-label="Accent colour" className="flex gap-1.5">
+        <Choices role="radiogroup" aria-label="Accent colour" className="flex gap-1.5">
           {ACCENT_IDS.map((id) => {
             const a = ACCENTS[id];
             const on = ws.accent === id;
@@ -104,7 +104,7 @@ function Appearance() {
               </button>
             );
           })}
-        </div>
+        </Choices>
       </Row>
       <Row label="Row spacing" hint="How tightly file lists are packed.">
         <Segmented<Density>

@@ -164,6 +164,30 @@ export function buildLayout(preset: LayoutPreset, locations: BrowserParams[], wi
   left.api.setActive();
 }
 
+/** Give the keyboard to what the active tab shows. */
+function focusActive() {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const box = dockApi?.activePanel?.view.content.element;
+      const list = box?.querySelector<HTMLElement>('[role="grid"]');
+      (list ?? box?.querySelector<HTMLElement>('[role="tab"][tabindex="0"], input:not(:disabled), button:not(:disabled), [tabindex="0"]'))?.focus({ preventScroll: true });
+    }),
+  );
+}
+
+export function stepTab(by: 1 | -1) {
+  const all = dockApi?.groups.flatMap((g) => g.panels) ?? [];
+  if (all.length === 0) return;
+  const at = all.findIndex((p) => p.id === dockApi?.activePanel?.id);
+  all[(at + by + all.length) % all.length]!.api.setActive();
+  focusActive();
+}
+
+export function closeTab() {
+  dockApi?.activePanel?.api.close();
+  focusActive();
+}
+
 export function toggleProperties() {
   if (!dockApi) return;
   const p = dockApi.getPanel("properties");

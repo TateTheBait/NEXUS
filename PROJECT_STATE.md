@@ -132,6 +132,13 @@ See ARCHITECTURE.md. Additions this phase:
   registrations; after them, try each with a real account.
 - Tests: Rust **233 passed**, 11 ignored; vitest **94 passed**; `tsc` clean.
 
+## 1.0 (started 2026-12-24)
+
+- Accessibility pass: colours held to WCAG AA by a test, `Choices` for tabs and radio groups, `TabHeader` around
+  Dockview's own tab, `stepTab` / `closeTab` in `dock.ts`, `aria-activedescendant` and the Menu key in `FileList`,
+  `forced-colors` and `prefers-reduced-motion` rules. Not yet tried in the desktop app.
+- License, code signing and updates each wait for the owner's decision.
+
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 
 - Rust `cargo test --offline --lib`: **124 passed**, 5 ignored (same five as below). New since: folder

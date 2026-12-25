@@ -63,7 +63,7 @@ export function AuthPromptHost() {
               type={p.echo ? "text" : "password"}
               autoComplete={p.echo ? "off" : "one-time-code"}
               spellCheck={false}
-              className="w-full rounded-[3px] border border-line bg-bg-0 px-2 py-1 font-mono text-fg-1 focus:border-accent focus:outline-none"
+              className="w-full rounded-[3px] border border-field bg-bg-0 px-2 py-1 font-mono text-fg-1 focus:border-accent focus:outline-none"
               value={answers[i] ?? ""}
               onChange={(e) => setAnswers((a) => a.map((v, k) => (k === i ? e.target.value : v)))}
             />

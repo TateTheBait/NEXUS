@@ -25,7 +25,7 @@ export const openAutomation = () =>
 
 const RULES = ["automationRules"];
 const field =
-  "h-7 rounded-[3px] border border-line-strong bg-bg-0 px-2 text-fg-1 outline-none focus:border-accent";
+  "h-7 rounded-[3px] border border-field bg-bg-0 px-2 text-fg-1 outline-none focus:border-accent";
 const input = `${field} w-full`;
 
 /** Rules that ran in the background refresh the list. */
@@ -540,7 +540,7 @@ export function AutomationDialog() {
                   <span className="flex items-center gap-1.5">
                     <Workflow
                       size={12}
-                      className={r.enabled ? "text-accent" : "text-fg-3"}
+                      className={r.enabled ? "text-accent-text" : "text-fg-3"}
                       aria-hidden
                     />
                     <span className="truncate text-fg-1">{r.name}</span>

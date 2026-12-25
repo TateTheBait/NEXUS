@@ -45,14 +45,14 @@ export function TipsBar() {
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
     >
-      <Lightbulb size={11} className="mt-px shrink-0 text-accent" aria-hidden />
+      <Lightbulb size={11} className="mt-px shrink-0 text-accent-text" aria-hidden />
       <p className={`min-h-[3.9em] flex-1 motion-safe:transition-opacity motion-safe:duration-150 ${shown ? "opacity-100" : "opacity-0"}`}>{tip}</p>
       <button
         type="button"
         aria-label="Next tip"
         title="Next tip"
         onClick={advance}
-        className="-mr-1 grid h-5 w-5 shrink-0 place-items-center rounded-[3px] text-fg-3 opacity-60 hover:bg-bg-3 hover:text-fg-1 hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100"
+        className="-mr-1 grid h-5 w-5 shrink-0 place-items-center rounded-[3px] text-fg-3 hover:bg-bg-3 hover:text-fg-1 focus-visible:opacity-100 group-hover:opacity-100"
       >
         <ChevronRight size={12} aria-hidden />
       </button>

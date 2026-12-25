@@ -17,10 +17,18 @@ interface Datum {
   path: string;
   files: number;
   itemStyle?: { color: string };
+  label?: { color: string };
   children?: Datum[];
 }
 
+/** Black or white, whichever can be read better on `fill` (#rrggbb). */
+export function inkOn(fill: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(fill.slice(i, i + 2), 16) / 255) ** 2.2);
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.179 ? "#000" : "#fff";
+}
+
 function toData(n: TreeNode, colors: { dir: string; rest: string }): Datum {
+  const color = n.isDir ? colors.dir : categoryColor(n.category);
   const d: Datum = {
     name: n.name,
     value: n.size,
@@ -28,12 +36,13 @@ function toData(n: TreeNode, colors: { dir: string; rest: string }): Datum {
     isDir: n.isDir && !n.isLink,
     path: n.path,
     files: n.files,
-    itemStyle: { color: n.isDir ? colors.dir : categoryColor(n.category) },
+    itemStyle: { color },
+    label: { color: inkOn(color) },
   };
   if (n.children && n.children.length > 0) {
     d.children = n.children.filter((c) => c.size > 0).map((c) => toData(c, colors));
     if (n.rest && n.rest.size > 0) {
-      d.children.push({ name: `${n.rest.count.toLocaleString()} smaller items`, value: n.rest.size, nodeId: -1, isDir: false, path: n.path, files: 0, itemStyle: { color: colors.rest } });
+      d.children.push({ name: `${n.rest.count.toLocaleString()} smaller items`, value: n.rest.size, nodeId: -1, isDir: false, path: n.path, files: 0, itemStyle: { color: colors.rest }, label: { color: inkOn(colors.rest) } });
     }
   }
   return d;
@@ -92,7 +101,7 @@ export function Treemap({
     const text = cssColor("--text-1");
     const bg = cssColor("--bg-1");
     const data = (root.children ?? []).filter((k) => k.size > 0).map((k) => toData(k, colors));
-    if (root.rest && root.rest.size > 0) data.push({ name: `${root.rest.count.toLocaleString()} smaller items`, value: root.rest.size, nodeId: -1, isDir: false, path: root.path, files: 0, itemStyle: { color: colors.rest } });
+    if (root.rest && root.rest.size > 0) data.push({ name: `${root.rest.count.toLocaleString()} smaller items`, value: root.rest.size, nodeId: -1, isDir: false, path: root.path, files: 0, itemStyle: { color: colors.rest }, label: { color: inkOn(colors.rest) } });
     c.setOption(
       {
         tooltip: {
@@ -120,7 +129,7 @@ export function Treemap({
             roam: false,
             nodeClick: false,
             breadcrumb: { show: false },
-            animationDurationUpdate: 300,
+            animationDurationUpdate: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 300,
             label: { show: true, color: "#fff", fontSize: 11, overflow: "truncate", formatter: (p: { name: string; value: number }) => `${p.name}\n${formatBytes(p.value)}` },
             upperLabel: { show: true, height: 18, color: "#fff", fontSize: 11, overflow: "truncate" },
             itemStyle: { borderColor: bg, borderWidth: 1, gapWidth: 1 },

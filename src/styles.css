@@ -16,17 +16,21 @@
   --border: #262a31;
   --border-strong: #353b44;
   --text-1: #e4e7eb;
-  --text-2: #a2a9b3;
-  --text-3: #6c737e;
+  --text-2: #b0b7c0;
+  --text-3: #91969e;
 
   --accent: #4c8dff;          /* blue: navigation, selection, focus, primary */
   --accent-soft: rgb(76 141 255 / 0.16);
+  --accent-fill: #2f6fe0;     /* behind white text */
+  --accent-text: #5794ff;     /* as text or an icon */
+  --danger-fill: #cf2e24;
+  --field: #656a71;           /* edge of what can be typed in */
   --success: #3fb950;         /* green */
   --warning: #d29922;         /* amber */
-  --danger: #f05a50;          /* red */
+  --danger: #f26c63;          /* red */
   --network: #34c3d3;         /* cyan */
-  --analysis: #a274f2;        /* purple */
-  --neutral: #8b929c;         /* gray */
+  --analysis: #aa7ff3;        /* purple */
+  --neutral: #9096a0;         /* gray */
 
   --cat-folder: #c9cdd3;
   --cat-image: #e0a04a;
@@ -53,18 +57,20 @@
   --border: #d7dbe0;
   --border-strong: #c3c8cf;
   --text-1: #1b1f24;
-  --text-2: #4c535d;
-  --text-3: #7a818b;
+  --text-2: #444b54;
+  --text-3: #5a5f67;
   --accent: #2f6fe0;
   --accent-soft: rgb(47 111 224 / 0.14);
-  --success: #23863a;
-  --warning: #a86d00;
-  --danger: #cf2e24;
-  --network: #0f8a99;
-  --analysis: #7a4ad0;
-  --neutral: #6c737e;
+  --accent-text: #265bb9;
+  --field: #83868b;
+  --success: #1d6d2f;
+  --warning: #845500;
+  --danger: #b42820;
+  --network: #0c6974;
+  --analysis: #7044c0;
+  --neutral: #595f68;
   --cat-folder: #5b6470;
-  --cat-image: #b9741c;
+  --cat-image: #ad6c1a;
   --cat-video: #b83e62;
   --cat-audio: #1f8a70;
   --cat-document: #3d6fc2;
@@ -91,6 +97,10 @@
   --color-fg-3: var(--text-3);
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-text: var(--accent-text);
+  --color-danger-fill: var(--danger-fill);
+  --color-field: var(--field);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
@@ -149,4 +159,30 @@ input, textarea { user-select: text; }
 }
 .dockview-theme-nexus .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Someone who turned animations off in Windows gets none here. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Windows contrast themes replace every colour, and with it all that only a background says. */
+@media (forced-colors: active) {
+  [aria-selected="true"], [aria-checked="true"]:not(input), [aria-pressed="true"], [aria-current], [data-highlighted], .dv-active-tab {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+  :is([aria-selected="true"], [aria-checked="true"]:not(input), [aria-pressed="true"], [aria-current], [data-highlighted], .dv-active-tab) * {
+    color: HighlightText !important;
+  }
+  [role="switch"], [role="progressbar"], .usage-bar { border: 1px solid ButtonText; }
+  [role="progressbar"] > *, .usage-bar > * { forced-color-adjust: none; background: Highlight !important; }
+  [role="switch"] > * { forced-color-adjust: none; background: ButtonText !important; }
+  .bg-accent-fill, .bg-danger-fill { border: 1px solid ButtonText; }
 }

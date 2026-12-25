@@ -20,7 +20,8 @@
         "backgroundColor": "#0f1114",
         "dragDropEnabled": false,
         "label": "main",
-        "decorations": false
+        "decorations": false,
+        "zoomHotkeysEnabled": true
       }
     ],
     "security": {

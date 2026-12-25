@@ -253,12 +253,12 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
       <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
       {pane.filter && (
-        <button type="button" className="text-accent hover:underline" onClick={() => openSearch(providerId, path, pane.filter)}>
+        <button type="button" className="text-accent-text hover:underline" onClick={() => openSearch(providerId, path, pane.filter)}>
           Search the folders inside for "{pane.filter}"
         </button>
       )}
       {!pane.filter && hiddenCount > 0 && (
-        <button type="button" className="text-accent hover:underline" onClick={() => ws.setShowHidden(true)}>
+        <button type="button" className="text-accent-text hover:underline" onClick={() => ws.setShowHidden(true)}>
           Show {hiddenCount} hidden item{hiddenCount === 1 ? "" : "s"}
         </button>
       )}
@@ -301,7 +301,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
           <PathBar path={path} onNavigate={goTyped} focusSignal={pathFocus} />
         </div>
         {filterOpen ? (
-          <div className="flex h-6 w-44 items-center rounded-[3px] border border-line bg-bg-0 px-1.5 focus-within:border-accent">
+          <div className="flex h-6 w-44 items-center rounded-[3px] border border-field bg-bg-0 px-1.5 focus-within:border-accent">
             <Search size={12} className="shrink-0 text-fg-3" aria-hidden />
             <input
               autoFocus
@@ -440,7 +440,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
                 tabIndex={0}
                 role="group"
                 aria-label="Empty folder"
-                className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3 outline-none"
+                className="flex flex-1 flex-col items-center justify-center gap-1 text-fg-3"
                 onKeyDown={(e) => {
                   if (e.target === e.currentTarget) paneKeys(e);
                 }}
@@ -451,6 +451,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
               <FileList
                 providerId={providerId}
                 view={pane.view ?? "details"}
+                label={`Files in ${baseName(path)}`}
                 entries={visible}
                 up={parent ? { name: baseName(parent), target: parentOf(path), go: up } : null}
                 emptyNote={<div className="flex flex-col items-center gap-1 pt-12 text-fg-3">{emptyNote}</div>}
@@ -479,10 +480,11 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
         </div>
       </BrowserMenu>
 
-      <div className="flex h-6 shrink-0 items-center gap-3 border-t border-line bg-bg-2 px-2.5 text-[11px] text-fg-3" aria-live="polite">
+      <div className="flex h-6 shrink-0 items-center gap-3 border-t border-line bg-bg-2 px-2.5 text-[11px] text-fg-3">
         {listing.data && (
           <>
-            <span>
+            <span aria-live="polite">
+              <span className="sr-only">{baseName(path)}: </span>
               {visible.length.toLocaleString()} item{visible.length === 1 ? "" : "s"}
               {pane.filter && ` of ${listing.data.entries.length.toLocaleString()}`}
             </span>
@@ -547,11 +549,11 @@ function ListingError({
         {showDetail && <pre className="mt-1 whitespace-pre-wrap break-all rounded-[3px] bg-bg-0 p-2 font-mono text-[11px] text-fg-3">{error.detail}</pre>}
         <div className="mt-3 flex gap-2">
           {onConnect ? (
-            <button type="button" className="rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110" onClick={onConnect}>
+            <button type="button" className="rounded-[3px] bg-accent-fill px-3 py-1 text-[12px] font-medium text-white hover:brightness-90" onClick={onConnect}>
               Connect
             </button>
           ) : (
-            <button type="button" className="rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110" onClick={onRetry}>
+            <button type="button" className="rounded-[3px] bg-accent-fill px-3 py-1 text-[12px] font-medium text-white hover:brightness-90" onClick={onRetry}>
               Try again
             </button>
           )}

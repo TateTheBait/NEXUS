@@ -2,7 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-const btn = "flex h-full w-11 items-center justify-center text-fg-2 transition-colors hover:bg-bg-3 hover:text-fg-1 focus-visible:outline-none focus-visible:bg-bg-3";
+const btn = "flex h-full w-11 items-center justify-center text-fg-2 transition-colors hover:bg-bg-3 hover:text-fg-1 focus-visible:bg-bg-3";
 
 /** Minimize / maximize / close, drawn as part of the app's own title bar. */
 export function WindowControls() {

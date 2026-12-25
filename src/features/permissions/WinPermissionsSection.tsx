@@ -44,7 +44,7 @@ export function WinPermissionsSection({ providerId, entry }: { providerId: strin
           Hidden
         </label>
       </div>
-      <button type="button" className="mt-2 text-[11.5px] text-accent hover:underline" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="mt-2 text-[11.5px] text-accent-text hover:underline" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? "Hide who has access" : "Show who has access"}
       </button>
       {open && (

@@ -50,7 +50,7 @@ export function PathBar({ path, onNavigate, focusSignal }: Props) {
   return (
     <nav
       aria-label="Breadcrumb"
-      className="flex h-6 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-[3px] border border-line bg-bg-0 px-1 hover:border-line-strong"
+      className="flex h-6 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-[3px] border border-field bg-bg-0 px-1 hover:border-line-strong"
       onClick={(e) => {
         if (e.target === e.currentTarget) setEditing(true);
       }}

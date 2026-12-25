@@ -108,7 +108,7 @@ export function ChecksumSection({ providerId, entry }: { providerId: string; ent
       </div>
       {token ? (
         <div className="flex items-center gap-2">
-          <Loader2 size={13} className="shrink-0 animate-spin text-accent" aria-hidden />
+          <Loader2 size={13} className="shrink-0 animate-spin text-accent-text" aria-hidden />
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-bg-3" role="progressbar" aria-label="Checksum progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full bg-accent transition-[width]" style={{ width: `${pct}%` }} />
           </div>
@@ -154,7 +154,7 @@ export function ChecksumSection({ providerId, entry }: { providerId: string; ent
           </label>
           <input
             id="checksum-expected"
-            className="mt-0.5 w-full rounded-[3px] border border-line bg-bg-0 px-2 py-1 font-mono text-[11px] text-fg-1 outline-none placeholder:text-fg-3 focus:border-accent"
+            className="mt-0.5 w-full rounded-[3px] border border-field bg-bg-0 px-2 py-1 font-mono text-[11px] text-fg-1 outline-none placeholder:text-fg-3 focus:border-accent"
             placeholder="Paste a hash or a line like “hash  file.zip”"
             value={expected}
             onChange={(e) => setExpected(e.target.value)}

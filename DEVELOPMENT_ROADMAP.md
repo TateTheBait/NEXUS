@@ -121,7 +121,8 @@ before a public launch because this scope covers the whole Drive.
 - [ ] A license for the public repository (owner's choice)
 - [ ] Code signing certificate, so SmartScreen stops warning (owner's purchase)
 - [ ] Install, update and uninstall on a clean PC; automatic updates
-- [ ] Accessibility pass: screen reader, high contrast, keyboard only
+- [x] Accessibility pass: screen reader, high contrast, keyboard only (built and tested; listening to it with Narrator and
+  seeing it in a Windows contrast theme is still to do by hand, see FEATURE_STATUS.md)
 - [ ] README screenshots
 
 ## Changed from the original order

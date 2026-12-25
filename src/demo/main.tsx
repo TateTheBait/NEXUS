@@ -26,7 +26,7 @@ function DemoBar() {
     <div role="note" className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line bg-accent-soft px-3 py-1 text-[12px] text-fg-1">
       <strong className="font-semibold">Browser demo</strong>
       <span className="text-fg-2">Sample files and servers, simulated in this page. It can't see your files or reach real servers, and it resets when you reload.</span>
-      <a className="ml-auto text-accent underline-offset-2 hover:underline" href={REPO} target="_blank" rel="noreferrer">
+      <a className="ml-auto text-fg-1 underline underline-offset-2" href={REPO} target="_blank" rel="noreferrer">
         NEXUS on GitHub
       </a>
     </div>

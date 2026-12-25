@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, FolderUp } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { EntryIcon } from "../../components/icons";
 import { formatBytes, formatDate } from "../../lib/format";
 import { typeLabel, type SortKey, type SortSpec } from "../../lib/sort";
@@ -15,6 +15,8 @@ interface Props {
   providerId: string;
   /** Details list or grid of tiles. */
   view: PaneView;
+  /** What a screen reader calls the list. */
+  label: string;
   entries: Entry[];
   /** The ".." row above everything else, unless this is the top. `target` is null where nothing can be dropped on it. */
   up: { name: string; target: string | null; go: () => void } | null;
@@ -55,10 +57,13 @@ export function columnsForWidth(width: number): Col[] {
   return ALL_COLS.filter((c) => keep.includes(c.key));
 }
 
+/** The item the keyboard is on: a bar, and a frame while the list has the keyboard. */
+const CURSOR = "shadow-[inset_2px_0_0_var(--accent)] group-focus/list:outline group-focus/list:outline-1 group-focus/list:-outline-offset-1 group-focus/list:outline-accent";
+
 /** Tile size per density (width; height adds two lines of name). */
 const TILE = { 22: 96, 26: 112, 30: 136 } as Record<number, number>;
 
-export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, rowHeight, onSort, onSelect, onOpen, onPreview, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
+export function FileList({ providerId, view, label, entries, up, emptyNote, sel, sort, rowHeight, onSort, onSelect, onOpen, onPreview, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
   const grid = view === "grid";
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -106,6 +111,25 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
   const clip = useUi((s) => s.clipboard);
   const cutPaths = useMemo(() => (clip?.mode === "cut" ? new Set(clip.paths) : null), [clip]);
   const cursorIndex = sel.cursor ? paths.indexOf(sel.cursor) : -1;
+  // The list keeps the keyboard; this tells screen readers which item it is on.
+  const listId = useId();
+  const itemId = (idx: number) => `${listId}-${idx}`;
+  const cursorLine = Math.floor(cursorIndex / perRow);
+  const cursorShown = cursorIndex >= 0 && virt.getVirtualItems().some((v) => v.index === cursorLine);
+
+  /** The Menu key and Shift+F10 mean the item the keyboard is on, not the list behind it. */
+  const menuFromKeyboard = (e: MouseEvent) => {
+    if (cursorIndex < 0) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    virt.scrollToIndex(cursorLine, { align: "auto" });
+    requestAnimationFrame(() => {
+      const at = document.getElementById(itemId(cursorIndex));
+      const r = at?.getBoundingClientRect();
+      if (at && r) at.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + Math.min(40, r.width / 2), clientY: r.bottom - 4 }));
+    });
+    return true;
+  };
 
   const clickRow = (ev: MouseEvent, idx: number) => {
     onSelect(withoutUp(clickSelect(paths, sel, paths[idx]!, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey })));
@@ -197,6 +221,7 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
 
   /** Mouse, drag and drop behaviour shared by rows and tiles. */
   const itemHandlers = (entry: Entry, idx: number) => ({
+    id: itemId(idx),
     onMouseDown: (ev: MouseEvent) => {
       if (ev.button === 0) clickRow(ev, idx);
     },
@@ -244,6 +269,7 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
   const upFocus = off === 1 && cursorIndex === 0;
   /** ".." can be opened and dropped on, but it is never selected: nothing may delete or move the folder above. */
   const upHandlers = {
+    id: itemId(0),
     title: `Up to ${up?.name}`,
     "aria-label": `Up to ${up?.name}`,
     "aria-selected": false,
@@ -279,19 +305,20 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
-        role="row"
+        role="group"
+        aria-label="Sort by"
         style={grid ? undefined : { gridTemplateColumns }}
         className={`${grid ? "flex items-center gap-0.5 px-2" : "grid"} h-6 shrink-0 border-b border-line bg-bg-1 text-[11px] text-fg-3`}
       >
-        {grid && <span className="mr-1">Sort by</span>}
+        {grid && <span className="mr-1" aria-hidden>Sort by</span>}
         {cols.map((h) => {
           const active = sort.key === h.key;
           return (
             <button
               key={h.key}
               type="button"
-              role="columnheader"
-              aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+              aria-pressed={active}
+              aria-label={active ? `${h.label}, ${sort.dir === "asc" ? "ascending" : "descending"}` : h.label}
               className={`flex items-center gap-1 px-2 hover:bg-bg-3 hover:text-fg-1 ${grid ? "h-5 rounded-[3px]" : "border-r border-line"} ${!grid && h.align === "right" ? "justify-end" : ""} ${active ? "text-fg-1" : ""} ${grid && active ? "bg-bg-3" : ""}`}
               onClick={() => onSort({ key: h.key, dir: active && sort.dir === "asc" ? "desc" : "asc" })}
             >
@@ -304,17 +331,19 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
       <div
         ref={scrollRef}
         role="grid"
-        aria-label="Files"
+        aria-label={label}
+        aria-activedescendant={cursorShown ? itemId(cursorIndex) : undefined}
         aria-multiselectable
         aria-rowcount={lineCount}
         tabIndex={0}
-        className="relative min-h-0 flex-1 overflow-auto outline-none"
+        className={`group/list relative min-h-0 flex-1 overflow-auto ${cursorIndex < 0 ? "" : "outline-none"}`}
         onKeyDown={handleKey}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
         }}
         onContextMenu={(e) => {
-          if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
+          if (e.target !== e.currentTarget || (e.button !== 2 && menuFromKeyboard(e))) return;
+          onSelect({ selection: [], anchor: null, cursor: null });
         }}
       >
         <div style={{ height: virt.getTotalSize(), position: "relative" }}>
@@ -363,7 +392,7 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
                         title={entry.name}
                         className={`m-0.5 flex flex-col items-center gap-1 rounded-[4px] px-1 pt-2 text-fg-1 ${st.isSel ? "bg-accent-soft" : "hover:bg-bg-3"} ${
                           st.isFocus ? "outline outline-1 -outline-offset-1 outline-accent" : ""
-                        } ${st.dim ? "opacity-55" : ""} ${st.isDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
+                        } ${st.dim ? "opacity-80" : ""} ${st.isDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
                         style={{ width: tileW - 4, height: tileH - 4 }}
                         {...itemHandlers(entry, idx)}
                       >
@@ -382,7 +411,7 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
                   key={UP}
                   role="row"
                   aria-rowindex={1}
-                  className={`absolute left-0 right-0 flex items-center gap-2 bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))] px-2 text-fg-1 hover:bg-bg-3 ${upFocus ? "shadow-[inset_2px_0_0_var(--accent)]" : ""} ${
+                  className={`absolute left-0 right-0 flex items-center gap-2 bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))] px-2 text-fg-1 hover:bg-bg-3 ${upFocus ? CURSOR : ""} ${
                     dropTarget === UP ? "outline outline-2 -outline-offset-2 outline-accent" : ""
                   }`}
                   style={{ height: vi.size, transform: `translateY(${vi.start}px)` }}
@@ -401,7 +430,7 @@ export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, 
                 aria-selected={st.isSel}
                 className={`absolute left-0 right-0 grid items-center text-fg-1 ${
                   st.isSel ? "bg-accent-soft" : vi.index % 2 ? "bg-bg-1" : "bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))]"
-                } ${st.isSel ? "" : "hover:bg-bg-3"} ${st.isFocus ? "shadow-[inset_2px_0_0_var(--accent)]" : ""} ${st.dim ? "opacity-55" : ""} ${
+                } ${st.isSel ? "" : "hover:bg-bg-3"} ${st.isFocus ? CURSOR : ""} ${st.dim ? "opacity-80" : ""} ${
                   st.isDrop ? "outline outline-2 -outline-offset-2 outline-accent" : ""
                 }`}
                 style={{ height: vi.size, transform: `translateY(${vi.start}px)`, gridTemplateColumns }}

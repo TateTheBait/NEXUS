@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { TransferHistory } from "./TransferHistory";
 import { EditSessions } from "../edit/EditSessions";
 import { useEdits } from "../../stores/edits";
-import { IconButton } from "../../components/ui";
+import { Choices, IconButton } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { api } from "../../lib/ipc";
 import { queryClient } from "../../lib/queryClient";
@@ -222,11 +222,11 @@ export function TransfersPanel(_: IDockviewPanelProps) {
   );
   return (
     <div className="flex h-full flex-col bg-bg-1 text-[12px]">
-      <div role="tablist" className="flex h-7 shrink-0 items-center gap-3 border-b border-line bg-bg-2 px-3 text-[11px] text-fg-3">
+      <Choices role="tablist" aria-label="Transfers" className="flex h-7 shrink-0 items-center gap-3 border-b border-line bg-bg-2 px-3 text-[11px] text-fg-3">
         {tabBtn("now", "This session")}
         {tabBtn("history", "History")}
         {tabBtn("editing", editing ? `Editing (${editing})` : "Editing")}
-      </div>
+      </Choices>
       {tab === "editing" ? (
         <EditSessions />
       ) : tab === "history" ? (

@@ -133,7 +133,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
           run();
         }}
       >
-        <div className="flex min-w-48 flex-1 items-center gap-1.5 rounded-[3px] border border-line bg-bg-0 px-2 focus-within:border-accent">
+        <div className="flex min-w-48 flex-1 items-center gap-1.5 rounded-[3px] border border-field bg-bg-0 px-2 focus-within:border-accent">
           <Search size={13} className="shrink-0 text-fg-3" aria-hidden />
           <input
             ref={inputRef}
@@ -144,7 +144,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <div className="flex min-w-48 flex-1 items-center gap-1.5 rounded-[3px] border border-line bg-bg-0 px-2 focus-within:border-accent">
+        <div className="flex min-w-48 flex-1 items-center gap-1.5 rounded-[3px] border border-field bg-bg-0 px-2 focus-within:border-accent">
           <FileSearch size={13} className="shrink-0 text-fg-3" aria-hidden />
           <input
             aria-label="Text to find inside files"
@@ -158,7 +158,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
           aria-label="What to find"
           disabled={!!content.trim()}
           title={content.trim() ? "Text search looks in files only" : undefined}
-          className="rounded-[3px] border border-line bg-bg-0 px-1.5 py-1 text-fg-1 disabled:opacity-50"
+          className="rounded-[3px] border border-field bg-bg-0 px-1.5 py-1 text-fg-1 disabled:opacity-50"
           value={content.trim() ? "files" : kind}
           onChange={(e) => setKind(e.target.value as SearchKind)}
         >
@@ -175,7 +175,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
             <Square size={11} /> Stop
           </button>
         ) : (
-          <button type="submit" disabled={!ready} className="rounded-[3px] bg-accent px-3 py-1 font-medium text-white hover:brightness-110 disabled:opacity-50">
+          <button type="submit" disabled={!ready} className="rounded-[3px] bg-accent-fill px-3 py-1 font-medium text-white hover:brightness-90 disabled:opacity-50">
             Search
           </button>
         )}
@@ -192,7 +192,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
       </form>
 
       <div className="flex items-center gap-2 border-b border-line px-3 py-1 text-[11.5px] text-fg-3" aria-live="polite">
-        {running && <Loader2 size={12} className="shrink-0 animate-spin text-accent" aria-hidden />}
+        {running && <Loader2 size={12} className="shrink-0 animate-spin text-accent-text" aria-hidden />}
         <span className="min-w-0 truncate">
           {!state && !error && !running && (
             <>
@@ -236,7 +236,7 @@ export function SearchPanel(props: IDockviewPanelProps<SearchParams>) {
                     role="listitem"
                     tabIndex={0}
                     aria-label={h.name}
-                    className="group absolute left-0 right-0 flex items-center gap-2.5 px-3 outline-none hover:bg-bg-3 focus-visible:bg-bg-3"
+                    className="group absolute left-0 right-0 flex items-center gap-2.5 px-3 hover:bg-bg-3 focus-visible:bg-bg-3"
                     style={{ height: vi.size, transform: `translateY(${vi.start}px)` }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") openHit(providerId, h);

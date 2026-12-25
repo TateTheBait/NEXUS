@@ -3,14 +3,17 @@ import { useEffect, useState } from "react";
 export type ThemeChoice = "dark" | "light" | "system";
 export type Density = "compact" | "default" | "comfortable";
 
-/** Accent colours. Each has a shade for the dark and the light theme, both dark enough for white button text. */
+/**
+ * Accent colours: a shade for the dark and the light theme, and one that is readable as text there.
+ * Buttons with white text use the light theme's shade in both. contrast.test.ts checks them all.
+ */
 export const ACCENTS = {
-  blue: { name: "Blue", dark: "#4c8dff", light: "#2f6fe0" },
-  teal: { name: "Teal", dark: "#1f9e90", light: "#0d7f72" },
-  green: { name: "Green", dark: "#3a9f58", light: "#257a3e" },
-  violet: { name: "Violet", dark: "#8b6cf6", light: "#6447d2" },
-  orange: { name: "Orange", dark: "#e0702a", light: "#b65314" },
-  pink: { name: "Pink", dark: "#e05596", light: "#b8336f" },
+  blue: { name: "Blue", dark: "#4c8dff", light: "#2f6fe0", darkText: "#5794ff", lightText: "#265bb9" },
+  teal: { name: "Teal", dark: "#1f9e90", light: "#0d7f72", darkText: "#31a698", lightText: "#0b6b60" },
+  green: { name: "Green", dark: "#3a9f58", light: "#257a3e", darkText: "#4ba867", lightText: "#216c38" },
+  violet: { name: "Violet", dark: "#8b6cf6", light: "#6447d2", darkText: "#9d83f7", lightText: "#6246ce" },
+  orange: { name: "Orange", dark: "#e0702a", light: "#b65314", darkText: "#e27a39", lightText: "#9b4711" },
+  pink: { name: "Pink", dark: "#e05596", light: "#b8336f", darkText: "#e56da5", lightText: "#aa2f66" },
 } as const;
 export type AccentId = keyof typeof ACCENTS;
 export const ACCENT_IDS = Object.keys(ACCENTS) as AccentId[];
@@ -54,6 +57,8 @@ export function useApplyAppearance(choice: ThemeChoice, accent: AccentId, densit
     const a = ACCENTS[isAccent(accent) ? accent : "blue"];
     const color = theme === "dark" ? a.dark : a.light;
     root.style.setProperty("--accent", color);
+    root.style.setProperty("--accent-fill", a.light);
+    root.style.setProperty("--accent-text", theme === "dark" ? a.darkText : a.lightText);
     root.style.setProperty("--accent-soft", `rgb(${hexToRgb(color)} / ${theme === "dark" ? 0.16 : 0.14})`);
     root.classList.remove("density-compact", "density-comfortable");
     if (density !== "default") root.classList.add(`density-${density}`);

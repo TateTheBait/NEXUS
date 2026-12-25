@@ -128,7 +128,7 @@ export function ConnectionsSection() {
         {isError && <li className="px-3 py-1 text-danger">Couldn't load connections.</li>}
         {!isPending && data.length === 0 && (
           <li className="px-3 py-1 text-[11.5px] leading-snug text-fg-3">
-            <button type="button" className="text-accent hover:underline" onClick={() => openConnectionEditor()}>
+            <button type="button" className="text-accent-text hover:underline" onClick={() => openConnectionEditor()}>
               Add a server or network share
             </button>{" "}
             (SFTP, SMB, WebDAV, FTP or S3) to browse it like a drive.

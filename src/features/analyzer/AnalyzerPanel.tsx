@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { Choices } from "../../components/ui";
 import type { IDockviewPanelProps } from "dockview-react";
 import { AlertTriangle, ChevronRight, Copy, Link2, Loader2, PieChart, RotateCcw, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -165,7 +166,7 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-fg-3">
           <PieChart size={26} strokeWidth={1.4} aria-hidden />
           <p>See what is using space in this folder.</p>
-          <button type="button" className="rounded-[3px] bg-accent px-3 py-1 font-medium text-white hover:brightness-110" onClick={start}>
+          <button type="button" className="rounded-[3px] bg-accent-fill px-3 py-1 font-medium text-white hover:brightness-90" onClick={start}>
             Scan {baseName(path) || path}
           </button>
         </div>
@@ -176,7 +177,7 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
 
       {done && (
         <>
-          <nav role="tablist" aria-label="Analysis views" className="flex gap-0.5 border-b border-line px-2">
+          <Choices role="tablist" aria-label="Analysis views" className="flex gap-0.5 border-b border-line px-2">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -188,7 +189,7 @@ export function AnalyzerPanel(props: IDockviewPanelProps<AnalyzerParams>) {
                 {t.label}
               </button>
             ))}
-          </nav>
+          </Choices>
           <div className="min-h-0 flex-1">
             <ItemCtxContext.Provider value={ctx}>
               {tab === "map" && <MapView scanId={scanId} rev={rev} />}
@@ -285,7 +286,7 @@ function ItemRow({ it, className, children }: { it: AnalyzerItem; className: str
   const c = useItemCtx();
   return (
     <BrowserMenu items={() => (c ? itemMenu(c, it) : [])}>
-      <li tabIndex={0} className={`group outline-none focus-visible:bg-bg-3 ${className}`} onKeyDown={itemKeys(c, it)} aria-label={it.name}>
+      <li tabIndex={0} className={`group focus-visible:bg-bg-3 ${className}`} onKeyDown={itemKeys(c, it)} aria-label={it.name}>
         {children}
         <ItemButtons it={it} />
       </li>
@@ -411,7 +412,7 @@ function LargestView({ scanId, rev, category, setCategory }: { scanId: number; r
         <label htmlFor="largest-cat" className="text-fg-2">
           Type
         </label>
-        <select id="largest-cat" className="rounded-[3px] border border-line bg-bg-0 px-1.5 py-0.5 text-fg-1" value={category} onChange={(e) => setCategory(e.target.value as FileCategory | "")}>
+        <select id="largest-cat" className="rounded-[3px] border border-field bg-bg-0 px-1.5 py-0.5 text-fg-1" value={category} onChange={(e) => setCategory(e.target.value as FileCategory | "")}>
           <option value="">All files</option>
           {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
@@ -523,7 +524,7 @@ function DuplicatesView({ scanId, rev }: { scanId: number; rev: number }) {
         <label htmlFor="dup-min" className="text-fg-2">
           Files of at least
         </label>
-        <select id="dup-min" className="rounded-[3px] border border-line bg-bg-0 px-1.5 py-0.5 text-fg-1" value={minSize} disabled={r?.status === "running"} onChange={(e) => setMinSize(Number(e.target.value))}>
+        <select id="dup-min" className="rounded-[3px] border border-field bg-bg-0 px-1.5 py-0.5 text-fg-1" value={minSize} disabled={r?.status === "running"} onChange={(e) => setMinSize(Number(e.target.value))}>
           {MIN_SIZES.map((m) => (
             <option key={m.v} value={m.v}>
               {m.label}
@@ -535,7 +536,7 @@ function DuplicatesView({ scanId, rev }: { scanId: number; rev: number }) {
             <Square size={11} /> Stop
           </button>
         ) : (
-          <button type="button" className="rounded-[3px] bg-accent px-2.5 py-0.5 font-medium text-white hover:brightness-110" onClick={run}>
+          <button type="button" className="rounded-[3px] bg-accent-fill px-2.5 py-0.5 font-medium text-white hover:brightness-90" onClick={run}>
             {r && r.status !== "not_started" ? "Search again" : "Find duplicates"}
           </button>
         )}

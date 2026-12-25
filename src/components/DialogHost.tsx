@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useUi, type DialogSpec } from "../stores/ui";
 
 export const btn = {
-  primary: "rounded-[3px] bg-accent px-3 py-1 text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-40",
-  danger: "rounded-[3px] bg-danger px-3 py-1 text-[12px] font-medium text-white hover:brightness-110",
+  primary: "rounded-[3px] bg-accent-fill px-3 py-1 text-[12px] font-medium text-white hover:brightness-90 disabled:opacity-40",
+  danger: "rounded-[3px] bg-danger-fill px-3 py-1 text-[12px] font-medium text-white hover:brightness-90",
   secondary: "rounded-[3px] border border-line-strong px-3 py-1 text-[12px] text-fg-1 hover:bg-bg-3",
 };
 
@@ -79,7 +79,7 @@ function PromptBody({ d, close }: { d: Extract<DialogSpec, { kind: "prompt" }>; 
         spellCheck={false}
         aria-invalid={!!(touched && error)}
         aria-describedby="nexus-prompt-error"
-        className={`h-7 w-full rounded-[3px] border bg-bg-0 px-2 text-fg-1 outline-none focus:border-accent ${touched && error ? "border-danger" : "border-line-strong"}`}
+        className={`h-7 w-full rounded-[3px] border bg-bg-0 px-2 text-fg-1 outline-none focus:border-accent ${touched && error ? "border-danger" : "border-field"}`}
         value={value}
         onChange={(e) => {
           setValue(e.target.value);

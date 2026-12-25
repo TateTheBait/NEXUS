@@ -1,4 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Choices } from "../../components/ui";
 import type { IDockviewPanelProps } from "dockview-react";
 import { AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, FolderOpen, Loader2, RefreshCw, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,8 +16,8 @@ const n = (x: number) => x.toLocaleString();
 /** Colour per difference; the label always says it in words too. */
 const TONE: Record<Diff, string> = {
   same: "text-fg-3",
-  left_only: "text-accent",
-  right_only: "text-accent",
+  left_only: "text-accent-text",
+  right_only: "text-accent-text",
   left_newer: "text-warning",
   right_newer: "text-warning",
   different: "text-warning",
@@ -147,25 +148,27 @@ export function ComparePanel(props: IDockviewPanelProps<CompareParams>) {
             <Square size={11} /> Stop
           </button>
         ) : (
-          <button type="button" className="flex items-center gap-1 rounded-[3px] bg-accent px-3 py-1 font-medium text-white hover:brightness-110" onClick={run}>
+          <button type="button" className="flex items-center gap-1 rounded-[3px] bg-accent-fill px-3 py-1 font-medium text-white hover:brightness-90" onClick={run}>
             <RefreshCw size={12} /> Compare again
           </button>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-1" role="tablist" aria-label="Show">
+      <div className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-1">
+        <Choices role="radiogroup" aria-label="Show" className="contents">
         {FILTERS.map((f) => (
           <button
             key={f.id}
             type="button"
-            role="tab"
-            aria-selected={filter === f.id}
+            role="radio"
+            aria-checked={filter === f.id}
             className={`rounded-[3px] px-2 py-0.5 ${filter === f.id ? "bg-accent-soft text-fg-1" : "text-fg-2 hover:bg-bg-3"}`}
             onClick={() => setFilter(f.id)}
           >
             {f.label} <span className="tabular-nums text-fg-3">{n(counts[f.id])}</span>
           </button>
         ))}
+        </Choices>
         <div className="ml-auto flex items-center gap-1">
           <span className="text-fg-3">{picked.length ? `${n(picked.length)} selected` : "Select rows to copy"}</span>
           <button type="button" disabled={!picked.length || running} className="flex items-center gap-1 rounded-[3px] border border-line-strong px-2 py-0.5 text-fg-1 hover:bg-bg-3 disabled:opacity-40" onClick={() => copy("to_left")}>
@@ -178,7 +181,7 @@ export function ComparePanel(props: IDockviewPanelProps<CompareParams>) {
       </div>
 
       <div className="flex items-center gap-2 border-b border-line px-3 py-1 text-[11.5px] text-fg-3" aria-live="polite">
-        {running && <Loader2 size={12} className="shrink-0 animate-spin text-accent" aria-hidden />}
+        {running && <Loader2 size={12} className="shrink-0 animate-spin text-accent-text" aria-hidden />}
         <span className="min-w-0 truncate">
           {state ? (
             <>

@@ -109,7 +109,7 @@ export function PermissionsSection({ providerId, entry }: { providerId: string; 
           <div className="mt-1.5 flex items-center gap-2">
             <input
               aria-label="Permissions in octal"
-              className="w-16 rounded-[3px] border border-line bg-bg-0 px-1.5 py-0.5 font-mono text-fg-1 focus:border-accent focus:outline-none"
+              className="w-16 rounded-[3px] border border-field bg-bg-0 px-1.5 py-0.5 font-mono text-fg-1 focus:border-accent focus:outline-none"
               value={text}
               disabled={busy}
               onChange={(e) => {
@@ -118,7 +118,7 @@ export function PermissionsSection({ providerId, entry }: { providerId: string; 
                 if (m != null) setMode(m);
               }}
             />
-            <button type="button" disabled={!changed || busy || parseOctal(text) == null} className="rounded-[3px] bg-accent px-2.5 py-0.5 font-medium text-white hover:brightness-110 disabled:opacity-40" onClick={apply}>
+            <button type="button" disabled={!changed || busy || parseOctal(text) == null} className="rounded-[3px] bg-accent-fill px-2.5 py-0.5 font-medium text-white hover:brightness-90 disabled:opacity-40" onClick={apply}>
               Apply
             </button>
             {changed && (
