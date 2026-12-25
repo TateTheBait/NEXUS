@@ -162,7 +162,7 @@ pub trait StorageProvider: Send + Sync {
 
 /// Servers with their own `/`-separated paths, as opposed to Windows paths.
 pub fn is_server(id: &str) -> bool {
-    ["sftp:", "webdav:", "ftp:"].iter().any(|p| id.starts_with(p))
+    ["sftp:", "webdav:", "ftp:", "s3:"].iter().any(|p| id.starts_with(p))
 }
 
 /// Providers are added and removed at runtime (a connection registers

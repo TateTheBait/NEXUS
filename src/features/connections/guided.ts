@@ -85,7 +85,13 @@ export function planFor(goal: Goal): GoalPlan {
         intro: ["NEXUS can't sign in to Dropbox directly yet.", "If you use the Dropbox desktop app, your Dropbox folder is on this PC already and NEXUS can browse it like any other folder."],
       };
     case "s3":
-      return { protocol: null, intro: ["S3-compatible storage isn't supported yet. It is planned, and will show buckets and object keys as they really are rather than pretending they are folders on a disk."] };
+      return {
+        protocol: "s3",
+        intro: [
+          "You need three things from your provider's website: the endpoint address, an access key ID and a secret access key.",
+          "S3 storage has buckets with objects in them, not folders. NEXUS shows the parts of an object's name between slashes as folders. Providers may charge for storage, downloads and requests.",
+        ],
+      };
     case "other":
       return {
         protocol: null,
@@ -125,11 +131,24 @@ export function hostProblem(host: string, protocol: Protocol): string | null {
     if (/^[^/]*(:\/\/)?[^/]*@/.test(h)) return "Leave the user name out of the address; it is asked for in the next step.";
     return /[?#]/.test(h) ? "This is the address of a web page. Use the WebDAV address, without a ? or #." : null;
   }
+  if (protocol === "s3") {
+    const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(h)?.[1]?.toLowerCase();
+    if (scheme && !["http", "https"].includes(scheme)) return "An endpoint address starts with https://.";
+    if (h.includes("@")) return "Leave the key out of the address; it is asked for in the next step.";
+    return /[?#]/.test(h) ? "This is the address of a web page. Use the endpoint address, without a ? or #." : null;
+  }
   if (h.includes("://")) return protocol === "smb" ? "Enter just the server name, without smb:// or a folder." : `Enter just the address, without ${protocol === "sftp" ? "sftp" : "ftp"}:// — for example files.example.com.`;
   if (protocol === "smb" && /[\\/]/.test(h)) return "Enter just the server name here; the shared folder goes in the next box.";
   if (protocol !== "smb" && h.includes("/")) return "Enter just the address; the folder to open is asked for later.";
   if (protocol !== "smb" && h.includes("@")) return "Enter the user name separately; here, only the part after @.";
   return null;
+}
+
+/** Why this can't be an access key ID, or null. The secret key is easily pasted here by mistake. */
+export function keyIdProblem(id: string): string | null {
+  const k = id.trim();
+  if (!k) return "Enter the access key ID.";
+  return /[\s/,]/.test(k) ? "This doesn't look like an access key ID. The secret key goes in the other box." : null;
 }
 
 export function portProblem(port: string, protocol: Protocol = "sftp"): string | null {
@@ -145,10 +164,11 @@ export function stepProblem(step: Step, f: GuidedFields, goal: Goal | null): str
       return planFor(goal).protocol ? null : "NEXUS can't connect to this directly yet (see above).";
     case "where":
       if (f.protocol === "smb") return hostProblem(f.host, "smb") ?? (f.startPath.trim() ? null : "Enter the name of the shared folder.");
-      if (f.protocol === "webdav") return hostProblem(f.host, "webdav");
+      if (f.protocol === "webdav" || f.protocol === "s3") return hostProblem(f.host, f.protocol);
       return hostProblem(f.host, f.protocol) ?? portProblem(f.port, f.protocol);
     case "signin":
       if (f.protocol === "smb") return f.auth === "windows" || f.username.trim() ? null : "Enter the user name of an account on the server.";
+      if (f.protocol === "s3") return keyIdProblem(f.username);
       if (!f.username.trim()) return "Enter your user name on the server.";
       if (f.auth === "private_key" && !f.keyPath.trim()) return "Enter where your private key file is.";
       return null;

@@ -166,8 +166,55 @@ export const FTP_HELP_SECTIONS: { title: string; body: string[] }[] = [
   },
 ];
 
+export const S3_FIELD_HELP = {
+  address: "The address of the storage service, called endpoint. For Amazon S3 it contains the region, for example https://s3.eu-central-1.amazonaws.com. Without http:// or https:// in front, NEXUS uses https://.",
+  bucket: "Needed if your key works only for one bucket. You can add a folder after a slash. Leave it empty to see all your buckets.",
+  username: "The shorter of the two parts of an access key. Backblaze calls it keyID.",
+  secret: "The longer part. It is never sent: NEXUS uses it to sign each request. It stays in memory unless you choose to save it in Windows Credential Manager.",
+  name: "Any name you like. It is shown in the sidebar. Leave empty to use the bucket's or the server's name.",
+} as const;
+
+export const S3_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "What you need",
+    body: [
+      "An endpoint address, an access key ID and a secret access key. Most providers show the secret key only once, when you create it.",
+      "Create a key just for NEXUS, limited to the buckets you want to use. You can then delete it later without affecting anything else.",
+    ],
+  },
+  {
+    title: "Amazon S3",
+    body: [
+      "The address is `https://s3.REGION.amazonaws.com`, with your bucket's region in it.",
+      "In the AWS console choose your user name at the upper right, then Security credentials, and create the key under Access keys.",
+    ],
+  },
+  {
+    title: "Cloudflare R2",
+    body: ["The address is `https://ACCOUNT_ID.r2.cloudflarestorage.com`. Buckets in a jurisdiction such as the EU have their own: `https://ACCOUNT_ID.eu.r2.cloudflarestorage.com`.", "When you create an R2 API token, Cloudflare shows an Access Key ID and a Secret Access Key. Use those, not the token itself."],
+  },
+  {
+    title: "Backblaze B2",
+    body: ["The address is `https://s3.REGION.backblazeb2.com`.", "On the Backblaze website open Application Keys and add a new one. `keyID` is the access key ID, `applicationKey` is the secret access key. The master key doesn't work with S3 programs."],
+  },
+  {
+    title: "Good to know",
+    body: [
+      "There is no Recycle Bin. S3 also can't rename: NEXUS has the server copy the objects and deletes the originals after checking, which takes a while for large folders.",
+      "Providers may charge for storage, downloads and requests. An open folder is read again every 30 seconds.",
+      "Buckets are created and deleted on the provider's website.",
+    ],
+  },
+];
+
+/** The endpoint of a known S3 service, or null. */
+export function parseS3Address(input: string): string | null {
+  const s = input.trim();
+  return /^(https?:\/\/)?([a-z0-9-]+\.)*(amazonaws\.com|r2\.cloudflarestorage\.com|backblazeb2\.com|wasabisys\.com|digitaloceanspaces\.com)(\/|$)/i.test(s) ? s : null;
+}
+
 /** Whether the profile sends the password and files readable for others. */
-export const sendsInTheClear = (c: { protocol: string; host: string }) => c.protocol === "ftp" || (c.protocol === "webdav" && isUnencrypted(c.host));
+export const sendsInTheClear = (c: { protocol: string; host: string }) => c.protocol === "ftp" || ((c.protocol === "webdav" || c.protocol === "s3") && isUnencrypted(c.host));
 
 /** A WebDAV address, or null if this looks like something else. */
 export function parseDavAddress(input: string): string | null {

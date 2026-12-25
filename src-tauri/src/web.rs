@@ -26,6 +26,11 @@ impl Failure {
     }
 }
 
+/// The server's certificate was not accepted.
+pub fn is_certificate(e: &io::Error) -> bool {
+    e.get_ref().and_then(|x| x.downcast_ref::<Failure>()).is_some_and(Failure::is_certificate)
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let has = |flag| self.cert & flag != 0;
@@ -157,7 +162,7 @@ impl Http {
     /// A request with a small body or none, and its answer's status and headers.
     pub fn call(self: &Arc<Self>, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> io::Result<Answer> {
         // Reading twice changes nothing, so a kept connection that had gone stale is no error.
-        let tries = if matches!(method, "GET" | "PROPFIND") { 2 } else { 1 };
+        let tries = if matches!(method, "GET" | "HEAD" | "PROPFIND") { 2 } else { 1 };
         let mut n = 1;
         loop {
             let call = self.open(method, target, headers)?;
@@ -173,7 +178,7 @@ impl Http {
     /// Start sending a file of exactly `size` bytes.
     pub fn upload(self: &Arc<Self>, target: &str, size: u64, headers: &[(&str, &str)]) -> io::Result<Upload> {
         let length = size.to_string();
-        let mut all = vec![("Content-Length", length.as_str()), ("Content-Type", "application/octet-stream")];
+        let mut all = vec![("Content-Length", length.as_str())];
         all.extend_from_slice(headers);
         let call = self.open("PUT", target, &all)?;
         call.send(&[])?;
@@ -220,6 +225,14 @@ impl Call {
         (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize / 2]))
     }
 
+    fn named(&self, name: &str) -> Option<String> {
+        let name = wide(name);
+        let mut buf = vec![0u16; 4096];
+        let mut len = buf.len() as u32 * 2;
+        let ok = unsafe { WinHttpQueryHeaders(self.req.0, WINHTTP_QUERY_CUSTOM, name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, null_mut()) };
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize / 2]))
+    }
+
     fn number(&self, which: u32) -> Option<u64> {
         self.header(which, &mut 0)?.trim().parse().ok()
     }
@@ -240,6 +253,16 @@ impl Answer {
 
     pub fn content_range(&self) -> Option<String> {
         self.call.header(WINHTTP_QUERY_CONTENT_RANGE, &mut 0)
+    }
+
+    /// Any header by its name.
+    pub fn named(&self, name: &str) -> Option<String> {
+        self.call.named(name)
+    }
+
+    /// The Content-Length header; for HEAD, the size of what was asked about.
+    pub fn length(&self) -> Option<u64> {
+        self.call.number(WINHTTP_QUERY_CONTENT_LENGTH)
     }
 
     /// The ways to sign in that the server offers, one line each.
@@ -296,6 +319,17 @@ impl Upload {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "The file became shorter while it was being sent"));
         }
         Ok(self.call.receive()?)
+    }
+
+    /// The whole answer, once everything was sent.
+    pub fn answer(self) -> io::Result<Answer> {
+        let status = self.call.receive()?;
+        Ok(Answer { left: self.call.number(WINHTTP_QUERY_CONTENT_LENGTH), status, call: self.call })
+    }
+
+    /// The answer of a server that stopped taking data, if it gave one.
+    pub fn refused(self) -> Option<Answer> {
+        self.answer().ok()
     }
 
     /// Why the server stopped taking data, if it said so.

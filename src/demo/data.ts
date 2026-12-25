@@ -196,6 +196,14 @@ export function buildSample() {
     h.dir("logs", 2, [h.text("error.log", "No errors.\n", 2)]),
   ].forEach((n) => host.attach(host.roots.get("/")!, n));
 
+  // ---- Sample bucket (S3) ----
+  const store = new Space("s3:6", new Map([["/", makeNode("/", true, at(400))]]), false);
+  const k = kit(store);
+  [
+    k.dir("sample-photos", 200, [k.dir("2026", 30, [k.photo("harbour.jpg", 31, 30), k.photo("lighthouse.jpg", 32, 28)])]),
+    k.dir("sample-site", 150, [k.text("index.html", html("A site served straight from a bucket."), 150), k.text("robots.txt", "User-agent: *\n", 150)]),
+  ].forEach((n) => store.attach(store.roots.get("/")!, n));
+
   const profile = (id: number, p: Partial<ConnectionProfile>): ConnectionProfile => ({ id, protocol: "sftp", name: "", host: "", port: 22, username: "demo", auth: "agent", keyPath: null, startPath: null, rememberSecret: false, lastConnectedAt: null, ...p });
   const connections: ConnectionProfile[] = [
     profile(1, { name: "Sample web server", host: "web.example", username: "deploy", startPath: "/var/www/site" }),
@@ -203,10 +211,11 @@ export function buildSample() {
     profile(3, { name: "Sample vault (two-factor)", host: "vault.example" }),
     profile(4, { protocol: "webdav", name: "Sample cloud", host: "https://cloud.example/dav/files/demo/", port: 443, auth: "password" }),
     profile(5, { protocol: "ftps", name: "Sample web host", host: "ftp.example", port: 21, auth: "password" }),
+    profile(6, { protocol: "s3", name: "Sample buckets", host: "https://storage.example/", port: 443, username: "SAMPLEKEY", auth: "password" }),
   ];
   const rules: AutomationRule[] = [
     { id: 1, name: "Photos out of Downloads", enabled: true, sourceProvider: "local", sourcePath: `${HOME}\\Downloads`, pattern: "*.jpg", matchCase: false, minAgeMinutes: 5, action: "move", destProvider: "local", destPath: `${HOME}\\Pictures\\From phone`, conflict: "keep_both", intervalMinutes: 0, lastRun: null, lastResult: null },
   ];
   const searches: SavedSearch[] = [{ id: 1, name: "Files that mention “invoice”", providerId: "local", path: HOME, query: "", content: "invoice", matchCase: false, kind: "all" }];
-  return { local, servers: new Map([[1, web], [2, nas], [3, vault], [4, cloud], [5, host]]), connections, rules, searches };
+  return { local, servers: new Map([[1, web], [2, nas], [3, vault], [4, cloud], [5, host], [6, store]]), connections, rules, searches };
 }

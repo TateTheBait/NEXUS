@@ -94,6 +94,19 @@ pub trait Vfs: Send + Sync {
     fn create_sized(&self, path: &str, _size: u64, _modified: Option<i64>) -> io::Result<Box<dyn VWrite>> {
         self.create(path)
     }
+    /// Create `tmp`, which will be renamed to `dst`. See `holds_uploads`.
+    fn create_for(&self, tmp: &str, _dst: &str, size: u64, modified: Option<i64>) -> io::Result<Box<dyn VWrite>> {
+        self.create_sized(tmp, size, modified)
+    }
+    /// The server holds an upload back until it is renamed to its place, and has checked its
+    /// contents against a checksum on arrival. It can't be read before that.
+    fn holds_uploads(&self) -> bool {
+        false
+    }
+    /// A name for the item itself, whichever connection it is reached through, if there is one.
+    fn identity(&self, _path: &str) -> Option<String> {
+        None
+    }
     /// Whether a partial file can be continued, so it is worth keeping after a failure.
     fn can_append(&self) -> bool {
         true

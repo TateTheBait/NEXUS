@@ -59,7 +59,9 @@ impl WatchManager {
         let windows = provider_id == "local" || provider_id.starts_with("smb:");
         let notifier = if windows { native::Notifier::open(&path) } else { None };
         let mode = if notifier.is_some() { WatchMode::Notify } else { WatchMode::Poll };
-        let (cb, st, every) = (self.on_change.clone(), stop.clone(), self.poll_every);
+        // S3 providers may charge per request.
+        let every = if provider_id.starts_with("s3:") { self.poll_every * 6 } else { self.poll_every };
+        let (cb, st) = (self.on_change.clone(), stop.clone());
         std::thread::Builder::new()
             .name(format!("nexus-watch-{id}"))
             .spawn(move || match notifier {

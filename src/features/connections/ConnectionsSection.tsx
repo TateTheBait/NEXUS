@@ -70,7 +70,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
               <Loader2 size={15} className="animate-spin text-network" aria-hidden />
             ) : c.protocol === "smb" ? (
               <HardDrive size={15} strokeWidth={1.75} className="text-network" aria-hidden />
-            ) : c.protocol === "webdav" ? (
+            ) : c.protocol === "webdav" || c.protocol === "s3" ? (
               <Cloud size={15} strokeWidth={1.75} className="text-network" aria-hidden />
             ) : (
               <Server size={15} strokeWidth={1.75} className="text-network" aria-hidden />
@@ -128,7 +128,7 @@ export function ConnectionsSection() {
             <button type="button" className="text-accent hover:underline" onClick={() => openConnectionEditor()}>
               Add a server or network share
             </button>{" "}
-            (SFTP or SMB) to browse it like a drive. FTP and cloud storage come later.
+            (SFTP, SMB, WebDAV, FTP or S3) to browse it like a drive.
           </li>
         )}
         {data.map((c) => (

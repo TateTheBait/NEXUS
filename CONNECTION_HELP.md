@@ -100,5 +100,16 @@ encryption (FTPS); an `ftp://` address pasted into Quick connect does too.
 - "The certificate is for a different address" is common at web hosts: use the host's own server name.
 - Signing in works but the folder can't be listed: a firewall is blocking the server's passive ports.
 
+## S3-compatible storage
+Needs an endpoint address, an access key ID and a secret access key. A bucket name is needed only for keys that
+can't list all buckets. The region is read from the address and corrected by the server's answer.
+
+- The secret key is never sent; it signs each request. Over `http://` files can still be read by others, and the
+  window says so.
+- "The access key may not list the buckets": enter the bucket's name.
+- "The clock is wrong": S3 refuses requests when this PC's time is off.
+- A crash during a large upload can leave parts behind that some providers charge for. A lifecycle rule for
+  incomplete multipart uploads, set on the provider's website, removes them.
+
 ## Not available yet
-Cloud and object storage. No help is shown for them until they exist.
+Cloud drives. No help is shown for them until they exist.

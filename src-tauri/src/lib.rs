@@ -24,6 +24,8 @@ pub mod smb;
 pub mod server;
 mod webdav;
 mod ftp;
+mod s3;
+mod web;
 pub mod drag;
 pub mod recycle_bin;
 pub mod rename;

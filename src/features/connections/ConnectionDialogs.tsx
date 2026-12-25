@@ -7,8 +7,8 @@ import { toastError } from "../../stores/ui";
 import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } from "../../types/nexus";
 import { useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
-import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, parseDavAddress, parseQuickAddress, sendsInTheClear, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
-import { GOALS, hostProblem, planFor, portProblem, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
+import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, parseDavAddress, parseQuickAddress, sendsInTheClear, parseS3Address, parseUncAddress, S3_FIELD_HELP, S3_HELP_SECTIONS, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
+import { GOALS, hostProblem, keyIdProblem, planFor, portProblem, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
 const input =
@@ -132,12 +132,18 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     localStorage.setItem("nexus.connectMode", m);
     // Coming back to Guided with fields filled in: skip the question already answered.
     if (m === "guided" && step === "goal" && f.host.trim()) {
-      setGoal(f.protocol === "smb" ? "nas" : f.protocol === "webdav" ? "webdav" : f.protocol === "sftp" ? "server" : "ftp");
+      setGoal(f.protocol === "smb" ? "nas" : f.protocol === "webdav" ? "webdav" : f.protocol === "s3" ? "s3" : f.protocol === "sftp" ? "server" : "ftp");
       setStep("where");
     }
   };
   const hostRef = useRef<HTMLInputElement>(null);
-  useEffect(() => hostRef.current?.focus(), [step, mode]);
+  // Web addresses have no Quick connect box: typing goes on in the address box instead.
+  const web = f.protocol === "webdav" || f.protocol === "s3";
+  useEffect(() => {
+    const el = hostRef.current;
+    el?.focus();
+    el?.setSelectionRange(el.value.length, el.value.length);
+  }, [step, mode, web]);
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((x) => ({ ...x, [k]: v }));
@@ -146,17 +152,20 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   };
   const smb = f.protocol === "smb";
   const dav = f.protocol === "webdav";
+  const s3 = f.protocol === "s3";
   const ftp = f.protocol === "ftp" || f.protocol === "ftps";
-  // A WebDAV address has its port in it.
-  const portNum = smb ? 445 : dav ? 443 : Number(f.port);
-  const portError = smb || dav ? null : portProblem(f.port, f.protocol);
+  // WebDAV and S3 addresses have their port in them.
+  const portNum = smb ? 445 : dav || s3 ? 443 : Number(f.port);
+  const portError = smb || dav || s3 ? null : portProblem(f.port, f.protocol);
   const ready = smb
     ? f.host.trim() && f.startPath.trim() && (f.auth === "windows" || f.username.trim())
     : dav
     ? !hostProblem(f.host, "webdav") && f.username.trim()
+    : s3
+    ? !hostProblem(f.host, "s3") && !keyIdProblem(f.username)
     : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.auth === "agent" || (f.auth === "private_key" && f.keyPath.trim()));
   const setProtocol = (p: Protocol) => {
-    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" ? "443" : p === "sftp" ? "22" : "21", startPath: "", host: parseDavAddress(x.host) && p !== "webdav" ? "" : x.host }));
+    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" || p === "s3" ? "443" : p === "sftp" ? "22" : "21", startPath: "", host: parseDavAddress(x.host) && p !== "webdav" && p !== "s3" ? "" : x.host }));
     setReport(null);
     setError(null);
   };
@@ -180,6 +189,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     const u = parseUncAddress(v);
     if (u) {
       setF((x) => ({ ...x, protocol: "smb", auth: x.protocol === "smb" ? x.auth : "windows", port: "445", host: u.host, startPath: u.share }));
+      setReport(null);
+      return;
+    }
+    const e = parseS3Address(v);
+    if (e) {
+      setF((x) => ({ ...x, protocol: "s3", auth: "password", port: "443", host: e, startPath: "" }));
       setReport(null);
       return;
     }
@@ -238,13 +253,13 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     }
   };
 
-  const secretLabel = f.auth === "private_key" ? "Key passphrase" : "Password";
-  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
+  const secretLabel = s3 ? "Secret access key" : f.auth === "private_key" ? "Key passphrase" : "Password";
+  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : s3 ? S3_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
   const rememberBox = (
     <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
       <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
       <span>
-        Remember the {f.protocol !== "sftp" ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
+        Remember the {f.protocol !== "sftp" && !s3 ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
         <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
       </span>
     </label>
@@ -325,7 +340,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const davWhere = (
     <>
       <Field label="WebDAV address" help={DAV_FIELD_HELP.address} htmlFor="c-host">
-        <input id="c-host" ref={hostRef} className={`${input} font-mono`} placeholder="https://cloud.example.com/remote.php/dav/files/USERNAME/" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+        <input id="c-host" ref={hostRef} className={`${input} font-mono`} placeholder="https://cloud.example.com/remote.php/dav/files/USERNAME/" spellCheck={false} value={f.host} onChange={(e) => (!d.initial && parseS3Address(e.target.value) ? applyQuick(e.target.value) : set("host", e.target.value))} />
       </Field>
       {clearWarning("This address isn't encrypted.", "Use https:// if the server offers it.")}
     </>
@@ -344,6 +359,38 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const davFinish = (
     <Field label="Name" help={DAV_FIELD_HELP.name} htmlFor="c-name">
       <input id="c-name" className={input} placeholder="My cloud" value={f.name} onChange={(e) => set("name", e.target.value)} />
+    </Field>
+  );
+  const s3Where = (
+    <>
+      <Field label="Endpoint address" help={S3_FIELD_HELP.address} htmlFor="c-host">
+        <input id="c-host" ref={hostRef} className={`${input} font-mono`} placeholder="https://s3.eu-central-1.amazonaws.com" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+      </Field>
+      {sendsInTheClear(f) && (
+        <div role="alert" className="flex gap-1.5 rounded-[3px] border border-warning/50 bg-warning/10 p-2 text-[12px] text-fg-1">
+          <AlertTriangle size={14} className="mt-px shrink-0 text-warning" aria-hidden />
+          <span>This address isn't encrypted. Your secret key isn't sent, but anyone on the network between this PC and the server can read your files. Use https:// if the server offers it.</span>
+        </div>
+      )}
+      <Field label="Bucket (optional)" help={S3_FIELD_HELP.bucket} htmlFor="c-start">
+        <input id="c-start" className={`${input} font-mono`} placeholder="All buckets" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
+      </Field>
+    </>
+  );
+  const s3Signin = (
+    <>
+      <Field label="Access key ID" help={S3_FIELD_HELP.username} htmlFor="c-user">
+        <input id="c-user" className={`${input} font-mono`} spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
+      </Field>
+      <Field label="Secret access key" help={S3_FIELD_HELP.secret} htmlFor="c-secret">
+        {secretInput("Asked when you connect if left empty")}
+      </Field>
+      {rememberBox}
+    </>
+  );
+  const s3Finish = (
+    <Field label="Name" help={S3_FIELD_HELP.name} htmlFor="c-name">
+      <input id="c-name" className={input} placeholder={f.startPath.trim() || "My storage"} value={f.name} onChange={(e) => set("name", e.target.value)} />
     </Field>
   );
   const sftpWhere = (
@@ -510,16 +557,18 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
       )}
       {step === "where" && (
         <>
-          <h3 className="text-[13px] font-semibold text-fg-1">{smb ? "Where is the shared folder?" : dav ? "What is the WebDAV address?" : "Where is the server?"}</h3>
+          <h3 className="text-[13px] font-semibold text-fg-1">{smb ? "Where is the shared folder?" : dav ? "What is the WebDAV address?" : s3 ? "Where is the storage?" : "Where is the server?"}</h3>
           <p className="text-[12px] text-fg-2">
             {smb
               ? "If you can open the folder in File Explorer, its address bar shows it as \\\\server\\share: the part after the first two backslashes is the server, the next part is the share. You can also paste that whole address here:"
               : dav
               ? "Paste the whole WebDAV address. It is not the address of the website: it usually has a longer path after the server's name."
+              : s3
+              ? "Enter the endpoint address from your provider's website. The help on the right shows what it looks like for Amazon, Cloudflare and Backblaze."
               : `Your server's administrator or host gives you its address, often in a welcome email or the hosting control panel. Paste a full address like ${ftp ? "ftp://user@server" : "user@server:22"} here to fill everything in:`}
           </p>
-          {!dav && <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : ftp ? "ftp://user@server" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />}
-          {smb ? smbWhere : dav ? davWhere : ftp ? ftpWhere : sftpWhere}
+          {!dav && !s3 && <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : ftp ? "ftp://user@server" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />}
+          {smb ? smbWhere : dav ? davWhere : s3 ? s3Where : ftp ? ftpWhere : sftpWhere}
         </>
       )}
       {step === "signin" && (
@@ -530,18 +579,20 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               ? "Shares on your own network often accept your Windows account. A NAS usually needs an account created on the NAS itself."
               : dav
               ? "Use your account on this server. Nextcloud recommends an app password for programs like NEXUS; the help on the right shows where to create one."
+              : s3
+              ? "S3 uses an access key instead of a user name and password. It has two parts, which your provider shows when you create it. Make one just for NEXUS."
               : "Use the account on the server, which may differ from your email or your hosting account login. If you don't know your password or were given a key file instead, ask whoever runs the server."}
           </p>
-          {smb ? smbSignin : dav ? davSignin : ftp ? ftpSignin : sftpSignin}
+          {smb ? smbSignin : dav ? davSignin : s3 ? s3Signin : ftp ? ftpSignin : sftpSignin}
         </>
       )}
       {step === "finish" && (
         <>
           <h3 className="text-[13px] font-semibold text-fg-1">Check and save</h3>
           <p className="text-[12px] text-fg-2">
-            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : dav ? `${f.host.trim()} as ${f.username}` : `${f.username}@${f.host}${f.port !== (ftp ? "21" : "22") ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
+            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : dav || s3 ? `${f.host.trim()} as ${f.username}` : `${f.username}@${f.host}${f.port !== (ftp ? "21" : "22") ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
           </p>
-          {smb ? smbFinish : dav ? davFinish : sftpFinish}
+          {smb ? smbFinish : dav ? davFinish : s3 ? s3Finish : sftpFinish}
         </>
       )}
       {problem && step !== "goal" && <div className="text-[11.5px] text-fg-3">{problem}</div>}
@@ -550,7 +601,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
 
   return (
     <DialogFrame
-      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : ftp ? "New FTP connection" : "New SFTP connection"}
+      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : s3 ? "New S3 connection" : ftp ? "New FTP connection" : "New SFTP connection"}
       onClose={close}
       width={showHelp ? 860 : 520}
     >
@@ -590,6 +641,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                       ["smb", "SMB", "Windows shares and NAS"],
                       ["webdav", "WebDAV", "Nextcloud and web storage"],
                       ["ftps", "FTP", "Older servers and web hosts"],
+                      ["s3", "S3", "Amazon, R2, B2 and others"],
                     ] as const
                   ).map(([p, label, sub]) => (
                     <button
@@ -606,7 +658,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                   ))}
                 </div>
               )}
-              {!d.initial && !dav && (
+              {!d.initial && !dav && !s3 && (
                 <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : ftp ? FTP_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
                   <input
                     id="c-quick"
@@ -629,6 +681,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                   {davWhere}
                   {davSignin}
                   {davFinish}
+                </>
+              ) : s3 ? (
+                <>
+                  {s3Where}
+                  {s3Signin}
+                  {s3Finish}
                 </>
               ) : ftp ? (
                 <>
@@ -793,7 +851,7 @@ function SecretDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "secr
     d.resolve(a);
     close();
   };
-  const what = d.what === "password" ? "password" : "key passphrase";
+  const what = d.what === "passphrase" ? "key passphrase" : d.what;
   return (
     <DialogFrame title={`Sign in to ${d.connectionName}`} onClose={() => answer(null)} width={400}>
       <form
@@ -805,9 +863,9 @@ function SecretDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "secr
         <div className="mb-2 flex items-start gap-2">
           <KeyRound size={15} className="mt-px shrink-0 text-fg-2" aria-hidden />
           <p className="text-fg-1">
-            {d.what === "password" ? (
+            {d.what !== "passphrase" ? (
               <>
-                Enter the password for <span className="font-mono">{d.username}</span>.
+                Enter the {d.what} for <span className="font-mono">{d.username}</span>.
               </>
             ) : (
               "The private key file is protected. Enter its passphrase."

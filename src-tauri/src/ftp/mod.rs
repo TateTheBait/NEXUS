@@ -4,7 +4,7 @@
 //! signed-in sessions: a transfer keeps one busy while folders are browsed on another.
 
 mod control;
-mod listing;
+pub(crate) mod listing;
 #[cfg(test)]
 mod test_server;
 #[cfg(test)]

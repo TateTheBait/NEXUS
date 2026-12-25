@@ -17,7 +17,7 @@ export type ConnectionDialog =
   | { kind: "host_key_changed"; key: HostKeyInfo; error: NexusError; connectionName: string; resolve: (a: ChangedKeyAnswer) => void }
   | {
       kind: "secret";
-      what: "password" | "passphrase";
+      what: "password" | "passphrase" | "secret access key";
       rejected: boolean;
       connectionName: string;
       username: string;

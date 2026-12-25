@@ -118,7 +118,8 @@ See ARCHITECTURE.md. Additions this phase:
 - FTPS and FTP: `src-tauri/src/ftp/`, `src-tauri/src/server.rs`. One new library, `schannel` 0.1.31 (pinned; source
   read before use; no dependencies). `native-tls` was downloaded too but dropped: it hides the credentials that
   session reuse needs. The tests keep one key container, `nexus-ftp-test-key`, in the Windows user profile.
-- Tests: Rust **188 passed**, 7 ignored; vitest **85 passed**; `tsc` clean.
+- S3-compatible storage: `src-tauri/src/s3/`; the HTTP client moved from `webdav/http.rs` to `web.rs`. No new library.
+- Tests: Rust **205 passed**, 8 ignored; vitest **87 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

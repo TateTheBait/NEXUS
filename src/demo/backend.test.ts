@@ -142,6 +142,8 @@ describe("browser demo backend", () => {
     expect(await names("/", "webdav:4")).toContain("Welcome.txt");
     expect(await call<ConnectOutcome>("connection_connect", { id: 5 })).toMatchObject({ status: "connected", providerId: "ftp:5" });
     expect(await names("/", "ftp:5")).toContain("public_html");
+    expect(await call<ConnectOutcome>("connection_connect", { id: 6 })).toMatchObject({ status: "connected", providerId: "s3:6" });
+    expect(await names("/", "s3:6")).toContain("sample-photos");
     const real = { id: 0, protocol: "sftp", name: "Mine", host: "files.test", port: 22, username: "me", auth: "password", keyPath: null, startPath: null, rememberSecret: true };
     const saved = await call<{ id: number }>("connection_save", { profile: real, secret: "typed-by-user" });
     await expect(call("connection_connect", { id: saved.id, secret: "typed-by-user" })).rejects.toMatchObject({ kind: "connection_failed" });

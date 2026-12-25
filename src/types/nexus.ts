@@ -255,7 +255,7 @@ export interface Bookmark {
 
 export type AuthMethod = "password" | "private_key" | "windows" | "agent";
 /** `ftps` is encrypted, `ftp` is not; both use the provider id `ftp:<id>`. */
-export type Protocol = "sftp" | "smb" | "webdav" | "ftps" | "ftp";
+export type Protocol = "sftp" | "smb" | "webdav" | "ftps" | "ftp" | "s3";
 
 /** A saved connection. Never contains a password or passphrase. */
 export interface ConnectionProfile {
@@ -297,7 +297,7 @@ export type ConnectOutcome =
   | { status: "connected"; providerId: string; home: string; startPath: string }
   | { status: "host_key_unknown"; key: HostKeyInfo }
   | { status: "host_key_changed"; key: HostKeyInfo; error: NexusError }
-  | { status: "needs_secret"; what: "password" | "passphrase"; rejected: boolean };
+  | { status: "needs_secret"; what: "password" | "passphrase" | "secret access key"; rejected: boolean };
 
 export interface TestStep {
   name: string;
@@ -315,7 +315,7 @@ export interface TestReport {
 
 export const isRemote = (providerId: string) => providerId !== "local";
 export const connectionIdOf = (providerId: string): number | null => {
-  const m = /^(?:sftp|smb|webdav|ftp):(\d+)$/.exec(providerId);
+  const m = /^(?:sftp|smb|webdav|ftp|s3):(\d+)$/.exec(providerId);
   return m ? Number(m[1]) : null;
 };
 /** Providers whose paths are ordinary Windows paths (drive or \\server\share). */

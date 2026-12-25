@@ -3,7 +3,6 @@
 //! A connection is one folder on the server: the address the user was given. Paths in
 //! NEXUS start there ("/" is that folder) and nothing outside it can be reached.
 
-mod http;
 #[cfg(test)]
 mod test_server;
 #[cfg(test)]
@@ -19,7 +18,7 @@ use crate::sftp::provider::{base_name, join, normalize, parent, validate_name};
 use crate::sftp::session::TestStep;
 use crate::transfer::vfs::{VKind, VStat, VWrite, Vfs};
 use async_trait::async_trait;
-use http::{Failure, Http, Upload};
+use crate::web::{self, Failure, Http, Upload};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::time::Instant;
@@ -91,7 +90,7 @@ pub fn validate(p: &ConnectionProfile) -> NexusResult<()> {
     Ok(())
 }
 
-fn encode(segment: &str) -> String {
+pub(crate) fn encode(segment: &str) -> String {
     let mut s = String::with_capacity(segment.len());
     for b in segment.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
@@ -103,7 +102,7 @@ fn encode(segment: &str) -> String {
     s
 }
 
-fn decode(segment: &str) -> Option<String> {
+pub(crate) fn decode(segment: &str) -> Option<String> {
     let b = segment.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -144,7 +143,7 @@ struct Item {
 }
 
 /// "Mon, 12 Jan 1998 09:25:56 GMT" as milliseconds since 1970.
-fn http_date(s: &str) -> Option<i64> {
+pub(crate) fn http_date(s: &str) -> Option<i64> {
     let mut w = s.split_once(',')?.1.split_whitespace();
     let day = w.next()?.parse().ok()?;
     let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| Some(*m) == s.split_whitespace().nth(2))? as i64 + 1;
@@ -263,7 +262,7 @@ fn done(status: u16) -> io::Result<()> {
 const WANTED: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>";
 const WANTED_SPACE: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:quota-available-bytes/><d:quota-used-bytes/></d:prop></d:propfind>";
 
-fn propfind(http: &Arc<Http>, target: &str, depth: &str, body: &str) -> io::Result<http::Answer> {
+fn propfind(http: &Arc<Http>, target: &str, depth: &str, body: &str) -> io::Result<web::Answer> {
     http.call("PROPFIND", target, &[("Depth", depth), ("Content-Type", "application/xml; charset=utf-8")], body.as_bytes())
 }
 
@@ -778,12 +777,13 @@ impl Vfs for DavFs {
     fn create_sized(&self, path: &str, size: u64, modified: Option<i64>) -> io::Result<Box<dyn VWrite>> {
         // Understood by Nextcloud and ownCloud; other servers ignore it.
         let date = modified.filter(|m| *m > 0).map(|m| (m / 1000).to_string());
-        let headers: Vec<(&str, &str)> = date.iter().map(|d| ("X-OC-Mtime", d.as_str())).collect();
+        let mut headers = vec![("Content-Type", "application/octet-stream")];
+        headers.extend(date.iter().map(|d| ("X-OC-Mtime", d.as_str())));
         Ok(Box::new(Sending(Some(self.0.http.upload(&self.0.target(path, false), size, &headers)?))))
     }
 }
 
-fn skip_to(mut r: Box<dyn Read + Send>, offset: u64) -> io::Result<Box<dyn Read + Send>> {
+pub(crate) fn skip_to(mut r: Box<dyn Read + Send>, offset: u64) -> io::Result<Box<dyn Read + Send>> {
     if io::copy(&mut (&mut r).take(offset), &mut io::sink())? != offset {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file is shorter than expected"));
     }

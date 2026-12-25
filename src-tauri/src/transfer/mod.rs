@@ -1416,6 +1416,9 @@ impl Runner {
             Ok(None) => return Err("It no longer exists.".into()),
             Err(e) => return Err(io_msg(&e, src)),
         };
+        if src_fs.identity(src).is_some_and(|a| Some(a) == dst_fs.identity(dst)) {
+            return Err("The source and the destination are the same file, reached in two ways. Nothing was changed.".into());
+        }
         let tmp = partial_path(dst_fs.as_ref(), dst, &src_st);
         let cleanup = || {
             let _ = dst_fs.remove_file(&tmp);
@@ -1441,7 +1444,7 @@ impl Runner {
             None => {
                 written = 0;
                 let input = src_fs.open_read(src).map_err(|e| io_msg(&e, src))?;
-                let out = dst_fs.create_sized(&tmp, src_st.size, src_st.modified).map_err(|e| io_msg(&e, dst))?;
+                let out = dst_fs.create_for(&tmp, dst, src_st.size, src_st.modified).map_err(|e| io_msg(&e, dst))?;
                 (input, out)
             }
         };
@@ -1454,7 +1457,7 @@ impl Runner {
             VerifyMode::Moves => self.kind == TransferKind::Move,
             VerifyMode::Always => true,
         };
-        let mut hash = read_back.then(Sha256::new);
+        let mut hash = (read_back && !dst_fs.holds_uploads()).then(Sha256::new);
         if let (Some(h), true) = (&mut hash, written > 0) {
             // Continuing an earlier part: only its end was compared so far, so check all of it.
             let part = src_fs.open_read(src).map_err(|e| io_msg(&e, src))?;
@@ -1515,7 +1518,7 @@ impl Runner {
         }
 
         // Verify: the written file must match the source size.
-        let copy_st = dst_fs.lstat(&tmp).ok().flatten();
+        let mut copy_st = dst_fs.lstat(&tmp).ok().flatten();
         let actual = copy_st.map(|m| m.size).unwrap_or(u64::MAX);
         if actual != src_st.size || written != src_st.size {
             cleanup();
@@ -1578,6 +1581,17 @@ impl Runner {
             } else {
                 io_msg(&e, dst)
             });
+        }
+        if dst_fs.holds_uploads() {
+            // Only now can it be looked at.
+            copy_st = dst_fs.lstat(dst).map_err(|e| format!("The copy could not be checked: {}", io_msg(&e, dst)))?;
+            if copy_st.map(|c| c.size) != Some(src_st.size) {
+                return Err("Verification failed: the copy on the server doesn't have the size of the source. The source was not changed.".into());
+            }
+            // Two servers' names can lead to the same file. Then the source is what was just written.
+            if replace && !matches!(src_fs.lstat(src), Ok(Some(now)) if now.size == src_st.size && now.modified == src_st.modified) {
+                return Err("The source changed when the copy was stored, so it was kept. They may be the same file, reached in two ways.".into());
+            }
         }
         self.copied = copy_st.map(|c| (src_st, c));
         Ok(true)

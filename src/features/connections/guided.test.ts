@@ -10,7 +10,8 @@ describe("guided connect", () => {
     expect(planFor("hosting").protocol).toBe("sftp");
     expect(planFor("webdav").protocol).toBe("webdav");
     expect(planFor("ftp").protocol).toBe("ftps");
-    for (const g of ["onedrive", "google_drive", "dropbox", "s3", "other"] as const) expect(planFor(g).protocol).toBeNull();
+    for (const g of ["onedrive", "google_drive", "dropbox", "other"] as const) expect(planFor(g).protocol).toBeNull();
+    expect(planFor("s3").protocol).toBe("s3");
     expect(GOALS.map((g) => g.id)).toContain("s3");
   });
 
@@ -45,6 +46,17 @@ describe("guided connect", () => {
     expect(hostProblem("https://me:pw@x/", "webdav")).toMatch(/user name out/);
     expect(hostProblem("https://x/apps/files?dir=1", "webdav")).toMatch(/web page/);
     expect(stepProblem("signin", dav, "webdav")).toMatch(/user name/);
+  });
+
+  it("takes an S3 endpoint and tells the two keys apart", () => {
+    const s3 = { ...base, protocol: "s3" as const, port: "443", host: "https://s3.eu-central-1.amazonaws.com" };
+    expect(stepProblem("where", s3, "s3")).toBeNull();
+    expect(hostProblem("nas:9000", "s3")).toBeNull();
+    expect(hostProblem("s3://bucket", "s3")).toMatch(/https/);
+    expect(hostProblem("https://key:secret@x", "s3")).toMatch(/key out/);
+    expect(stepProblem("signin", s3, "s3")).toMatch(/access key ID/);
+    expect(stepProblem("signin", { ...s3, username: "wJalr/K7MDENG" }, "s3")).toMatch(/other box/);
+    expect(stepProblem("signin", { ...s3, username: "AKIAIOSFODNN7EXAMPLE" }, "s3")).toBeNull();
   });
 
   it("validates each step", () => {

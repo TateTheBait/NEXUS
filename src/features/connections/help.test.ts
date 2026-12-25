@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, sendsInTheClear, parseUncAddress } from "./help";
+import { hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, sendsInTheClear, parseS3Address, parseUncAddress } from "./help";
 import { connectionIdOf, usesWindowsPaths } from "../../types/nexus";
 
 describe("parseQuickAddress", () => {
@@ -60,5 +60,16 @@ describe("connection provider ids", () => {
     expect(connectionIdOf("local")).toBeNull();
     expect(usesWindowsPaths("smb:12")).toBe(true);
     expect(usesWindowsPaths("sftp:3")).toBe(false);
+  });
+});
+
+describe("parseS3Address", () => {
+  it("knows the big services and leaves other addresses alone", () => {
+    expect(parseS3Address(" https://s3.eu-central-1.amazonaws.com/bucket ")).toBe("https://s3.eu-central-1.amazonaws.com/bucket");
+    expect(parseS3Address("abc.eu.r2.cloudflarestorage.com")).not.toBeNull();
+    expect(parseS3Address("https://cloud.example.com/remote.php/dav/")).toBeNull();
+    expect(parseS3Address("https://amazonaws.com.example.net/")).toBeNull();
+    expect(sendsInTheClear({ protocol: "s3", host: "http://nas:9000" })).toBe(true);
+    expect(sendsInTheClear({ protocol: "s3", host: "nas:9000" })).toBe(false);
   });
 });

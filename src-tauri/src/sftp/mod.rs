@@ -1,7 +1,7 @@
 //! Saved connections (SQLite, no secrets), secrets (Windows Credential
 //! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
-//! `smb:<id>`, `webdav:<id>` or `ftp:<id>` providers. SMB specifics live in `crate::smb`, WebDAV and
-//! FTP in `crate::webdav` and `crate::ftp`, behind `crate::server`.
+//! `smb:<id>`, `webdav:<id>`, `ftp:<id>` or `s3:<id>` providers. SMB specifics live in `crate::smb`, WebDAV and
+//! FTP and S3 in `crate::webdav`, `crate::ftp` and `crate::s3`, behind `crate::server`.
 
 pub mod agent;
 pub mod provider;
@@ -17,7 +17,7 @@ use crate::transfer::vfs::Vfs;
 use crate::smb;
 use crate::vault;
 use crate::server::{self, Server};
-use crate::{ftp, webdav};
+use crate::{ftp, s3, webdav};
 use provider::{SftpConn, SftpFs, SftpProvider};
 use serde::Serialize;
 use session::{HostKeyCheck, HostKeyInfo, OpenError, TestStep};
@@ -167,6 +167,15 @@ impl PromptHub {
     }
 }
 
+/// What the user is asked for.
+fn secret_name(protocol: &str) -> &'static str {
+    if protocol == "s3" {
+        "secret access key"
+    } else {
+        "password"
+    }
+}
+
 fn secret_target(protocol: &str, id: i64) -> String {
     // One place, whether or not the connection is encrypted.
     let protocol = if protocol == "ftps" { "ftp" } else { protocol };
@@ -183,6 +192,7 @@ pub fn provider_id_for(p: &ConnectionProfile) -> String {
         "smb" => smb::provider_id(p.id),
         "webdav" => webdav::provider_id(p.id),
         "ftp" | "ftps" => ftp::provider_id(p.id),
+        "s3" => s3::provider_id(p.id),
         _ => provider::provider_id(p.id),
     }
 }
@@ -207,7 +217,8 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
         "smb" => return smb::validate(p),
         "webdav" => return webdav::validate(p),
         "ftp" | "ftps" => return ftp::validate(p),
-        _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP, SMB, WebDAV and FTP connections are available so far.").op("save_connection")),
+        "s3" => return s3::validate(p),
+        _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP, SMB, WebDAV, FTP and S3 connections are available so far.").op("save_connection")),
     }
     if p.auth == AuthMethod::Windows {
         return bad("SFTP can't use your Windows sign-in. Choose a password, a private key or the SSH agent.");
@@ -389,6 +400,15 @@ impl SftpManager {
             p.start_path = p.start_path.map(|s| s.trim().replace('/', "\\").trim_matches('\\').to_string());
             if p.name.trim().is_empty() {
                 p.name = smb::unc_root(&p).unwrap_or_else(|_| p.host.clone());
+            }
+        } else if p.protocol == "s3" {
+            let (url, typed) = s3::address(&p.host)?;
+            p.host = url.to_string();
+            p.port = url.port_or_known_default().unwrap_or(443);
+            p.key_path = None;
+            p.start_path = s3::bucket_path(p.start_path.as_deref().unwrap_or(""))?.or(typed);
+            if p.name.trim().is_empty() {
+                p.name = p.start_path.as_deref().map(|b| b.trim_start_matches('/')).or(url.host_str()).unwrap_or("S3").to_string();
             }
         } else if p.protocol == "webdav" {
             // Checked before anything is stored, so a password typed into the address is never kept.
@@ -610,7 +630,7 @@ impl SftpManager {
         let (p2, s2) = (profile.clone(), secret.clone());
         let conn = match server_blocking(move || server::open(&p2, s2.as_deref().map(String::as_str), None)).await? {
             Ok(c) => c,
-            Err(server::OpenError::NeedsSecret { rejected }) => return Ok(ConnectOutcome::NeedsSecret { what: "password".into(), rejected }),
+            Err(server::OpenError::NeedsSecret { rejected }) => return Ok(ConnectOutcome::NeedsSecret { what: secret_name(&profile.protocol).into(), rejected }),
             Err(server::OpenError::Failed(e)) => return Err(e),
         };
         if remember {
@@ -645,6 +665,7 @@ impl SftpManager {
             return self.test_smb(profile, secret).await;
         }
         if server::handles(&profile.protocol) {
+            let what = secret_name(&profile.protocol);
             let r = server_blocking(move || {
                 let mut steps = vec![];
                 let r = server::open(&profile, secret.as_deref(), Some(&mut steps));
@@ -653,7 +674,7 @@ impl SftpManager {
             .await;
             let (outcome, error, steps) = match r {
                 Ok((Ok(_), steps)) => return TestReport { ok: true, steps, outcome: None, error: None },
-                Ok((Err(server::OpenError::NeedsSecret { rejected }), steps)) => (Some(ConnectOutcome::NeedsSecret { what: "password".into(), rejected }), None, steps),
+                Ok((Err(server::OpenError::NeedsSecret { rejected }), steps)) => (Some(ConnectOutcome::NeedsSecret { what: what.into(), rejected }), None, steps),
                 Ok((Err(server::OpenError::Failed(e)), steps)) => (None, Some(e), steps),
                 Err(e) => (None, Some(e), vec![]),
             };
@@ -734,7 +755,7 @@ impl SftpManager {
                     .hint("Connect to it from Remote & Cloud in the sidebar, then try again."))
             };
         }
-        if let Some(id) = ["webdav:", "ftp:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
+        if let Some(id) = ["webdav:", "ftp:", "s3:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
             return match self.servers.lock().unwrap().get(&id) {
                 Some(c) => Ok(c.clone().vfs()),
                 None => Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")

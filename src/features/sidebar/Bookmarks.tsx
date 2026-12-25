@@ -117,7 +117,7 @@ export function BookmarksSection({ isActive }: { isActive: (p: string) => boolea
           </li>
         )}
         {bookmarks.map((b, i) => {
-          const Icon = /^s?ftp:/.test(b.providerId) ? Server : b.providerId.startsWith("smb:") ? HardDrive : b.providerId.startsWith("webdav:") ? Cloud : b.providerId !== "local" ? Globe : (b.defaultId && DEFAULT_ICONS[b.defaultId]) || Folder;
+          const Icon = /^s?ftp:/.test(b.providerId) ? Server : b.providerId.startsWith("smb:") ? HardDrive : /^(webdav|s3):/.test(b.providerId) ? Cloud : b.providerId !== "local" ? Globe : (b.defaultId && DEFAULT_ICONS[b.defaultId]) || Folder;
           const active = b.providerId === "local" && isActive(b.path);
           return (
             <li

@@ -133,6 +133,12 @@ styles, `ftp/mod.rs` keeps a small pool of sessions, because an FTP session can 
 All sessions share one `SchannelCred`, so Windows resumes the TLS session for file connections, which many
 servers demand. The address in a PASV answer is ignored; the control connection's address is used.
 
+S3 (`s3/`) uses the same trait and the HTTP client in `web.rs`, shared with WebDAV. `s3/api.rs` signs requests and
+reads answers. Renaming an object means copying it, so uploads never use a temporary object: `Vfs::create_for` gets
+both names, the upload is held open (or in memory when small), and `rename` finishes it under its real name.
+`Vfs::holds_uploads` tells the engine to check the result after that instead of before, and `Vfs::identity` stops a
+file from being copied onto itself through two connections.
+
 ## Archives
 `archive.rs` opens an archive file into an in-memory index (names validated once, unsafe ones dropped
 and reported) and registers a read-only provider `archive:<n>` plus a `Vfs` for the transfer engine.
