@@ -31,7 +31,7 @@ function explain(name: string, r: OpenResult) {
   if (r.mode === "synced" && r.session?.uploads === 0) {
     toast({ tone: "info", title: `Editing "${name}"`, body: "Each time you save, NEXUS uploads it. Progress and any conflicts are under Transfers › Editing." });
   } else if (r.mode === "read_only") {
-    toast({ tone: "info", title: `"${name}" opened as a read-only copy`, body: "Files inside archives can't be changed yet. Extract it to edit." });
+    toast({ tone: "info", title: `"${name}" opened as a read-only copy`, body: "Changes to it aren't saved back into the archive. Copy it out to edit it." });
   }
 }
 

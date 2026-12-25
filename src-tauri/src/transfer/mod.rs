@@ -18,7 +18,8 @@
 //! The engine runs on the `Vfs` interface (see vfs.rs), so the same rules
 //! apply to every pair of providers (local, SFTP, ...).
 
-mod compress;
+pub(crate) mod compress;
+mod into_archive;
 pub mod vfs;
 
 use crate::error::{ErrorKind, NexusError, NexusResult};
@@ -470,6 +471,12 @@ impl TransferManager {
                     .hint("Choose a destination outside this folder."));
             }
         }
+        if let Some(a) = dst_fs.archive() {
+            a.check_writable(kind == TransferKind::Copy)?;
+            if kind == TransferKind::Move && !same_provider {
+                return Err(NexusError::new(ErrorKind::Unsupported, "Files can be copied into an archive, not moved.").op("transfer").hint("Copy them, then delete the originals."));
+            }
+        }
         let ends = Ends { src_provider: src_provider.into(), src_fs, dst_provider: dst_provider.into(), dst_fs };
         Ok(self.launch(kind, ends, srcs, dest, policy, origin))
     }
@@ -854,6 +861,9 @@ impl Runner {
     fn run(mut self) {
         if self.kind == TransferKind::Compress {
             return self.run_compress();
+        }
+        if let Some(archive) = self.dst_fs.archive().filter(|_| self.kind != TransferKind::Remove) {
+            return self.run_into_archive(archive);
         }
         let (status, message) = self.run_steps();
         self.offer_undo();

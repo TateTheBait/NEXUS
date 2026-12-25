@@ -35,7 +35,8 @@ The pictures show the browser demo with its sample files.
 - Space bar preview, and a command palette (Ctrl+Shift+P) for every action
 - Rename many files at once with a live preview: find and replace, numbers, dates, upper and lower case
 - Undo and redo (Ctrl+Z, Ctrl+Y) for renames, moves, copies, new folders and Recycle Bin deletes
-- Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
+- ZIP archives can be changed like a folder: add, delete, rename, new folders. A new archive is written and checked before it replaces the old one.
+- Archives as folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
   Compress to ZIP, 7z or TAR (.gz/.bz2/.xz/.zst) with read-back verification
 - Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256); act on results directly
 - Search by name (words or wildcards) or by content (text and Office files); saved searches

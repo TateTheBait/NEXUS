@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 use zip::write::SimpleFileOptions;
 
-fn make_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
+pub(super) fn make_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
     let mut w = zip::ZipWriter::new(File::create(path).unwrap());
     for (name, data, deflate) in entries {
         let opts = SimpleFileOptions::default().compression_method(if *deflate { zip::CompressionMethod::Deflated } else { zip::CompressionMethod::Stored });
@@ -21,7 +21,7 @@ fn make_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
     w.finish().unwrap();
 }
 
-fn manager() -> (ArchiveManager, Arc<ProviderRegistry>) {
+pub(super) fn manager() -> (ArchiveManager, Arc<ProviderRegistry>) {
     let reg = Arc::new(ProviderRegistry::default());
     reg.register(Arc::new(LocalProvider));
     (ArchiveManager::new(reg.clone()), reg)
@@ -51,10 +51,8 @@ async fn browse_listing_and_metadata() {
     assert_eq!(a.parent.as_deref(), Some("/"));
     assert_eq!(a.entries[0].name, "b", "implied folder synthesized");
     let deep = p.stat("/a/b/deep.bin").await.unwrap();
-    assert_eq!((deep.size, deep.readonly), (Some(300_000), true));
+    assert_eq!((deep.size, deep.readonly), (Some(300_000), false));
     assert_eq!(p.list_dir("/nope").await.unwrap_err().kind, ErrorKind::NotFound);
-    // Read-only.
-    assert_eq!(p.create_dir("/", "x").await.unwrap_err().kind, ErrorKind::Unsupported);
     // Opening again reuses the same provider.
     assert_eq!(m.open("local", &z.to_string_lossy(), None).await.unwrap().provider_id, info.provider_id);
 }
@@ -346,7 +344,7 @@ async fn rar_fixture() {
     assert_eq!(snap.status, JobStatus::Completed, "{snap:?}");
     assert_eq!(fs::read_to_string(out.join("docs/deep/data.txt")).unwrap(), "0123456789".repeat(3000));
     // The temporary folder goes away with the archive.
-    let cache = m.open.lock().unwrap().values().next().unwrap().cache_root.clone();
+    let cache = m.open.lock().unwrap().values().next().unwrap().now().cache_root.clone();
     assert!(cache.exists());
     drop(p);
     m.open.lock().unwrap().clear();
@@ -364,19 +362,19 @@ fn formats_by_name() {
 
 // ---- Passwords ------------------------------------------------------------
 
-fn fixture(d: &Path, name: &str) -> String {
+pub(super) fn fixture(d: &Path, name: &str) -> String {
     let p = d.join(name);
     fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name), &p).unwrap();
     p.to_string_lossy().into_owned()
 }
 
-fn read_all(m: &ArchiveManager, pid: &str, path: &str) -> io::Result<Vec<u8>> {
+pub(super) fn read_all(m: &ArchiveManager, pid: &str, path: &str) -> io::Result<Vec<u8>> {
     let mut v = vec![];
     m.vfs(pid).unwrap().open_read(path)?.read_to_end(&mut v)?;
     Ok(v)
 }
 
-fn pw(s: &str) -> Zeroizing<String> {
+pub(super) fn pw(s: &str) -> Zeroizing<String> {
     Zeroizing::new(s.to_string())
 }
 

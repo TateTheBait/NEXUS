@@ -275,6 +275,9 @@ async fn run(action: &mut Action, back: bool, label: &str, epoch: u64, registry:
                 if !fs.list(&p).map_err(io)?.is_empty() {
                     return Err(NexusError::new(ErrorKind::Unsupported, format!("\"{p}\" is no longer empty, so it was not removed.")).hint("Delete it yourself if you don't need what is inside."));
                 }
+                if let Some(a) = fs.archive() {
+                    return a.change_names(&crate::archive::Changes { delete: vec![p.clone()], ..Default::default() });
+                }
                 // Refuses a folder that isn't empty, should something appear just now.
                 fs.remove_dir(&p).map_err(io)
             })

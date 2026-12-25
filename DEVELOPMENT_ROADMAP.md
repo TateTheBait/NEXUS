@@ -15,7 +15,7 @@ A release ends with: tests run, behaviour seen in the running app, docs updated,
 | 3 Local files, 5 Transfers | Done |
 | 4 Connections: SFTP and SMB | Done; a real NAS and a real OpenSSH server still to be tried |
 | 6 Storage analyzer | Done |
-| 7 Archives | Done except multi-part RAR (no complete test set) |
+| 7 Archives | Done, including changing ZIP archives; except multi-part RAR (no complete test set) |
 | 8 Search and automation | Done |
 | Browser demo | Done, published with every push |
 

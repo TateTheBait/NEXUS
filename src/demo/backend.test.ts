@@ -210,6 +210,20 @@ describe("browser demo backend", () => {
     expect(await names(`${HOME}\\Documents`)).not.toContain("Invoices");
   });
 
+  it("changes ZIP archives, but not other kinds or by moving out of them", async () => {
+    const { call } = setup();
+    const z = await call("archive_open", { providerId: "local", path: `${HOME}\\Downloads\\Press Kit.zip` });
+    expect(z.readOnlyReason).toBeNull();
+    await call("create_folder", { providerId: z.providerId, parent: "/", name: "New" });
+    const names = async () => (await call("list_directory", { providerId: z.providerId, path: "/" })).entries.map((e: { name: string }) => e.name);
+    expect(await names()).toContain("New");
+    await call("delete_entries", { providerId: z.providerId, paths: ["/New"], permanent: true });
+    expect(await names()).not.toContain("New");
+    const first = (await names())[0];
+    const move = { kind: "move", providerId: z.providerId, sources: [`/${first}`], destinationProviderId: "local", destination: HOME, policy: "ask" };
+    await expect(call("transfer_start", move)).rejects.toMatchObject({ kind: "unsupported" });
+  });
+
   it("opens archives, needs the password, and opens what it compressed", async () => {
     const { call, names, done, start } = setup();
     const z = await call("archive_open", { providerId: "local", path: `${HOME}\\Downloads\\Protected files.zip` });
@@ -219,10 +233,10 @@ describe("browser demo backend", () => {
     await expect(call("archive_unlock", { providerId: z.providerId, password: "x" })).rejects.toMatchObject({ kind: "password_required" });
     await call("archive_unlock", { providerId: z.providerId, password: "nexus" });
     expect((await read()).text).toContain("Camera");
-    await expect(call("delete_entries", { providerId: z.providerId, paths: ["/budget.csv"], permanent: true })).rejects.toMatchObject({ kind: "unsupported" });
     expect((await done(await start("compress", ["D:\\Projects\\Website"], "D:\\site.7z"))).status).toBe("completed");
     const made = await call("archive_open", { providerId: "local", path: "D:\\site.7z" });
     expect(await names("/Website", made.providerId)).toContain("index.html");
+    await expect(call("delete_entries", { providerId: made.providerId, paths: ["/Website"], permanent: true })).rejects.toMatchObject({ kind: "unsupported" });
   });
 
   it("searches by name and content", async () => {

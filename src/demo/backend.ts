@@ -49,7 +49,7 @@ const ok: Support = { level: "native" };
 const via = (note: string): Support => ({ level: "managed", note });
 const no = (reason: string): Support => ({ level: "unsupported", reason });
 const ALL: Capability[] = ["list_directory", "metadata_retrieval", "create_directory", "read_file", "write_file", "upload", "download", "copy", "move", "rename", "delete", "search", "recursive_scan", "file_preview", "file_watching", "permissions", "symbolic_links", "checksums", "version_history", "quota_information", "server_side_copy", "atomic_operations", "metadata_modification", "resumable_transfers"];
-function capabilities(kind: "local" | "smb" | "sftp" | "webdav" | "ftp" | "s3" | "archive", recycle: boolean, fat: boolean): CapabilitySet {
+function capabilities(kind: "local" | "smb" | "sftp" | "webdav" | "ftp" | "s3" | "archive", recycle: boolean, fat: boolean, readOnly = false): CapabilitySet {
   const over: Partial<Record<Capability, Support>> = {
     list_directory: ok,
     metadata_retrieval: ok,
@@ -94,7 +94,10 @@ function capabilities(kind: "local" | "smb" | "sftp" | "webdav" | "ftp" | "s3" |
     over.metadata_modification = no("An object's date is the time it was stored.");
     over.quota_information = no("S3 doesn't report free space.");
   }
-  if (kind === "archive") for (const c of ["create_directory", "rename", "delete", "move", "write_file", "upload", "metadata_modification", "permissions", "file_watching", "quota_information"] as const) over[c] = no("Archives are opened read-only.");
+  if (kind === "archive") {
+    for (const c of ["move", "write_file", "metadata_modification", "permissions", "file_watching", "quota_information"] as const) over[c] = no("Not available inside archives.");
+    for (const c of ["create_directory", "rename", "delete", "upload"] as const) over[c] = readOnly ? no("NEXUS can change ZIP archives, but not other kinds.") : via("NEXUS writes a new archive, checks it, then puts it in place of the old one.");
+  }
   return Object.fromEntries(ALL.map((c) => [c, over[c]!])) as CapabilitySet;
 }
 
@@ -148,7 +151,7 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
   };
   const writable = (providerId: string) => {
     const s = space(providerId);
-    if (s.readOnly) throw fail("unsupported", "Archives are read-only here. Extract the files to change them.");
+    if (s.readOnly) throw fail("unsupported", "Only ZIP archives can be changed. Extract the files to change them.");
     return s;
   };
   const readable = (providerId: string, n: DemoNode) => !n.locked || !!archives.get(providerId)?.info.passwordSet;
@@ -460,9 +463,9 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     const t = totals(root);
     const info: ArchiveInfo = {
       providerId: pid, name: n.name, format: n.archive.format, containerProviderId: providerId, archivePath: path, files: t.files, totalSize: t.bytes, compressedSize: n.archive.format === "ZIP" ? n.size : null,
-      unpacksToTemp: false, skippedCount: 0, encryptedFiles: [...walk(root)].filter((x) => x.locked).length, passwordSet: false, skipped: [],
+      unpacksToTemp: false, skippedCount: 0, encryptedFiles: [...walk(root)].filter((x) => x.locked).length, passwordSet: false, skipped: [], readOnlyReason: n.archive.format === "ZIP" ? null : `NEXUS can change ZIP archives, but not ${n.archive.format} archives.`,
     };
-    archives.set(pid, { info, space: new Space(pid, new Map([["/", root]]), false, true), password: n.archive.password, source: n });
+    archives.set(pid, { info, space: new Space(pid, new Map([["/", root]]), false, n.archive.format !== "ZIP"), password: n.archive.password, source: n });
     return info;
   };
   const archive = (pid: string) => archives.get(pid) ?? (() => { throw fail("not_connected", "This archive is closed.", "Open the archive file again from its folder."); })();
@@ -535,10 +538,10 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     },
     stat_entry: ({ providerId, path }) => space(providerId).entry(space(providerId).get(path)),
     get_capabilities: ({ providerId, path }) => {
-      space(providerId);
+      const s = space(providerId);
       const kind = providerId.split(":")[0] as "local" | "smb" | "sftp" | "webdav" | "ftp" | "s3" | "archive";
       const usb = kind === "local" && path.toUpperCase().startsWith("E:");
-      return capabilities(kind, kind === "local" && !usb, usb);
+      return capabilities(kind, kind === "local" && !usb, usb, s.readOnly);
     },
     create_folder: ({ providerId, parent, name }) => {
       const s = writable(providerId);
@@ -677,7 +680,7 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
       const s = space(providerId);
       const wid = id();
       watches.set(wid, { space: s, path });
-      return { id: wid, mode: s.readOnly ? "none" : providerId.startsWith("sftp:") ? "poll" : "notify" };
+      return { id: wid, mode: providerId.startsWith("archive:") ? "none" : providerId.startsWith("sftp:") ? "poll" : "notify" };
     },
     watch_stop: ({ id: wid }) => void watches.delete(wid),
 
@@ -702,7 +705,10 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
 
     // Archives
     archive_open: ({ providerId, path }) => ({ ...openArchive(providerId, path) }),
-    archives_list: () => [...archives.values()].map((a) => ({ ...a.info })),
+    archives_list: () => [...archives.values()].map((a) => {
+      const t = totals(a.source.archive!.root);
+      return { ...a.info, files: t.files, totalSize: t.bytes };
+    }),
     archive_unlock: ({ providerId, password }) => {
       const a = archive(providerId);
       if (password !== a.password) throw fail("password_required", `That password is not correct. (In this demo it is "${DEMO_ZIP_PASSWORD}".)`);

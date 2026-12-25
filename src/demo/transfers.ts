@@ -2,7 +2,7 @@
 // The steps (plan, conflicts, verify) follow the desktop app; speed is simulated.
 import { isFinished, type Conflict, type ConflictAction, type ConflictPolicy, type HistoryEntry, type TransferJob, type TransferKind, type VerifyMode } from "../types/nexus";
 import { baseName, parentOf } from "../lib/paths";
-import { fail, isWithin, makeNode, totals, type DemoNode, type Space } from "./vfs";
+import { fail, isWithin, makeNode, totals, walk, type DemoNode, type Space } from "./vfs";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const FORMATS: [string, string][] = [[".tar.gz", "TAR.GZ"], [".tar.bz2", "TAR.BZ2"], [".tar.xz", "TAR.XZ"], [".tar.zst", "TAR.ZST"], [".tar", "TAR"], [".7z", "7z"], [".zip", "ZIP"]];
@@ -118,8 +118,10 @@ export class DemoTransfers {
     if (sources.length === 0) throw fail("invalid_path", "Nothing was selected to transfer.");
     const src = this.space(providerId);
     const dst = this.space(destProvider);
-    if (dst.readOnly) throw fail("unsupported", "Archives are read-only here. Choose a normal folder as the destination.");
-    if (kind === "move" && src.readOnly) throw fail("unsupported", "Files can't be moved out of an archive. Copy them instead.");
+    if (dst.readOnly) throw fail("unsupported", "Only ZIP archives can be changed. Choose a normal folder as the destination.");
+    const inArchive = (id: string) => id.startsWith("archive:");
+    if (kind === "move" && providerId !== destProvider && (inArchive(providerId) || inArchive(destProvider))) throw fail("unsupported", "Files can be copied into and out of an archive, not moved.");
+    if (kind === "copy" && inArchive(destProvider) && [...walk(dst.getDir("/"))].some((n) => n.locked)) throw fail("unsupported", "Files in this archive are password-protected, but NEXUS can't encrypt files it adds: anyone could read them without the password.");
     if (kind === "compress") {
       if (!dst.windows) throw fail("unsupported", "Archives can be made on this PC or an SMB share.");
       if (!FORMATS.some(([e]) => destination.toLowerCase().endsWith(e))) throw fail("invalid_path", "End the name with .zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz or .tar.zst.");

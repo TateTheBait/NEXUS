@@ -386,7 +386,7 @@ export interface DuplicateReport {
   reclaimableBytes: number;
 }
 
-/** An opened archive (ZIP, RAR, 7z, TAR…), browsed as a read-only provider `archive:<n>`. */
+/** An opened archive (ZIP, RAR, 7z, TAR…), browsed as a provider `archive:<n>`. */
 export interface ArchiveInfo {
   providerId: string;
   name: string;
@@ -406,6 +406,8 @@ export interface ArchiveInfo {
   encryptedFiles: number;
   /** A password has been entered (kept in memory by the backend, never sent back). */
   passwordSet: boolean;
+  /** Why it can't be changed; null for ZIP archives that can. */
+  readOnlyReason: string | null;
   skipped: string[];
 }
 

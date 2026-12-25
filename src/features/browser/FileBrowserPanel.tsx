@@ -158,7 +158,8 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
 
   /** `drag` null: files from another program, whose paths aren't known before the drop. */
   const canDropInto = (target: string, drag: DragPayload | null) => {
-    if (!drag) return !isArchiveProvider(providerId);
+    if (isArchiveProvider(providerId) && !can("create_directory")) return false;
+    if (!drag) return true;
     if (drag.providerId !== providerId) return true;
     if (samePath(drag.sourceFolder, target)) return false;
     return !drag.paths.some((p) => samePath(p, target));
@@ -355,9 +356,10 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
       {archive && (
         <div className="flex items-center gap-2 border-b border-line bg-bg-2 px-3 py-1 text-[12px] text-fg-2">
           <Archive size={13} className="shrink-0 text-fg-3" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">
-            Read-only {archive.format} archive · {archive.files.toLocaleString()} files · {formatBytes(archive.totalSize)}
-            {archive.compressedSize != null && ` (${formatBytes(archive.compressedSize)} compressed)`}. Copy or drag items out to extract them
+          <span className="min-w-0 flex-1 truncate" title={archive.readOnlyReason ?? undefined}>
+            {archive.readOnlyReason ? "Read-only " : ""}
+            {archive.format} archive · {archive.files.toLocaleString()} files · {formatBytes(archive.totalSize)}
+            {archive.compressedSize != null && ` (${formatBytes(archive.compressedSize)} compressed)`}. {archive.readOnlyReason ? "Copy or drag items out to extract them" : "Copy items out to extract them, or in to add them"}
             {archive.unpacksToTemp ? "; the first extraction unpacks the archive to a temporary folder." : "; each file is checked against the archive's CRC-32."}
           </span>
           {archive.encryptedFiles > 0 &&

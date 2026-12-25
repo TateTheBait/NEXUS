@@ -1,5 +1,6 @@
 //! Archives (ZIP, RAR, 7z, TAR and compressed TARs, single .gz/.bz2/.xz/.zst
-//! files), browsed as read-only folders and extracted through the transfer queue.
+//! files), browsed as folders and extracted through the transfer queue. ZIP archives can
+//! also be changed (see `rewrite.rs`); the others are read-only.
 //!
 //! Safety rules, for every format:
 //! - Every entry name is checked when the archive is opened. Absolute paths,
@@ -38,7 +39,7 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use zeroize::Zeroizing;
 
 const MAX_ENTRIES: usize = 2_000_000;
@@ -191,6 +192,8 @@ pub struct ArchiveInfo {
     pub encrypted_files: u64,
     /// Whether a password has been entered for this archive (it is never sent back).
     pub password_set: bool,
+    /// Why the archive can't be changed; `None` if it can.
+    pub read_only_reason: Option<String>,
 }
 
 pub struct ArchiveIndex {
@@ -564,6 +567,7 @@ impl ArchiveIndex {
             skipped,
             encrypted_files: nodes.values().filter(|n| n.encrypted && n.unreadable.is_none()).count() as u64,
             password_set: false,
+            read_only_reason: if format == Format::Zip { rewrite::refusal(&archive) } else { Some(format!("NEXUS can change ZIP archives, but not {} archives.", format.label())) },
         };
         let cache_root = process_cache().join(pid.replace(':', "-"));
         // A password that opened an encrypted file list is the archive's password.
@@ -670,9 +674,20 @@ impl ArchiveIndex {
             created: None,
             hidden: false,
             system: false,
-            readonly: true,
+            readonly: self.info.read_only_reason.is_some(),
             online_only: false,
         }
+    }
+
+    /// The item at this path, whatever the case of its letters: extracted to Windows, two names
+    /// that differ only in that would be one file.
+    fn actual(&self, path: &str) -> Option<String> {
+        if self.nodes.contains_key(path) {
+            return Some(path.to_string());
+        }
+        let dir = parent(path).map(|p| if p == "/" { Some(p) } else { self.actual(&p) })??;
+        let name = base_name(path)?.to_lowercase();
+        self.children.get(&dir)?.iter().find(|c| base_name(c).is_some_and(|n| n.to_lowercase() == name)).cloned()
     }
 
     fn check_unchanged(&self) -> io::Result<()> {
@@ -1055,7 +1070,7 @@ impl<R: Read> Read for ZipCryptoReader<R> {
 }
 
 fn read_only() -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, "Archives are read-only in NEXUS. Extract the files, change them, then make a new archive.")
+    io::Error::new(io::ErrorKind::PermissionDenied, "Nothing can be moved out of an archive or edited inside it. Copy the files out instead.")
 }
 
 fn io_to_nexus(e: io::Error, op: &str, pid: &str) -> NexusError {
@@ -1074,10 +1089,82 @@ fn io_to_nexus(e: io::Error, op: &str, pid: &str) -> NexusError {
 
 // ---- Provider ------------------------------------------------------------------
 
-pub struct ArchiveProvider(pub Arc<ArchiveIndex>);
+/// An archive opened as a folder. Changing it replaces the index; the id stays.
+pub struct OpenArchive {
+    pid: String,
+    index: RwLock<Arc<ArchiveIndex>>,
+    /// Held while the archive is being changed.
+    changing: Mutex<()>,
+}
 
-pub fn capabilities(format: Format) -> CapabilitySet {
-    let ro = "Archives are read-only in NEXUS. Extract, change the files, then make a new archive.";
+impl OpenArchive {
+    fn new(index: ArchiveIndex) -> Self {
+        Self { pid: index.pid.clone(), index: RwLock::new(Arc::new(index)), changing: Mutex::new(()) }
+    }
+
+    fn now(&self) -> Arc<ArchiveIndex> {
+        self.index.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn info(&self) -> ArchiveInfo {
+        self.now().info()
+    }
+
+    /// The path of the item already there under this name, if any.
+    pub fn existing(&self, path: &str) -> Option<String> {
+        self.now().actual(path)
+    }
+
+    /// Refuses if the archive can't be changed, or can't take new files.
+    pub fn check_writable(&self, adding: bool) -> NexusResult<()> {
+        let info = self.info();
+        let err = |m: String, hint: &str| Err(NexusError::new(ErrorKind::Unsupported, m).op("change_archive").provider(&self.pid).hint(hint));
+        if let Some(why) = info.read_only_reason {
+            return err(format!("This archive can't be changed. {why}"), "Extract the files, change them, then make a new archive.");
+        }
+        if adding && info.encrypted_files > 0 {
+            return err("Files in this archive are password-protected, but NEXUS can't encrypt files it adds: anyone could read them without the password.".into(), "Put them in an archive of their own.");
+        }
+        Ok(())
+    }
+
+    /// Change the archive (blocking, and as long as writing all of it takes).
+    pub fn change(&self, c: &Changes, source: rewrite::Source, total: &mut dyn FnMut(u64), tick: rewrite::Tick) -> NexusResult<()> {
+        self.check_writable(!c.files.is_empty())?;
+        let _one = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        let old = self.now();
+        rewrite::apply(&old, c, source, total, tick).map_err(|e| e.provider(&self.pid))?;
+        let password = old.password.lock().unwrap().clone();
+        let new = ArchiveIndex::build(old.pid.clone(), old.info.container_provider_id.clone(), old.archive.clone(), old.format, password)?;
+        *self.index.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
+        Ok(())
+    }
+
+    /// A change that adds no file contents.
+    pub fn change_names(&self, c: &Changes) -> NexusResult<()> {
+        self.change(c, &mut |_| Err(io::ErrorKind::Unsupported.into()), &mut |_| {}, &mut |_| Ok(()))
+    }
+
+    /// Where `path` ends up with the new name; refuses one that is taken.
+    fn renamed(&self, path: &str, new_name: &str) -> NexusResult<(String, String)> {
+        let z = self.now();
+        let (_, from) = z.node(path).map_err(|e| io_to_nexus(e, "rename", &self.pid))?;
+        let name = new_name.trim();
+        validate_entry_name(name).map_err(|e| e.op("rename"))?;
+        let dir = parent(&from).ok_or_else(|| NexusError::new(ErrorKind::InvalidPath, "The archive itself can't be renamed from inside it.").op("rename"))?;
+        let to = join(&dir, name);
+        if z.actual(&to).is_some_and(|there| there != from) {
+            return Err(NexusError::new(ErrorKind::AlreadyExists, format!("An item named \"{name}\" already exists in this folder.")).op("rename"));
+        }
+        Ok((from, to))
+    }
+}
+
+pub struct ArchiveProvider(pub Arc<OpenArchive>);
+
+pub fn capabilities(format: Format, read_only: Option<&str>) -> CapabilitySet {
+    let ro = format!("{} Extract the files, change them, then make a new archive.", read_only.unwrap_or_default());
+    let change = |what: &str| if read_only.is_some() { Support::unsupported(ro.clone()) } else { Support::managed(format!("{what} NEXUS writes a new archive next to this one, checks it, then puts it in its place.")) };
     let copy = match format {
         Format::Zip => "Extract by copying out through the transfer queue. Each file is checked against the archive's CRC-32 and declared size.".to_string(),
         f => format!(
@@ -1091,7 +1178,12 @@ pub fn capabilities(format: Format) -> CapabilitySet {
         Capability::Copy | Capability::Download => Support::managed(copy.clone()),
         Capability::Checksums if format == Format::Zip => Support::managed("Every file is verified against the CRC-32 stored in the archive while it is extracted."),
         Capability::Checksums => Support::managed("The archive format's own checksums are verified while it is decoded."),
-        Capability::CreateDirectory | Capability::Rename | Capability::Delete | Capability::Move | Capability::WriteFile | Capability::Upload | Capability::MetadataModification => Support::unsupported(ro),
+        Capability::CreateDirectory => change("New folders and added files."),
+        Capability::Rename => change("Files and folders can be renamed."),
+        Capability::Delete => change("Deleted files are gone for good; archives have no Recycle Bin."),
+        Capability::Upload => change("Copy files in through the transfer queue."),
+        Capability::Move => Support::unsupported("Files can be dragged to another folder of the same ZIP archive, but not moved out of one. Copy them out, then delete them here."),
+        Capability::WriteFile | Capability::MetadataModification => Support::unsupported("Extract the file, change it, then copy it back into the archive."),
         Capability::SymbolicLinks => Support::unsupported("Link entries are never extracted."),
         Capability::ReadFile | Capability::FilePreview => Support::managed("Previews of text and images inside the archive (non-ZIP archives are unpacked to the temporary folder first)."),
         Capability::Search => Support::managed("Search by name or by text inside the archive's files (F3); files are decoded as they are searched."),
@@ -1103,28 +1195,80 @@ pub fn capabilities(format: Format) -> CapabilitySet {
 #[async_trait]
 impl StorageProvider for ArchiveProvider {
     fn info(&self) -> ProviderInfo {
-        ProviderInfo { id: self.0.pid.clone(), kind: ProviderKind::Archive, display_name: self.0.info.name.clone() }
+        ProviderInfo { id: self.0.pid.clone(), kind: ProviderKind::Archive, display_name: self.0.now().info.name.clone() }
     }
 
     async fn capabilities(&self, _path: &str) -> NexusResult<CapabilitySet> {
-        Ok(capabilities(self.0.format))
+        let z = self.0.now();
+        Ok(capabilities(z.format, z.info.read_only_reason.as_deref()))
     }
 
     async fn list_dir(&self, path: &str) -> NexusResult<Listing> {
-        let z = &self.0;
+        let z = self.0.now();
         let (_, p) = z.node(path).map_err(|e| io_to_nexus(e, "list_directory", &z.pid))?;
         let items = z.list(&p).map_err(|e| io_to_nexus(e, "list_directory", &z.pid))?;
         Ok(Listing { provider_id: z.pid.clone(), parent: parent(&p), entries: items.into_iter().map(|(k, n)| z.entry(&k, n)).collect(), path: p, skipped: 0 })
     }
 
     async fn stat(&self, path: &str) -> NexusResult<Entry> {
-        let z = &self.0;
+        let z = self.0.now();
         let (n, p) = z.node(path).map_err(|e| io_to_nexus(e, "stat", &z.pid))?;
         Ok(z.entry(&p, n))
     }
+
+    async fn create_dir(&self, parent: &str, name: &str) -> NexusResult<Entry> {
+        let (a, dir, name) = (self.0.clone(), parent.to_string(), name.trim().to_string());
+        let path = crate::providers::local::run_blocking(move || {
+            validate_entry_name(&name).map_err(|e| e.op("create_folder"))?;
+            let z = a.now();
+            let (n, dir) = z.node(&dir).map_err(|e| io_to_nexus(e, "create_folder", &a.pid))?;
+            let path = join(&dir, &name);
+            if !n.is_dir || z.actual(&path).is_some() {
+                return Err(NexusError::new(ErrorKind::AlreadyExists, format!("An item named \"{name}\" already exists in this folder.")).op("create_folder"));
+            }
+            a.change_names(&Changes { folders: vec![(path.clone(), Some(crate::undo::now_ms()))], ..Default::default() })?;
+            Ok(path)
+        })
+        .await?;
+        self.stat(&path).await
+    }
+
+    async fn rename(&self, path: &str, new_name: &str) -> NexusResult<Entry> {
+        let (a, path, name) = (self.0.clone(), path.to_string(), new_name.to_string());
+        let to = crate::providers::local::run_blocking(move || {
+            let (from, to) = a.renamed(&path, &name)?;
+            if from != to {
+                a.change_names(&Changes { moves: vec![(from, to.clone())], ..Default::default() })?;
+            }
+            Ok(to)
+        })
+        .await?;
+        self.stat(&to).await
+    }
+
+    async fn delete(&self, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
+        if !permanent {
+            return Err(NexusError::new(ErrorKind::Unsupported, "Archives have no Recycle Bin.").op("delete").provider(&self.0.pid));
+        }
+        let a = self.0.clone();
+        crate::providers::local::run_blocking(move || {
+            let z = a.now();
+            let mut delete = vec![];
+            for p in paths {
+                let (_, p) = z.node(&p).map_err(|e| io_to_nexus(e, "delete", &a.pid))?;
+                if p == "/" {
+                    return Err(NexusError::new(ErrorKind::InvalidPath, "The archive itself can't be deleted from inside it.").op("delete"));
+                }
+                delete.push(p);
+            }
+            a.change_names(&Changes { delete: delete.clone(), ..Default::default() })?;
+            Ok(crate::ops::DeleteReport { deleted: delete, failed: vec![], recycled: false })
+        })
+        .await
+    }
 }
 
-pub struct ArchiveFs(pub Arc<ArchiveIndex>);
+pub struct ArchiveFs(pub Arc<OpenArchive>);
 
 impl Vfs for ArchiveFs {
     fn provider_id(&self) -> &str {
@@ -1148,11 +1292,16 @@ impl Vfs for ArchiveFs {
     fn normalize(&self, path: &str) -> io::Result<String> {
         normalize(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.message))
     }
+    fn archive(&self) -> Option<Arc<OpenArchive>> {
+        Some(self.0.clone())
+    }
     fn can_rename(&self, _: &str, _: &str) -> bool {
         false
     }
     fn lstat(&self, path: &str) -> io::Result<Option<VStat>> {
-        match self.0.node(path) {
+        let z = self.0.now();
+        let found = z.node(path);
+        match found {
             Ok((n, _)) => Ok(Some(VStat { kind: if n.is_dir { VKind::Dir } else { VKind::File }, size: n.size, modified: n.modified })),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
@@ -1161,6 +1310,7 @@ impl Vfs for ArchiveFs {
     fn list(&self, path: &str) -> io::Result<Vec<(String, VStat)>> {
         Ok(self
             .0
+            .now()
             .list(path)?
             .into_iter()
             .map(|(k, n)| (base_name(&k).unwrap_or_default(), VStat { kind: if n.is_dir { VKind::Dir } else { VKind::File }, size: n.size, modified: n.modified }))
@@ -1179,11 +1329,11 @@ impl Vfs for ArchiveFs {
         Err(read_only())
     }
     fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>> {
-        self.0.open_entry(path)
+        self.0.now().open_entry(path)
     }
     /// Files taken out of a downloaded archive are downloads too.
     fn origin_mark(&self, _: &str) -> Option<Vec<u8>> {
-        crate::transfer::vfs::zone_mark(&self.0.archive)
+        crate::transfer::vfs::zone_mark(&self.0.now().archive)
     }
     fn create(&self, _: &str) -> io::Result<Box<dyn VWrite>> {
         Err(read_only())
@@ -1194,7 +1344,7 @@ impl Vfs for ArchiveFs {
 
 pub struct ArchiveManager {
     registry: Arc<ProviderRegistry>,
-    open: Mutex<HashMap<String, Arc<ArchiveIndex>>>,
+    open: Mutex<HashMap<String, Arc<OpenArchive>>>,
 }
 
 impl ArchiveManager {
@@ -1231,7 +1381,7 @@ impl ArchiveManager {
         })?;
         let key = archive.to_string_lossy().to_lowercase();
         if let Some(z) = self.open.lock().unwrap().get(&key).cloned() {
-            if z.check_unchanged().is_ok() && self.registry.get(&z.pid).is_ok() {
+            if z.now().check_unchanged().is_ok() && self.registry.get(&z.pid).is_ok() {
                 return Ok(z.info());
             }
         }
@@ -1240,7 +1390,7 @@ impl ArchiveManager {
         let z = tokio::task::spawn_blocking(move || ArchiveIndex::build(p2, c2, archive, format, password))
             .await
             .map_err(|e| NexusError::new(ErrorKind::Internal, "Opening the archive failed unexpectedly.").with_detail(e.to_string()))??;
-        let z = Arc::new(z);
+        let z = Arc::new(OpenArchive::new(z));
         if let Some(old) = self.open.lock().unwrap().insert(key, z.clone()) {
             self.registry.remove(&old.pid);
         }
@@ -1252,7 +1402,7 @@ impl ArchiveManager {
         self.open.lock().unwrap().values().map(|z| z.info()).collect()
     }
 
-    fn get(&self, provider_id: &str) -> NexusResult<Arc<ArchiveIndex>> {
+    fn get(&self, provider_id: &str) -> NexusResult<Arc<OpenArchive>> {
         self.open
             .lock()
             .unwrap()
@@ -1265,13 +1415,13 @@ impl ArchiveManager {
     /// Check and keep the password for an open archive (blocking: may decrypt a file).
     pub fn unlock(&self, provider_id: &str, password: Zeroizing<String>) -> NexusResult<ArchiveInfo> {
         let z = self.get(provider_id)?;
-        z.unlock(password)?;
+        z.now().unlock(password)?;
         Ok(z.info())
     }
 
     pub fn lock(&self, provider_id: &str) -> NexusResult<ArchiveInfo> {
         let z = self.get(provider_id)?;
-        z.lock();
+        z.now().lock();
         Ok(z.info())
     }
 
@@ -1286,7 +1436,11 @@ impl ArchiveManager {
     }
 }
 
+mod rewrite;
 mod winzip_aes;
+pub use rewrite::{Changes, NewFile};
 
+#[cfg(test)]
+mod rewrite_tests;
 #[cfg(test)]
 mod tests;

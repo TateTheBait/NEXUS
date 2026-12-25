@@ -5,12 +5,14 @@ import { baseName, parentOf, samePath, volumeRoot } from "../../lib/paths";
 import { queryClient } from "../../lib/queryClient";
 import { confirmDialog, promptDialog, toast, toastError, useUi, type ClipboardState } from "../../stores/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { usesWindowsPaths, type Entry, type TransferKind, type WindowsClipboard } from "../../types/nexus";
+import { isArchiveProvider, usesWindowsPaths, type Entry, type TransferKind, type WindowsClipboard } from "../../types/nexus";
 import { qk } from "../queries";
 import { getDockApi } from "../workspace/dock";
 
 export function refreshFolder(providerId: string, path: string | null | undefined) {
   if (!path) return;
+  // The bar above an archive's files tells how many there are.
+  if (isArchiveProvider(providerId)) queryClient.invalidateQueries({ queryKey: qk.archives });
   queryClient.invalidateQueries({
     queryKey: ["listing", providerId],
     predicate: (q) => {
@@ -121,7 +123,7 @@ export async function deleteEntries(providerId: string, entries: Pick<Entry, "na
           title: "Delete permanently?",
           body: opts.permanent
             ? `${what} will be deleted permanently. This can't be undone.`
-            : `This drive has no Recycle Bin, so ${what} will be deleted permanently. This can't be undone.`,
+            : `${isArchiveProvider(providerId) ? "Archives have" : "This drive has"} no Recycle Bin, so ${what} will be deleted permanently. This can't be undone.`,
           details: entries.slice(0, 8).map((e) => e.name).concat(entries.length > 8 ? [`…and ${entries.length - 8} more`] : []),
           confirmLabel: "Delete permanently",
           destructive: true,

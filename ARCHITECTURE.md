@@ -156,8 +156,14 @@ IDs come from `NEXUS_ONEDRIVE_CLIENT_ID`, `NEXUS_DROPBOX_CLIENT_ID` and
 without one isn't offered.
 
 ## Archives
+Only ZIP archives can be changed (`archive/rewrite.rs`). A `Changes` value lists deletes, moves, new
+folders and new files; all of it becomes one new archive next to the old one, which is read back and
+compared before it replaces it. Records are copied as bytes, so nothing NEXUS doesn't know is lost.
+`OpenArchive` then swaps its index and keeps its id. Copies into an archive are one job
+(`transfer/into_archive.rs`), not a write per file.
+
 `archive.rs` opens an archive file into an in-memory index (names validated once, unsafe ones dropped
-and reported) and registers a read-only provider `archive:<n>` plus a `Vfs` for the transfer engine.
+and reported) and registers a provider `archive:<n>` plus a `Vfs` for the transfer engine.
 ZIP entries are read in place (seek + inflate, size and CRC-32 checked). Other formats are decoded
 from the start once into `%TEMP%\NEXUS-archives\<pid>\archive-<n>` (free space checked first, every
 file size-checked) and read from there; the folder is deleted when the index is dropped, and folders of

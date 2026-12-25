@@ -57,7 +57,7 @@ impl Read for Feed<'_> {
 }
 
 /// Marks the error a Feed returns when the user cancels.
-const CANCEL_MARK: &str = "nexus: cancelled";
+pub(super) const CANCEL_MARK: &str = "nexus: cancelled";
 
 /// TAR compressors, each finished explicitly so a failed final write is never ignored.
 enum Enc {
@@ -115,18 +115,18 @@ fn nt_time(ms: i64) -> Option<sevenz_rust2::NtTime> {
 
 const LARGE_FILE: u64 = 0xFFFF_FFFF;
 
-struct Item {
-    src: String,
+pub(super) struct Item {
+    pub(super) src: String,
     /// Name inside the archive, `/`-separated.
-    name: String,
-    is_dir: bool,
-    size: u64,
-    modified: Option<i64>,
+    pub(super) name: String,
+    pub(super) is_dir: bool,
+    pub(super) size: u64,
+    pub(super) modified: Option<i64>,
 }
 
 /// ZIP stores local wall-clock time.
 #[cfg(windows)]
-fn zip_time(ms: Option<i64>) -> Option<zip::DateTime> {
+pub(crate) fn zip_time(ms: Option<i64>) -> Option<zip::DateTime> {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
     use windows_sys::Win32::System::Time::FileTimeToSystemTime;
@@ -142,7 +142,7 @@ fn zip_time(ms: Option<i64>) -> Option<zip::DateTime> {
 }
 
 #[cfg(not(windows))]
-fn zip_time(_: Option<i64>) -> Option<zip::DateTime> {
+pub(crate) fn zip_time(_: Option<i64>) -> Option<zip::DateTime> {
     None
 }
 
@@ -185,11 +185,11 @@ impl Runner {
         }
     }
 
-    pub(super) fn run_compress(mut self) {
-        self.mgr.update(self.id, true, |s| s.status = JobStatus::Planning);
+    /// Everything selected, with names inside the archive that begin with `prefix`.
+    pub(super) fn collect_all(&mut self, prefix: &str) -> Vec<Item> {
         let mut items = vec![];
         for src in self.sources.clone() {
-            let Some(name) = self.src_fs.file_name(&src) else { continue };
+            let Some(name) = self.src_fs.file_name(&src).map(|n| format!("{prefix}{n}")) else { continue };
             match self.src_fs.lstat(&src) {
                 Ok(Some(st)) if st.kind == VKind::Dir => {
                     items.push(Item { src: src.clone(), name: name.clone(), is_dir: true, size: 0, modified: st.modified });
@@ -204,6 +204,12 @@ impl Runner {
                 Err(e) => self.issue(false, &src, io_msg(&e, &src)),
             }
         }
+        items
+    }
+
+    pub(super) fn run_compress(mut self) {
+        self.mgr.update(self.id, true, |s| s.status = JobStatus::Planning);
+        let items = self.collect_all("");
         if self.cancelled() {
             return self.mgr.finish(self.id, JobStatus::Cancelled, None);
         }

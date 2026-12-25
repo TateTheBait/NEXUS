@@ -58,6 +58,10 @@ pub trait Vfs: Send + Sync {
     /// Rename. With `replace` an existing file at `to` is replaced; without it, an
     /// existing item at `to` makes this fail with `AlreadyExists`, checked by the
     /// system in the same step where possible (never a silent overwrite).
+    /// An archive opened as a folder: it is changed as a whole, not file by file.
+    fn archive(&self) -> Option<std::sync::Arc<crate::archive::OpenArchive>> {
+        None
+    }
     fn rename(&self, from: &str, to: &str, replace: bool) -> io::Result<()>;
     fn remove_file(&self, path: &str) -> io::Result<()>;
     fn remove_dir(&self, path: &str) -> io::Result<()>;

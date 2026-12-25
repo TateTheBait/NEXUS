@@ -73,7 +73,7 @@ See ARCHITECTURE.md. Additions this phase:
 - Tab windows: `src-tauri/src/windows.rs` (`open_tab_window`, `send_to_main`, `request_dock`) and
   `src/features/workspace/TabWindow.tsx`. A tab window holds one tab and its own workspace store in
   sessionStorage; the main window stays the control panel.
-- Archives: `src-tauri/src/archive.rs` — one read-only provider `archive:<n>` per opened archive and a
+- Archives: `src-tauri/src/archive.rs` — one provider `archive:<n>` per opened archive and a
   `Vfs` so the transfer engine extracts with its usual temp-file → verify → rename rules.
   Libraries: `zip`, `unrar` (RARLAB's UnRAR source, extract-only license), `sevenz-rust2`, `tar`,
   `flate2`, `bzip2`, `lzma-rust2`, `zstd`.
