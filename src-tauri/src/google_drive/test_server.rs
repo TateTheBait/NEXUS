@@ -52,6 +52,8 @@ pub struct State {
     pub full: bool,
     pub page: usize,
     pub others: Vec<String>,
+    /// Documents that were converted.
+    pub converted: Vec<String>,
 }
 
 impl State {
@@ -281,6 +283,15 @@ fn answer(st: &mut State, method: &str, url: &Url, headers: &HashMap<String, Str
     }
     let upload = url.path().strip_prefix("/upload");
     let path = upload.unwrap_or(url.path()).strip_prefix("/drive/v3/").unwrap();
+    if let Some(id) = path.strip_prefix("files/").and_then(|p| p.strip_suffix("/export")) {
+        if st.nodes[id].data.is_empty() {
+            return no(403, "exportSizeLimitExceeded");
+        }
+        st.converted.push(q["mimeType"].clone());
+        // Never the same twice.
+        let body = [&st.nodes[id].data[..], &vec![b'.'; st.converted.len()]].concat();
+        return Reply { status: 200, headers: String::new(), body };
+    }
     let id = path.strip_prefix("files/").map(|i| if i == "root" { "0ROOT".to_string() } else { i.to_string() });
     if id.as_ref().is_some_and(|i| i != "0ROOT" && !st.nodes.contains_key(i)) {
         return no(404, "notFound");

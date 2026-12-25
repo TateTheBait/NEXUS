@@ -92,6 +92,7 @@ fn item(v: &Value) -> io::Result<Item> {
         children: v["folder"]["childCount"].as_u64(),
         hash: v["file"]["hashes"]["quickXorHash"].as_str().map(Into::into),
         rev: String::new(),
+        saves_as: None,
     })
 }
 

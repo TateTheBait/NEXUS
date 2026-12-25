@@ -139,6 +139,7 @@ Offered only in builds made with NEXUS's own Google client ID.
 - "The Google Drive API isn't switched on": the owner has to enable it in the Google Cloud project.
 - `Report [x7Kq2pAb].pdf`: another item in the folder has the same name. The code is the end of the item's id. "Google
   Drive has several items called …": rename them, then use the plain name.
-- Google Docs, Sheets and Slides are shown but can't be opened or copied. A move leaves them in Google Drive.
+- Google Docs, Sheets, Slides and Drawings can't be opened directly. Copy them to this PC to get Word, Excel, PowerPoint
+  or PDF files (Google allows up to 10 MB each). A move out of Google Drive leaves them there, because the copy is a conversion.
 - Items with `/` in their name are not shown, only counted.
 - Only My Drive. Shared drives and "Shared with me" are not shown; shortcuts are not followed.

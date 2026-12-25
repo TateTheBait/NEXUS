@@ -77,6 +77,8 @@ pub struct Item {
     pub hash: Option<String>,
     /// Changes with the contents; empty if the service has none that NEXUS uses.
     pub rev: String,
+    /// Not a file, but the service can save it as one with this ending.
+    pub saves_as: Option<&'static str>,
 }
 
 /// What every connected drive has.
@@ -90,6 +92,14 @@ pub struct Base {
     /// The folder to show first.
     start: String,
     held: Mutex<HashMap<String, Held>>,
+    /// The last few documents that were saved as files.
+    exports: Mutex<Vec<Export>>,
+}
+
+struct Export {
+    id: String,
+    modified: Option<i64>,
+    data: Arc<Vec<u8>>,
 }
 
 pub trait Hash: Send {
@@ -131,6 +141,10 @@ pub trait Drive: Send + Sync + Sized + 'static {
         Ok(())
     }
     fn read(&self, path: &str, offset: u64) -> io::Result<Box<dyn Read + Send>>;
+    /// The file an item with `saves_as` becomes.
+    fn export(&self, _item: &Item) -> io::Result<Vec<u8>> {
+        Err(K::Unsupported.into())
+    }
     fn space(&self) -> io::Result<Option<Space>>;
     /// Start sending a file. `old` is what it may replace, and nothing else.
     fn begin(self: &Arc<Self>, dst: &str, size: u64, modified: Option<i64>, old: Option<&Item>) -> io::Result<Box<dyn Session>>;
@@ -232,7 +246,8 @@ impl Base {
             who: String::new(),
             id: String::new(),
             start: p.start_path.clone().unwrap_or_else(|| "/".into()),
-            held: Mutex::new(HashMap::new()),
+            held: Mutex::default(),
+            exports: Mutex::default(),
         }
     }
 
@@ -542,6 +557,33 @@ impl<D: Drive> StorageProvider for CloudProvider<D> {
     }
 }
 
+/// Between a document's path and the name of the file it is saved as. No real path has it.
+const AS: &str = "//";
+
+/// The document at `path` as a file. The service makes a new one every time, a little
+/// different and of a size nobody knows before, so one transfer has to see the same one.
+fn exported<D: Drive>(d: &D, path: &str) -> io::Result<Option<(VStat, Arc<Vec<u8>>)>> {
+    let Some(i) = d.item(path)? else { return Ok(None) };
+    if i.saves_as.is_none() {
+        return Err(io::Error::new(K::InvalidData, "It is no longer a document"));
+    }
+    let seen = || d.base().exports.lock().unwrap().iter().find(|e| e.id == i.id && e.modified == i.modified).map(|e| e.data.clone());
+    let data = match seen() {
+        Some(data) => data,
+        None => {
+            let data = Arc::new(d.export(&i)?);
+            let mut all = d.base().exports.lock().unwrap();
+            all.retain(|e| e.id != i.id);
+            if all.len() >= 6 {
+                all.remove(0);
+            }
+            all.push(Export { id: i.id.clone(), modified: i.modified, data: data.clone() });
+            data
+        }
+    };
+    Ok(Some((VStat { kind: VKind::File, size: data.len() as u64, modified: i.modified }, data)))
+}
+
 // ---- Vfs (for the transfer engine) ------------------------------------------------------------
 
 pub struct CloudFs<D>(pub Arc<D>);
@@ -582,6 +624,9 @@ impl<D: Drive> Vfs for CloudFs<D> {
     fn lstat(&self, path: &str) -> io::Result<Option<VStat>> {
         if let Some(h) = self.0.base().held.lock().unwrap().get(path) {
             return Ok(Some(VStat { kind: VKind::File, size: h.size, modified: h.modified }));
+        }
+        if let Some((doc, _)) = path.split_once(AS) {
+            return Ok(exported(self.0.as_ref(), doc)?.map(|e| e.0));
         }
         Ok(self.0.item(path)?.as_ref().map(vstat))
     }
@@ -642,10 +687,22 @@ impl<D: Drive> Vfs for CloudFs<D> {
         })
     }
     fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>> {
-        self.0.read(path, 0)
+        self.open_read_at(path, 0)
     }
     fn open_read_at(&self, path: &str, offset: u64) -> io::Result<Box<dyn Read + Send>> {
+        if let Some((doc, _)) = path.split_once(AS) {
+            let (_, data) = exported(self.0.as_ref(), doc)?.ok_or_else(|| missing(self.0.service()))?;
+            let rest = data.get(offset as usize..).ok_or(K::UnexpectedEof)?;
+            return Ok(Box::new(io::Cursor::new(rest.to_vec())));
+        }
         self.0.read(path, offset)
+    }
+    fn exported(&self, path: &str) -> io::Result<Option<(String, String)>> {
+        Ok(self.0.item(path)?.and_then(|i| {
+            let end = i.saves_as?;
+            let name = if i.name.to_lowercase().ends_with(end) { i.name } else { i.name + end };
+            Some((format!("{path}{AS}{name}"), name))
+        }))
     }
     fn can_append(&self) -> bool {
         false

@@ -93,6 +93,7 @@ fn item(v: &Value) -> io::Result<Item> {
         children: None,
         hash: get("content_hash").map(Into::into),
         rev: get("rev").unwrap_or("").into(),
+        saves_as: None,
     })
 }
 
@@ -312,7 +313,7 @@ impl Drive for Dropbox {
     fn item(&self, path: &str) -> io::Result<Option<Item>> {
         if path == "/" {
             // Dropbox has no answer about the top.
-            return Ok(Some(Item { id: "/".into(), name: "/".into(), kind: VKind::Dir, size: 0, modified: None, children: None, hash: None, rev: String::new() }));
+            return Ok(Some(Item { id: "/".into(), name: "/".into(), kind: VKind::Dir, size: 0, modified: None, children: None, hash: None, rev: String::new(), saves_as: None }));
         }
         match self.call("files/get_metadata", &json!({ "path": path }))? {
             Ok(v) => item(&v).map(Some),

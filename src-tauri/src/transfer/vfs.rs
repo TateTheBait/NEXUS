@@ -62,6 +62,11 @@ pub trait Vfs: Send + Sync {
     fn remove_file(&self, path: &str) -> io::Result<()>;
     fn remove_dir(&self, path: &str) -> io::Result<()>;
     fn open_read(&self, path: &str) -> io::Result<Box<dyn Read + Send>>;
+    /// An item without contents of its own that can still be saved as a file, such as a Google
+    /// document: a path under which that file can be read, and the file's name.
+    fn exported(&self, _path: &str) -> io::Result<Option<(String, String)>> {
+        Ok(None)
+    }
     /// Read from byte `offset` on. Providers that can seek override this;
     /// the fallback reads and discards the first `offset` bytes.
     fn open_read_at(&self, path: &str, offset: u64) -> io::Result<Box<dyn Read + Send>> {

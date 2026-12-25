@@ -35,6 +35,15 @@ const NAME: &str = "Google Drive";
 const PART: usize = 8 << 20;
 const ANSWER_LIMIT: u64 = 32 << 20;
 const FOLDER: &str = "application/vnd.google-apps.folder";
+/// What Google can save its own documents as: the ending, and the type to ask for.
+const EXPORTS: &[(&str, &str, &str)] = &[
+    ("application/vnd.google-apps.document", ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ("application/vnd.google-apps.spreadsheet", ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ("application/vnd.google-apps.presentation", ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+    ("application/vnd.google-apps.drawing", ".pdf", "application/pdf"),
+];
+/// Google itself stops at 10 MB.
+const EXPORT_LIMIT: u64 = 64 << 20;
 const FIELDS: &str = "id,name,mimeType,size,modifiedTime,md5Checksum,headRevisionId";
 /// How long a folder's id is used without asking again.
 const FRESH: Duration = Duration::from_secs(15);
@@ -99,6 +108,7 @@ fn item(v: &Value) -> io::Result<Item> {
         children: None,
         hash: get("md5Checksum").map(Into::into),
         rev: get("headRevisionId").unwrap_or("").into(),
+        saves_as: get("mimeType").and_then(|m| EXPORTS.iter().find(|e| e.0 == m)).map(|e| e.1),
     })
 }
 
@@ -170,6 +180,7 @@ impl Refusal {
             (_, 401) => return oauth::signed_out(),
             ("storageQuotaExceeded" | "teamDriveFileLimitExceeded", _) => (K::StorageFull, "There is not enough space in Google Drive".into()),
             ("cannotDownloadAbusiveFile", _) => (K::PermissionDenied, "Google considers this file harmful and won't hand it out".into()),
+            ("exportSizeLimitExceeded", _) => (K::Unsupported, "This document is too large for Google to hand out as a file (more than 10 MB). Download it on the Google website".into()),
             ("fileNotDownloadable", _) => (K::Unsupported, "This exists only on the Google Drive website and can't be downloaded".into()),
             ("insufficientPermissions" | "ACCESS_TOKEN_SCOPE_INSUFFICIENT", _) => (K::PermissionDenied, "Google didn't give NEXUS permission for this. Disconnect, then connect and sign in again, and allow access to your files".into()),
             ("numChildrenInNonRootLimitExceeded", _) => (K::Other, "This Google Drive folder can't hold more items".into()),
@@ -450,7 +461,7 @@ impl Drive for GoogleDrive {
 
     fn item(&self, path: &str) -> io::Result<Option<Item>> {
         let Some((up, name)) = parent(path).zip(base_name(path)) else {
-            return Ok(Some(Item { id: self.root.clone(), name: "/".into(), kind: VKind::Dir, size: 0, modified: None, children: None, hash: None, rev: String::new() }));
+            return Ok(Some(Item { id: self.root.clone(), name: "/".into(), kind: VKind::Dir, size: 0, modified: None, children: None, hash: None, rev: String::new(), saves_as: None }));
         };
         match self.folder(&up)? {
             Some(f) => self.find(&f, &name),
@@ -528,7 +539,7 @@ impl Drive for GoogleDrive {
             VKind::File => {}
             VKind::Dir => return Err(io::Error::new(K::IsADirectory, "It is a folder")),
             VKind::Link => return Err(io::Error::new(K::Unsupported, "This is a shortcut. Open it on the Google Drive website")),
-            VKind::Other => return Err(io::Error::new(K::Unsupported, "Google Docs, Sheets and similar files exist only on the Google website and can't be downloaded as they are")),
+            VKind::Other => return Err(io::Error::new(K::Unsupported, "Google Docs, Sheets and similar files exist only on the Google website. Copy it to this PC to get it as an Office file")),
         }
         if offset >= i.size && offset > 0 {
             return if offset == i.size { Ok(Box::new(io::empty())) } else { Err(io::Error::new(K::UnexpectedEof, "The file is shorter than expected")) };
@@ -542,6 +553,17 @@ impl Drive for GoogleDrive {
             200 => crate::webdav::skip_to(Box::new(a), offset),
             _ => Err(io::Error::new(K::InvalidData, "Google Drive sent a different part of the file than was asked for")),
         }
+    }
+
+    fn export(&self, item: &Item) -> io::Result<Vec<u8>> {
+        let (_, _, mime) = EXPORTS.iter().find(|e| Some(e.1) == item.saves_as).ok_or(K::Unsupported)?;
+        let a = self.send("GET", &format!("/drive/v3/files/{}/export?mimeType={}", encode(&item.id), encode(mime)), &[], &[], true)?.map_err(|r| r.error())?;
+        let mut data = vec![];
+        a.take(EXPORT_LIMIT + 1).read_to_end(&mut data)?;
+        if data.is_empty() || data.len() as u64 > EXPORT_LIMIT {
+            return Err(bad(NAME));
+        }
+        Ok(data)
     }
 
     fn space(&self) -> io::Result<Option<Space>> {
@@ -609,8 +631,8 @@ fn capabilities() -> CapabilitySet {
         // "Native" means recoverable: Google Drive has a trash.
         Capability::Delete => Support::Native,
         Capability::Copy => Support::managed("Through the NEXUS transfer queue. A file appears only once all of it has arrived, and Google's checksum of it is compared."),
-        Capability::Move => Support::managed("Instant within Google Drive. To other storage NEXUS copies, verifies, then moves the original to Google Drive's trash. Google Docs and shortcuts can't leave Google Drive."),
-        Capability::Upload | Capability::Download => Support::managed("Copy or move between Google Drive and other storage through the transfer queue. Google Docs, Sheets and similar files can't be downloaded yet."),
+        Capability::Move => Support::managed("Instant within Google Drive. To other storage NEXUS copies, verifies, then moves the original to Google Drive's trash. Google Docs can only be copied out, and shortcuts not at all."),
+        Capability::Upload | Capability::Download => Support::managed("Copy or move between Google Drive and other storage through the transfer queue. Google Docs, Sheets and Slides are saved as Word, Excel and PowerPoint files of up to 10 MB."),
         Capability::AtomicOperations => Support::managed("A file is replaced in one step and keeps its sharing. NEXUS checks right before that nobody changed it; Google itself doesn't."),
         Capability::ServerSideCopy => Support::managed("Moves happen inside Google Drive. Copies pass through this PC."),
         Capability::FileWatching => Support::managed("NEXUS re-reads an open folder every 30 seconds."),

@@ -1237,13 +1237,35 @@ impl Runner {
                 steps.push(Step::RenameWhole { src, dst, bytes, files });
                 continue;
             }
-            if st.kind == VKind::Dir {
-                self.plan_dir(&src, &dst, &mut steps);
-            } else {
-                steps.push(Step::File { src, dst, size: st.size });
+            match st.kind {
+                VKind::Dir => self.plan_dir(&src, &dst, &mut steps),
+                VKind::Other => {
+                    let dest = self.dest.clone();
+                    self.plan_other(&src, &dest, &name, &mut steps);
+                }
+                _ => steps.push(Step::File { src, dst, size: st.size }),
             }
         }
         steps
+    }
+
+    /// Something that is neither a file nor a folder: a pipe on a server, or a document that
+    /// exists only on a website and may be saved as a file.
+    fn plan_other(&mut self, src: &str, dir: &str, name: &str, steps: &mut Vec<Step>) {
+        let dst = self.dst_fs.join(dir, name);
+        if self.rename_possible(src, &dst) {
+            return steps.push(Step::File { src: src.into(), dst, size: 0 });
+        }
+        let why = match self.src_fs.exported(src) {
+            Err(e) => return self.fail(src, &dst, io_msg(&e, src)),
+            Ok(Some((src, name))) if self.kind == TransferKind::Copy => {
+                return steps.push(Step::File { src, dst: self.dst_fs.join(dir, &name), size: 0 });
+            }
+            Ok(Some((_, name))) => format!("Not moved: outside its website it can only be saved as a converted copy (\"{name}\"). Copy it instead; the original stays where it is."),
+            Ok(None) => "Skipped: not a regular file (device, socket or pipe).".into(),
+        };
+        self.issue(true, src, why);
+        self.mgr.update(self.id, false, |s| s.skipped_files += 1);
     }
 
     fn plan_dir(&mut self, src: &str, dst: &str, steps: &mut Vec<Step>) {
@@ -1271,10 +1293,7 @@ impl Runner {
                     self.mgr.update(self.id, false, |s| s.skipped_files += 1);
                 }
                 VKind::Dir => self.plan_dir(&p, &d, steps),
-                VKind::Other => {
-                    self.issue(true, &p, "Skipped: not a regular file (device, socket or pipe).".into());
-                    self.mgr.update(self.id, false, |s| s.skipped_files += 1);
-                }
+                VKind::Other => self.plan_other(&p, dst, &name, steps),
                 VKind::File => steps.push(Step::File { src: p, dst: d, size: st.size }),
             }
         }

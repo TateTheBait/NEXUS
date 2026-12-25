@@ -335,6 +335,40 @@ async fn transfers_both_ways_and_within_the_drive() {
     assert!(tree.join("it's #1.png").exists() && s.count("/B/it's #1.png") == 0);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn google_documents_are_copied_as_office_files_and_never_moved_out() {
+    let s = start();
+    let c = connect(&s);
+    let m = transfers(&c);
+    let pc = tempfile::tempdir().unwrap();
+    let to = pc.path().to_string_lossy().into_owned();
+    let pid = c.base.pid.clone();
+    let dir = s.state().put("/Work", None);
+    for (name, kind, data) in [("Plan", "document", "plan"), ("Sums.xlsx", "spreadsheet", "sums"), ("Huge", "presentation", ""), ("Poll", "form", "")] {
+        s.state().add(&dir, name, &format!("application/vnd.google-apps.{kind}"), data.as_bytes());
+    }
+    let r = wait_for(&m, m.start(TransferKind::Copy, &pid, vec!["/Work".into()], "local", &to, ConflictPolicy::Ask).unwrap()).await;
+    assert_eq!((r.status, r.done_files, r.skipped_files), (JobStatus::CompletedWithErrors, 2, 1), "{r:?}");
+    assert!(r.errors.iter().any(|e| e.message.contains("10 MB")), "{r:?}");
+    let got = |n: &str| fs::read_to_string(pc.path().join("Work").join(n)).unwrap();
+    assert!(got("Plan.docx").starts_with("plan.") && got("Sums.xlsx").starts_with("sums."));
+    // Each was converted once, although the engine looks at it several times.
+    let types = s.state().converted.clone();
+    assert!(types.len() == 2 && types.iter().any(|t| t.ends_with("wordprocessingml.document")) && types.iter().any(|t| t.ends_with("spreadsheetml.sheet")), "{types:?}");
+    assert_eq!(fs::read_dir(pc.path().join("Work")).unwrap().count(), 2);
+
+    // One that is there already is a conflict like any other.
+    let r = wait_for(&m, m.start(TransferKind::Copy, &pid, vec!["/Work/Plan".into()], "local", &format!("{to}\\Work"), ConflictPolicy::KeepBoth).unwrap()).await;
+    assert!(r.status == JobStatus::Completed && pc.path().join("Work/Plan (2).docx").exists(), "{r:?}");
+
+    let r = wait_for(&m, m.start(TransferKind::Move, &pid, vec!["/Work/Plan".into()], "local", &to, ConflictPolicy::Ask).unwrap()).await;
+    assert!(r.done_files == 0 && r.warnings.iter().any(|e| e.message.contains("Copy it instead")), "{r:?}");
+    assert!(s.count("/Work/Plan") == 1 && !pc.path().join("Plan.docx").exists());
+    // Within Google Drive it moves as it is.
+    let r = wait_for(&m, m.start(TransferKind::Move, &pid, vec!["/Work/Plan".into()], &pid, "/", ConflictPolicy::Ask).unwrap()).await;
+    assert!(r.status == JobStatus::Completed && s.count("/Plan") == 1 && s.count("/Work/Plan") == 0, "{r:?}");
+}
+
 /// Needs the internet: the real servers' certificates, and their answers to a made-up app.
 #[test]
 #[ignore]
