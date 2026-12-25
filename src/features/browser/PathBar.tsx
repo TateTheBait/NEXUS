@@ -57,11 +57,13 @@ export function PathBar({ path, onNavigate, focusSignal }: Props) {
     >
       <ol className="flex min-w-0 items-center">
         {crumbs.map((c, i) => (
-          <li key={c.path} className={`flex min-w-0 items-center ${i < crumbs.length - 2 ? "shrink" : "shrink-0"}`}>
+          // Where there is little room, the folders above give way, and the current one keeps its name.
+          <li key={c.path} className="flex min-w-0 items-center overflow-hidden" style={{ flexShrink: i === crumbs.length - 1 ? 1 : 10_000 }}>
             {i > 0 && <ChevronRight size={12} className="mx-0.5 shrink-0 text-fg-3" aria-hidden />}
             <button
               type="button"
-              className={`truncate rounded-[3px] px-1 py-px text-[12px] hover:bg-bg-3 ${i === crumbs.length - 1 ? "text-fg-1" : "text-fg-2"}`}
+              title={c.label}
+              className={`min-w-0 truncate rounded-[3px] px-1 py-px text-[12px] hover:bg-bg-3 ${i === crumbs.length - 1 ? "text-fg-1" : "text-fg-2"}`}
               aria-current={i === crumbs.length - 1 ? "location" : undefined}
               onClick={() => onNavigate(c.path)}
             >

@@ -131,7 +131,7 @@ export function Treemap({
             breadcrumb: { show: false },
             animationDurationUpdate: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 300,
             label: { show: true, color: "#fff", fontSize: 11, overflow: "truncate", formatter: (p: { name: string; value: number }) => `${p.name}\n${formatBytes(p.value)}` },
-            upperLabel: { show: true, height: 18, color: "#fff", fontSize: 11, overflow: "truncate" },
+            upperLabel: { show: true, height: 18, position: [4, 3], verticalAlign: "top", color: "#fff", fontSize: 11, overflow: "truncate" },
             itemStyle: { borderColor: bg, borderWidth: 1, gapWidth: 1 },
             levels: [
               { itemStyle: { borderColor: bg, borderWidth: 2, gapWidth: 2 }, upperLabel: { show: true } },

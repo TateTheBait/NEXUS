@@ -125,7 +125,7 @@ before a public launch because this scope covers the whole Drive.
 - [ ] Updates that install themselves: only after code signing, so that NEXUS can tell a real installer from a swapped one
 - [x] Accessibility pass: screen reader, high contrast, keyboard only (built and tested; listening to it with Narrator and
   seeing it in a Windows contrast theme is still to do by hand, see FEATURE_STATUS.md)
-- [ ] README screenshots
+- [x] README screenshots
 
 ## Changed from the original order
 

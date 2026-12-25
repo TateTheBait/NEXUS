@@ -5,6 +5,8 @@
 **[Try the demo in your browser](https://tatethebait.github.io/NEXUS/)**: the real interface on simulated sample files.
 Nothing to install, and it can't see your files.
 
+![Two panes: a website project on the left, photos with thumbnails on the right, and the selected photo's properties](docs/images/main.png)
+
 Repository: https://github.com/TateTheBait/NEXUS
 
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
@@ -13,6 +15,12 @@ across local drives, network shares, remote servers, cloud storage and archives 
 > Status: pre-release (0.4.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
 > and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares,
 > WebDAV and FTP/FTPS servers, S3-compatible storage, and archives. OneDrive, Dropbox and Google Drive are built but not switched on yet.
+
+| What uses the space (light theme) | Renaming many files, with a preview |
+|---|---|
+| ![Storage map of a drive with folders and files as boxes](docs/images/storage.png) | ![Rename dialog showing the old and new names of three photos](docs/images/rename.png) |
+
+The pictures show the browser demo with its sample files.
 
 ## Features (working today)
 - Dual-pane, dockable workspace: tabs (with a + for new tabs), split views, layout presets and restore;

@@ -336,7 +336,7 @@ export function FileList({ providerId, view, label, entries, up, emptyNote, sel,
         aria-multiselectable
         aria-rowcount={lineCount}
         tabIndex={0}
-        className={`group/list relative min-h-0 flex-1 overflow-auto ${cursorIndex < 0 ? "" : "outline-none"}`}
+        className={`group/list relative min-h-0 flex-1 overflow-auto ${cursorIndex < 0 ? "" : "outline-none!"}`}
         onKeyDown={handleKey}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
