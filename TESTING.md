@@ -94,7 +94,9 @@ Rust: ensure `%USERPROFILE%\.cargo\bin` is on PATH.
 - Real Recycle Bin round trip: `cargo test --lib recycles_to_recycle_bin -- --ignored` (a file and a folder). ✅
 
 ## Needs a real mouse — drag and drop (from 0.2.1)
-Not yet done; use copies of files you don't need.
+The owner confirmed on 2026-12-24 (0.2.1): files and folders to the desktop and from Explorer, between panes, and a folder
+onto Bookmarks. Not separately confirmed: other programs than Explorer, server panes, Esc, tab windows.
+Use copies of files you don't need.
 1. A file, several files and a folder from a pane to the desktop, and to another program (mail, a browser upload box).
 2. The same from Explorer onto a pane, onto a folder row, and onto a server pane.
 3. Between two panes, onto a folder row, and a folder onto Bookmarks. Press Esc during one drag: nothing happens.
