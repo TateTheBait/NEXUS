@@ -112,6 +112,7 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 |---|---|---|
 | SMB connections (Windows sign-in or user/password) | ✅ | Verified on screen: `\\localhost\E$\nexus-sandbox` pasted into Quick connect fills SMB fields; Test connection shows Connect / Sign in / Open share; Save and connect opens the share; Up disabled at the share root; delete shown as permanent. Live tests (`cargo test -- --ignored smb::live`) cover browse, create/rename/delete, out-of-share refusal, a verified upload, wrong password, unreachable server. |
 | SMB password prompt and Credential Manager | 🟡 | Same dialogs as SFTP; not verified on screen (automation can't type into password fields). |
+| WebDAV connections | 🟡 | 12 integration tests against a small WebDAV server (`webdav/test_server.rs`): sign-in, redirects, listing, names, no overwriting, transfers both ways, resumed downloads. Refusal of bad certificates checked against badssl.com. Connection window and unencrypted warning seen in the browser demo. Not tested against Nextcloud or a NAS, nor in the desktop app. |
 | Saved connections in SQLite (no secrets) | ✅ | Integration-tested. |
 | Sidebar "Remote & cloud": list, status dot, connect on click, context menu (connect/disconnect/edit/forget key/delete) | ✅ | Verified on screen (connect, disconnect). Edit/delete not clicked on screen. |
 | Connection dialog: Quick connect parser, field tooltips, help panel | ✅ | Verified on screen; parser unit-tested. |

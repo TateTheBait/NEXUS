@@ -254,7 +254,7 @@ export interface Bookmark {
 // ---- Connections (SFTP) ----
 
 export type AuthMethod = "password" | "private_key" | "windows" | "agent";
-export type Protocol = "sftp" | "smb";
+export type Protocol = "sftp" | "smb" | "webdav";
 
 /** A saved connection. Never contains a password or passphrase. */
 export interface ConnectionProfile {
@@ -314,7 +314,7 @@ export interface TestReport {
 
 export const isRemote = (providerId: string) => providerId !== "local";
 export const connectionIdOf = (providerId: string): number | null => {
-  const m = /^(?:sftp|smb):(\d+)$/.exec(providerId);
+  const m = /^(?:sftp|smb|webdav):(\d+)$/.exec(providerId);
   return m ? Number(m[1]) : null;
 };
 /** Providers whose paths are ordinary Windows paths (drive or \\server\share). */

@@ -47,7 +47,7 @@ function Row({ s }: { s: EditSession }) {
         <st.Icon size={13} className={`shrink-0 ${st.cls} ${spin}`} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="truncate text-fg-1" title={s.remotePath}>
-            {baseName(s.remotePath)} <span className="text-fg-3">· {s.providerId.startsWith("sftp:") ? "SFTP" : s.providerId.startsWith("archive:") ? "archive" : s.providerId}</span>
+            {baseName(s.remotePath)} <span className="text-fg-3">· {s.providerId.startsWith("sftp:") ? "SFTP" : s.providerId.startsWith("webdav:") ? "WebDAV" : s.providerId.startsWith("archive:") ? "archive" : s.providerId}</span>
           </div>
           <div className="flex flex-wrap gap-x-2 text-[11px] text-fg-3">
             <span className={st.cls}>{st.label}</span>

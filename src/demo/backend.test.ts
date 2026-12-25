@@ -138,10 +138,13 @@ describe("browser demo backend", () => {
     await expect(names("/", "sftp:1")).rejects.toMatchObject({ kind: "not_connected" });
     await web();
     expect(await names("/var/www/site", "sftp:1")).toContain("index.html");
+    expect((await call<ConnectOutcome>("connection_connect", { id: 4 })).status).toBe("connected");
+    expect(await names("/", "webdav:4")).toContain("Welcome.txt");
     const real = { id: 0, protocol: "sftp", name: "Mine", host: "files.test", port: 22, username: "me", auth: "password", keyPath: null, startPath: null, rememberSecret: true };
     const saved = await call<{ id: number }>("connection_save", { profile: real, secret: "typed-by-user" });
     await expect(call("connection_connect", { id: saved.id, secret: "typed-by-user" })).rejects.toMatchObject({ kind: "connection_failed" });
     expect((await call("connection_test", { profile: { ...real, id: 1 }, secret: null })).ok).toBe(false);
+    expect((await call("connection_test", { profile: { ...real, id: 4, protocol: "webdav", host: "https://real.host/x.example/" }, secret: null })).ok).toBe(false);
     expect((await call<ConnectionState[]>("connections_list")).find((c) => c.id === saved.id)).toMatchObject({ connected: false, hasSavedSecret: false });
     expect(JSON.stringify([events, await call("connections_list")])).not.toContain("typed-by-user");
   });

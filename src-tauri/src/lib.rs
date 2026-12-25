@@ -21,6 +21,7 @@ pub mod edit;
 pub mod office;
 pub mod sftp;
 pub mod smb;
+pub mod webdav;
 pub mod drag;
 pub mod recycle_bin;
 pub mod rename;

@@ -160,6 +160,11 @@ pub trait StorageProvider: Send + Sync {
     }
 }
 
+/// Servers with their own `/`-separated paths, as opposed to Windows paths.
+pub fn is_server(id: &str) -> bool {
+    id.starts_with("sftp:") || id.starts_with("webdav:")
+}
+
 /// Providers are added and removed at runtime (a connection registers
 /// `sftp:<id>` while it is open).
 #[derive(Default)]
@@ -183,7 +188,7 @@ impl ProviderRegistry {
         if id.starts_with("archive:") {
             return Err(NexusError::new(ErrorKind::NotConnected, "This archive is closed.").provider(id).hint("Open the archive file again from its folder."));
         }
-        if id.starts_with("sftp:") || id.starts_with("smb:") {
+        if is_server(id) || id.starts_with("smb:") {
             return Err(NexusError::new(ErrorKind::NotConnected, if id.starts_with("smb:") { "This share is not connected." } else { "This server is not connected." })
                 .provider(id)
                 .hint("Connect to it from Remote & Cloud in the sidebar, or press Connect here."));

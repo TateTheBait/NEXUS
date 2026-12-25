@@ -110,7 +110,12 @@ See ARCHITECTURE.md. Additions this phase:
 - `instance.rs` (one process per sign-in), `clipboard.rs` (`CF_HDROP`), release profile `panic = "unwind"`.
 - Undo added after 0.2.0 was built: `undo.rs`, `recycle_bin.rs`, `src/stores/undo.ts`.
 - Drag and drop with other programs: `drag.rs` (uses the `windows` and `webview2-com` versions Tauri already brings).
-- Tests: Rust **159 passed**, 5 ignored; vitest **82 passed**; `tsc` clean.
+
+## 0.4 (started 2026-12-24)
+
+- WebDAV: `src-tauri/src/webdav/`, `Vfs::create_sized` / `can_append`, protocol `webdav` in the connection
+  window, guided steps, help and demo. No new libraries: WinHTTP through `windows-sys`. After the 0.3.0 installer.
+- Tests: Rust **171 passed**, 6 ignored; vitest **84 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

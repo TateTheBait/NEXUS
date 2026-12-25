@@ -10,9 +10,9 @@ Repository: https://github.com/TateTheBait/NEXUS
 NEXUS is a Windows desktop application for browsing, organizing, transferring and analyzing files
 across local drives, network shares, remote servers, cloud storage and archives from one workspace.
 
-> Status: pre-release (0.2.1). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
-> and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares and
-> archives. FTP, WebDAV, cloud and object storage are not built yet.
+> Status: pre-release (0.3.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
+> and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares,
+> WebDAV servers and archives. FTP, cloud and object storage are not built yet.
 
 ## Features (working today)
 - Dual-pane, dockable workspace: tabs (with a + for new tabs), split views, layout presets and restore;
@@ -69,9 +69,10 @@ TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · rus
 [CONNECTION_HELP](CONNECTION_HELP.md) · [TESTING](TESTING.md)
 
 ## Known limitations
-- No FTP, WebDAV, cloud or object storage yet. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
+- No FTP, cloud or object storage yet. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
 - The installer is not code-signed, so Windows SmartScreen warns before running it.
 - Tested automatically against NEXUS's own SFTP test server; not yet against OpenSSH on Linux or a NAS.
+- WebDAV is tested only against NEXUS's own test server, not yet against Nextcloud or a NAS.
 
 ## Credits and disclosures
 Built with AI assistance (Claude Code). Uses open-source libraries listed in `package.json` and `src-tauri/Cargo.toml`. RAR extraction uses

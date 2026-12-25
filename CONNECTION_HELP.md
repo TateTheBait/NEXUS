@@ -77,6 +77,18 @@ sign-in ends when you disconnect (only if NEXUS made it).
 
 Shares ending in `$` (such as `C$`) are administrative shares and need an administrator account.
 
+## WebDAV
+Needs the WebDAV address (not the website's address), a user name and a password. Without `http://` or
+`https://` in front, `https://` is used. Nextcloud's address is
+`https://cloud.example.com/remote.php/dav/files/USERNAME/`, and its manual recommends an app password
+(avatar → Personal settings → Security). Source: docs.nextcloud.com, "Accessing Nextcloud files using WebDAV".
+
+- `http://` addresses are allowed but marked "not encrypted" in the connection window and the sidebar.
+- A certificate Windows doesn't trust is refused; there is no "connect anyway". Install a device's own
+  certificate in Windows to use it.
+- Only Basic sign-in is supported. The password is sent after the certificate was accepted, and never to
+  another address the server redirects to.
+
 ## Not available yet
 FTP/FTPS (plain FTP will carry an unencrypted-connection
-warning), WebDAV, cloud and object storage. No help is shown for them until they exist.
+warning), cloud and object storage. No help is shown for them until they exist.

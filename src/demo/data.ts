@@ -179,15 +179,25 @@ export function buildSample() {
   const v = kit(vault);
   [v.text("welcome.txt", "You answered the server's one-time-code question.\n", 5), v.dir("snapshots", 1, [v.file("2026-12-01.tar.zst", 3.1 * GB, 20), v.file("2026-12-08.tar.zst", 3.2 * GB, 13), v.file("2026-12-15.tar.zst", 3.2 * GB, 6)])].forEach((n) => vault.attach(vault.roots.get("/")!, n));
 
+  // ---- Sample WebDAV folder ----
+  const cloud = new Space("webdav:4", new Map([["/", makeNode("/", true, at(400))]]), false);
+  const wd = kit(cloud);
+  [
+    wd.dir("Shared with me", 3, [wd.text("Trip plan.md", "# Trip plan\n\n- Ferry at 9:40\n- Lunch in the old harbour\n- Back by seven\n", 3)]),
+    wd.dir("Phone uploads", 1, [1, 2, 3].map((i) => wd.photo(`2026-12-${10 + i}.jpg`, 20 + i, i))),
+    wd.text("Welcome.txt", "This is a sample folder on a made-up WebDAV server.\n", 60),
+  ].forEach((n) => cloud.attach(cloud.roots.get("/")!, n));
+
   const profile = (id: number, p: Partial<ConnectionProfile>): ConnectionProfile => ({ id, protocol: "sftp", name: "", host: "", port: 22, username: "demo", auth: "agent", keyPath: null, startPath: null, rememberSecret: false, lastConnectedAt: null, ...p });
   const connections: ConnectionProfile[] = [
     profile(1, { name: "Sample web server", host: "web.example", username: "deploy", startPath: "/var/www/site" }),
     profile(2, { protocol: "smb", name: "Sample NAS", host: "nas.example", port: 445, username: "", auth: "windows", startPath: "media" }),
     profile(3, { name: "Sample vault (two-factor)", host: "vault.example" }),
+    profile(4, { protocol: "webdav", name: "Sample cloud", host: "https://cloud.example/dav/files/demo/", port: 443, auth: "password" }),
   ];
   const rules: AutomationRule[] = [
     { id: 1, name: "Photos out of Downloads", enabled: true, sourceProvider: "local", sourcePath: `${HOME}\\Downloads`, pattern: "*.jpg", matchCase: false, minAgeMinutes: 5, action: "move", destProvider: "local", destPath: `${HOME}\\Pictures\\From phone`, conflict: "keep_both", intervalMinutes: 0, lastRun: null, lastResult: null },
   ];
   const searches: SavedSearch[] = [{ id: 1, name: "Files that mention “invoice”", providerId: "local", path: HOME, query: "", content: "invoice", matchCase: false, kind: "all" }];
-  return { local, servers: new Map([[1, web], [2, nas], [3, vault]]), connections, rules, searches };
+  return { local, servers: new Map([[1, web], [2, nas], [3, vault], [4, cloud]]), connections, rules, searches };
 }

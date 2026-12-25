@@ -3,12 +3,13 @@
 // it can be tested; the dialog renders it.
 import type { AuthMethod, Protocol } from "../../types/nexus";
 
-export type Goal = "nas" | "server" | "hosting" | "onedrive" | "google_drive" | "dropbox" | "s3" | "other";
+export type Goal = "nas" | "server" | "hosting" | "webdav" | "onedrive" | "google_drive" | "dropbox" | "s3" | "other";
 
 export const GOALS: { id: Goal; title: string; sub: string }[] = [
   { id: "nas", title: "A NAS or network folder", sub: "A storage box at home or work, or a folder shared by another PC" },
   { id: "server", title: "A remote server", sub: "A Linux server, VPS, Raspberry Pi or anything you reach with SSH" },
   { id: "hosting", title: "A hosting account", sub: "The files of a website at a web host" },
+  { id: "webdav", title: "Nextcloud or WebDAV", sub: "Nextcloud, ownCloud, or anything that gave you a WebDAV address" },
   { id: "onedrive", title: "OneDrive", sub: "Microsoft's cloud storage" },
   { id: "google_drive", title: "Google Drive", sub: "Google's cloud storage" },
   { id: "dropbox", title: "Dropbox", sub: "Dropbox cloud storage" },
@@ -48,6 +49,11 @@ export function planFor(goal: Goal): GoalPlan {
           "If your host offers only FTP, NEXUS can't connect to it yet. FTP support is planned.",
         ],
       };
+    case "webdav":
+      return {
+        protocol: "webdav",
+        intro: ["NEXUS connects with WebDAV, which works over the web like a browser does. You need the WebDAV address from the server and an account there; the help on the right shows how to find both for Nextcloud."],
+      };
     case "onedrive":
       return {
         protocol: null,
@@ -77,6 +83,7 @@ export function planFor(goal: Goal): GoalPlan {
         intro: [
           "If the folder opens in File Explorer with an address like \\\\server\\share, choose “A NAS or network folder”.",
           "If you were given an SSH or SFTP login (a server address and a user name), choose “A remote server”.",
+          "If you were given a web address for WebDAV, choose “Nextcloud or WebDAV”.",
           "If it already has a drive letter in Windows, it's under This PC in the sidebar; there's nothing to set up.",
         ],
       };
@@ -102,6 +109,12 @@ export function hostProblem(host: string, protocol: Protocol): string | null {
   const h = host.trim();
   if (!h) return "Enter the server's address.";
   if (/\s/.test(h)) return "The address can't contain spaces.";
+  if (protocol === "webdav") {
+    const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(h)?.[1]?.toLowerCase();
+    if (scheme && !["http", "https", "dav", "davs"].includes(scheme)) return "A WebDAV address starts with https://.";
+    if (/^[^/]*(:\/\/)?[^/]*@/.test(h)) return "Leave the user name out of the address; it is asked for in the next step.";
+    return /[?#]/.test(h) ? "This is the address of a web page. Use the WebDAV address, without a ? or #." : null;
+  }
   if (h.includes("://")) return protocol === "smb" ? "Enter just the server name, without smb:// or a folder." : "Enter just the address, without sftp:// — for example files.example.com.";
   if (protocol === "smb" && /[\\/]/.test(h)) return "Enter just the server name here; the shared folder goes in the next box.";
   if (protocol === "sftp" && h.includes("/")) return "Enter just the address; the folder to open is asked for later.";
@@ -122,6 +135,7 @@ export function stepProblem(step: Step, f: GuidedFields, goal: Goal | null): str
       return planFor(goal).protocol ? null : "NEXUS can't connect to this directly yet (see above).";
     case "where":
       if (f.protocol === "smb") return hostProblem(f.host, "smb") ?? (f.startPath.trim() ? null : "Enter the name of the shared folder.");
+      if (f.protocol === "webdav") return hostProblem(f.host, "webdav");
       return hostProblem(f.host, "sftp") ?? portProblem(f.port);
     case "signin":
       if (f.protocol === "smb") return f.auth === "windows" || f.username.trim() ? null : "Enter the user name of an account on the server.";

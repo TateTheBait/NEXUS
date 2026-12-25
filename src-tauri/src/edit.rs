@@ -273,7 +273,7 @@ fn copy_up(fs: &dyn Vfs, local: &Path, remote: &str) -> NexusResult<(Stamp, Stam
     let mut src = std::fs::File::open(local).map_err(|e| io(e, &local.to_string_lossy()))?;
     let size = src.metadata().map_err(|e| io(e, &local.to_string_lossy()))?.len();
     let _ = fs.remove_file(&tmp); // left by an upload that broke off
-    let mut w = fs.create(&tmp).map_err(|e| io(e, &tmp))?;
+    let mut w = fs.create_sized(&tmp, size, None).map_err(|e| io(e, &tmp))?;
     // Before any contents arrive: a private file's upload must not be readable by others.
     fs.keep_attributes(remote, &tmp);
     let mut buf = vec![0u8; 256 * 1024];

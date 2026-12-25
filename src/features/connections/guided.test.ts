@@ -8,6 +8,7 @@ describe("guided connect", () => {
     expect(planFor("nas").protocol).toBe("smb");
     expect(planFor("server").protocol).toBe("sftp");
     expect(planFor("hosting").protocol).toBe("sftp");
+    expect(planFor("webdav").protocol).toBe("webdav");
     for (const g of ["onedrive", "google_drive", "dropbox", "s3", "other"] as const) expect(planFor(g).protocol).toBeNull();
     expect(GOALS.map((g) => g.id)).toContain("s3");
   });
@@ -24,6 +25,16 @@ describe("guided connect", () => {
     expect(hostProblem("nas\\media", "smb")).toMatch(/shared folder/);
     expect(hostProblem("files.example.com", "sftp")).toBeNull();
     expect(hostProblem("192.168.1.20", "smb")).toBeNull();
+  });
+
+  it("takes a whole WebDAV address", () => {
+    const dav = { ...base, protocol: "webdav" as const, port: "443", host: "https://cloud.example.com/remote.php/dav/files/me/" };
+    expect(stepProblem("where", dav, "webdav")).toBeNull();
+    expect(hostProblem("cloud.example.com/dav/a@b", "webdav")).toBeNull();
+    expect(hostProblem("ftp://x", "webdav")).toMatch(/https/);
+    expect(hostProblem("https://me:pw@x/", "webdav")).toMatch(/user name out/);
+    expect(hostProblem("https://x/apps/files?dir=1", "webdav")).toMatch(/web page/);
+    expect(stepProblem("signin", dav, "webdav")).toMatch(/user name/);
   });
 
   it("validates each step", () => {

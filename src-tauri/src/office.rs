@@ -37,7 +37,7 @@ fn part(z: &mut Zip<'_>, name: &str) -> Option<String> {
     Some(s)
 }
 
-fn entity(name: &str) -> Option<char> {
+pub(crate) fn entity(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',
         "lt" => '<',

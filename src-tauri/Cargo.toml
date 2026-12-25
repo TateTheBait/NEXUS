@@ -67,6 +67,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_WindowsProgramming",
   "Win32_System_Diagnostics_Debug",
   "Win32_NetworkManagement_WNet",
+  "Win32_Networking_WinHttp",
   "Win32_UI_Shell",
   "Win32_Security_Credentials",
   "Win32_Security_Authorization",

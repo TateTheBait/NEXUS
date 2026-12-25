@@ -45,15 +45,16 @@ What people coming from Explorer or a two-pane manager miss first.
 - [x] Transfers: reorder the queue, a speed limit, and a retry of only the failed files
 - [ ] Hand checks by the owner in the desktop app: undo and redo, renaming many, Space, the palette, the queue
 
-## 0.4 — More places (next)
+## 0.4 — More places (in progress)
 
 One provider at a time, each finished before the next: same safety tests, same capability report.
 
-1. [ ] WebDAV (Nextcloud, many NAS devices)
+1. [x] WebDAV (Nextcloud, many NAS devices); still to try against a real server
 2. [ ] FTPS and FTP (FTP with a clear "not encrypted" warning)
 3. [ ] S3-compatible storage (Amazon S3, Backblaze B2, MinIO, …)
 
-Needs: new Rust libraries (a download the owner approves) and a server or account to test against.
+WebDAV needed no new library. FTP and S3 are checked for the same before asking for a download.
+Needs: a real server or account of each kind to test against.
 
 ## 0.5 — Cloud drives
 

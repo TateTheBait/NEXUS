@@ -219,7 +219,7 @@ fn dos_time_ms(date: u16, time: u16) -> Option<i64> {
 
 /// Milliseconds since the Unix epoch for a calendar time (archives store local
 /// times without a zone; they are shown as recorded).
-fn civil_ms(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> Option<i64> {
+pub(crate) fn civil_ms(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }

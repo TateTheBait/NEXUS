@@ -1,6 +1,6 @@
 //! Saved connections (SQLite, no secrets), secrets (Windows Credential
 //! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
-//! or `smb:<id>` providers. SMB specifics live in `crate::smb`.
+//! `smb:<id>` or `webdav:<id>` providers. SMB specifics live in `crate::smb`, WebDAV in `crate::webdav`.
 
 pub mod agent;
 pub mod provider;
@@ -15,6 +15,7 @@ use crate::providers::ProviderRegistry;
 use crate::transfer::vfs::Vfs;
 use crate::smb;
 use crate::vault;
+use crate::webdav;
 use provider::{SftpConn, SftpFs, SftpProvider};
 use serde::Serialize;
 use session::{HostKeyCheck, HostKeyInfo, OpenError, TestStep};
@@ -94,6 +95,7 @@ pub struct SftpManager {
     registry: Arc<ProviderRegistry>,
     conns: Mutex<HashMap<i64, Arc<SftpConn>>>,
     smb: Mutex<HashMap<i64, Arc<smb::SmbConn>>>,
+    dav: Mutex<HashMap<i64, Arc<webdav::DavConn>>>,
     /// Keys presented by servers the user has not decided about yet, by "host:port".
     pending: Mutex<HashMap<String, PendingKey>>,
     status: Mutex<HashMap<i64, (ConnStatus, Option<String>)>>,
@@ -172,10 +174,10 @@ fn secret_target(protocol: &str, id: i64) -> String {
 }
 
 pub fn provider_id_for(p: &ConnectionProfile) -> String {
-    if p.protocol == "smb" {
-        smb::provider_id(p.id)
-    } else {
-        provider::provider_id(p.id)
+    match p.protocol.as_str() {
+        "smb" => smb::provider_id(p.id),
+        "webdav" => webdav::provider_id(p.id),
+        _ => provider::provider_id(p.id),
     }
 }
 
@@ -197,7 +199,8 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
     match p.protocol.as_str() {
         "sftp" => {}
         "smb" => return smb::validate(p),
-        _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP and SMB connections are available so far.").op("save_connection")),
+        "webdav" => return webdav::validate(p),
+        _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP, SMB and WebDAV connections are available so far.").op("save_connection")),
     }
     if p.auth == AuthMethod::Windows {
         return bad("SFTP can't use your Windows sign-in. Choose a password, a private key or the SSH agent.");
@@ -231,6 +234,7 @@ impl SftpManager {
             registry,
             conns: Mutex::new(HashMap::new()),
             smb: Mutex::new(HashMap::new()),
+            dav: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             status: Mutex::new(HashMap::new()),
             session_secrets: Mutex::new(HashMap::new()),
@@ -343,7 +347,11 @@ impl SftpManager {
         Ok(profiles
             .into_iter()
             .map(|p| {
-                let connected = if p.protocol == "smb" { self.smb.lock().unwrap().contains_key(&p.id) } else { self.live(p.id).is_some() };
+                let connected = match p.protocol.as_str() {
+                    "smb" => self.smb.lock().unwrap().contains_key(&p.id),
+                    "webdav" => self.dav.lock().unwrap().contains_key(&p.id),
+                    _ => self.live(p.id).is_some(),
+                };
                 let has_saved_secret = p.remember_secret && vault::load(&secret_target(&p.protocol, p.id)).ok().flatten().is_some();
                 let (mut status, mut status_detail) = self.status_of(p.id);
                 if connected {
@@ -359,7 +367,7 @@ impl SftpManager {
     /// Save a profile. `secret` (if given) is stored in Credential Manager only when
     /// `remember_secret` is on; turning it off removes any stored secret.
     pub fn save(&self, mut p: ConnectionProfile, secret: Option<String>) -> NexusResult<ConnectionProfile> {
-        if p.protocol != "smb" {
+        if !matches!(p.protocol.as_str(), "smb" | "webdav") {
             p.protocol = "sftp".into();
         }
         p.host = p.host.trim().to_string();
@@ -374,6 +382,16 @@ impl SftpManager {
             p.start_path = p.start_path.map(|s| s.trim().replace('/', "\\").trim_matches('\\').to_string());
             if p.name.trim().is_empty() {
                 p.name = smb::unc_root(&p).unwrap_or_else(|_| p.host.clone());
+            }
+        } else if p.protocol == "webdav" {
+            // Checked before anything is stored, so a password typed into the address is never kept.
+            let url = webdav::address(&p.host)?;
+            p.host = url.to_string();
+            p.port = url.port_or_known_default().unwrap_or(443);
+            p.key_path = None;
+            p.start_path = None;
+            if p.name.trim().is_empty() {
+                p.name = url.host_str().unwrap_or("WebDAV").to_string();
             }
         } else {
             if p.name.trim().is_empty() {
@@ -412,6 +430,9 @@ impl SftpManager {
         if let Some(c) = self.smb.lock().unwrap().remove(&id) {
             self.registry.remove(&c.pid);
             smb::close(&c);
+        }
+        if let Some(c) = self.dav.lock().unwrap().remove(&id) {
+            self.registry.remove(&c.pid);
         }
         let conn = self.conns.lock().unwrap().remove(&id);
         self.registry.remove(&provider::provider_id(id));
@@ -463,6 +484,9 @@ impl SftpManager {
         let profile = self.store.get_connection(id)?;
         if profile.protocol == "smb" {
             return self.connect_smb(profile, secret, remember).await;
+        }
+        if profile.protocol == "webdav" {
+            return self.connect_dav(profile, secret, remember).await;
         }
         let start = |home: &str| profile.start_path.clone().unwrap_or_else(|| home.to_string());
         if let Some(c) = self.live(id) {
@@ -557,6 +581,42 @@ impl SftpManager {
         Ok(ConnectOutcome::Connected { provider_id: conn.pid.clone(), home: conn.root.clone(), start_path: start })
     }
 
+    async fn connect_dav(&self, profile: ConnectionProfile, secret: Option<String>, remember: bool) -> NexusResult<ConnectOutcome> {
+        let id = profile.id;
+        let connected = |c: &webdav::DavConn| ConnectOutcome::Connected { provider_id: c.pid.clone(), home: "/".into(), start_path: "/".into() };
+        if let Some(c) = self.dav.lock().unwrap().get(&id) {
+            return Ok(connected(c));
+        }
+        let from_vault = secret.is_none();
+        let secret = match secret {
+            Some(s) => Some(s),
+            None if profile.remember_secret => vault::load(&secret_target("webdav", id))?,
+            None => None,
+        }
+        .map(Zeroizing::new);
+        let (p2, s2) = (profile.clone(), secret.clone());
+        let conn = match dav_blocking(move || webdav::open(&p2, s2.as_deref().map(String::as_str), None)).await? {
+            Ok(c) => Arc::new(c),
+            Err(webdav::DavOpenError::NeedsSecret { rejected }) => return Ok(ConnectOutcome::NeedsSecret { what: "password".into(), rejected }),
+            Err(webdav::DavOpenError::Failed(e)) => return Err(e),
+        };
+        if remember {
+            if let Some(s) = secret.as_deref().filter(|_| !from_vault) {
+                vault::store(&secret_target("webdav", id), &profile.username, s)?;
+                if !profile.remember_secret {
+                    let mut p = profile.clone();
+                    p.remember_secret = true;
+                    self.store.save_connection(&p)?;
+                }
+            }
+        }
+        self.registry.register(Arc::new(webdav::DavProvider(conn.clone())));
+        let r = connected(&conn);
+        self.dav.lock().unwrap().insert(id, conn);
+        let _ = self.store.touch_connection(id);
+        Ok(r)
+    }
+
     /// Try a profile (saved or not) without keeping the session.
     pub async fn test(&self, profile: ConnectionProfile, secret: Option<String>) -> TestReport {
         let mut steps = Vec::new();
@@ -570,6 +630,21 @@ impl SftpManager {
         };
         if profile.protocol == "smb" {
             return self.test_smb(profile, secret).await;
+        }
+        if profile.protocol == "webdav" {
+            let r = dav_blocking(move || {
+                let mut steps = vec![];
+                let r = webdav::open(&profile, secret.as_deref(), Some(&mut steps));
+                (r, steps)
+            })
+            .await;
+            let (outcome, error, steps) = match r {
+                Ok((Ok(_), steps)) => return TestReport { ok: true, steps, outcome: None, error: None },
+                Ok((Err(webdav::DavOpenError::NeedsSecret { rejected }), steps)) => (Some(ConnectOutcome::NeedsSecret { what: "password".into(), rejected }), None, steps),
+                Ok((Err(webdav::DavOpenError::Failed(e)), steps)) => (None, Some(e), steps),
+                Err(e) => (None, Some(e), vec![]),
+            };
+            return TestReport { ok: false, steps, outcome, error };
         }
         let known = match self.store.known_hosts_for(&profile.host, profile.port) {
             Ok(k) => k,
@@ -646,6 +721,14 @@ impl SftpManager {
                     .hint("Connect to it from Remote & Cloud in the sidebar, then try again."))
             };
         }
+        if let Some(id) = provider_id.strip_prefix("webdav:").and_then(|s| s.parse::<i64>().ok()) {
+            return match self.dav.lock().unwrap().get(&id) {
+                Some(c) => Ok(Arc::new(webdav::DavFs(c.clone()))),
+                None => Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")
+                    .provider(provider_id)
+                    .hint("Connect to it from Remote & Cloud in the sidebar, then try again.")),
+            };
+        }
         let id: i64 = provider_id.strip_prefix("sftp:").and_then(|s| s.parse().ok()).ok_or_else(|| {
             NexusError::new(ErrorKind::UnknownProvider, format!("No storage provider named \"{provider_id}\" is available."))
         })?;
@@ -668,5 +751,13 @@ async fn smb_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(NexusError::new(ErrorKind::Internal, "The connection attempt failed unexpectedly.").with_detail(e.to_string())),
         Err(_) => Err(NexusError::new(ErrorKind::Timeout, "Windows did not finish connecting within 45 seconds.").op("connect").provider("smb")),
+    }
+}
+
+async fn dav_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> NexusResult<T> {
+    let late = || NexusError::new(ErrorKind::Timeout, "The server did not finish answering within a minute.").op("connect").provider("webdav");
+    match tokio::time::timeout(Duration::from_secs(60), tokio::task::spawn_blocking(f)).await {
+        Ok(r) => r.map_err(|e| NexusError::new(ErrorKind::Internal, "The connection attempt failed unexpectedly.").with_detail(e.to_string())),
+        Err(_) => Err(late()),
     }
 }

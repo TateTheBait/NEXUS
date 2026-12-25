@@ -121,6 +121,12 @@ account), then opening the share. The live connection registers `smb:<id>`, an `
 wraps the local provider but refuses any path outside `\\server\share`; transfers use `LocalFs`
 for it. Disconnect cancels the Windows connection only when NEXUS created it.
 
+WebDAV profiles go to `webdav/`: `http.rs` wraps WinHTTP (redirects, cookies and automatic Windows
+sign-in are off), `mod.rs` holds `DavProvider` and `DavFs`. The profile's `host` is the whole address and
+its folder is `/` in NEXUS. `open` first asks without a password, then signs in. Answers are never trusted
+for paths: entries that aren't direct children of the listed folder are dropped and counted. Uploads need
+their size first, hence `Vfs::create_sized`; they can't be continued, hence `Vfs::can_append`.
+
 ## Archives
 `archive.rs` opens an archive file into an in-memory index (names validated once, unsafe ones dropped
 and reported) and registers a read-only provider `archive:<n>` plus a `Vfs` for the transfer engine.

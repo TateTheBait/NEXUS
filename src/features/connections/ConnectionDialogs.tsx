@@ -7,8 +7,8 @@ import { toastError } from "../../stores/ui";
 import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } from "../../types/nexus";
 import { useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
-import { FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, parseQuickAddress, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
-import { GOALS, planFor, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
+import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
+import { GOALS, hostProblem, planFor, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
 const input =
@@ -21,7 +21,7 @@ function Rich({ text }: { text: string }) {
     <>
       {parts.map((p, i) =>
         p.startsWith("`") ? (
-          <code key={i} className="rounded-[2px] bg-bg-0 px-1 font-mono text-[11px] text-fg-1">
+          <code key={i} className="rounded-[2px] bg-bg-0 px-1 [overflow-wrap:anywhere] font-mono text-[11px] text-fg-1">
             {p.slice(1, -1)}
           </code>
         ) : (
@@ -132,7 +132,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     localStorage.setItem("nexus.connectMode", m);
     // Coming back to Guided with fields filled in: skip the question already answered.
     if (m === "guided" && step === "goal" && f.host.trim()) {
-      setGoal(f.protocol === "smb" ? "nas" : "server");
+      setGoal(f.protocol === "smb" ? "nas" : f.protocol === "webdav" ? "webdav" : "server");
       setStep("where");
     }
   };
@@ -145,13 +145,17 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     setError(null);
   };
   const smb = f.protocol === "smb";
-  const portNum = smb ? 445 : Number(f.port);
-  const portError = !smb && (!/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535) ? "Enter a port from 1 to 65535." : null;
+  const dav = f.protocol === "webdav";
+  // A WebDAV address has its port in it.
+  const portNum = smb ? 445 : dav ? 443 : Number(f.port);
+  const portError = !smb && !dav && (!/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535) ? "Enter a port from 1 to 65535." : null;
   const ready = smb
     ? f.host.trim() && f.startPath.trim() && (f.auth === "windows" || f.username.trim())
+    : dav
+    ? !hostProblem(f.host, "webdav") && f.username.trim()
     : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.auth === "agent" || (f.auth === "private_key" && f.keyPath.trim()));
   const setProtocol = (p: Protocol) => {
-    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : "22", startPath: "" }));
+    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" ? "443" : "22", startPath: "", host: parseDavAddress(x.host) && p !== "webdav" ? "" : x.host }));
     setReport(null);
     setError(null);
   };
@@ -165,7 +169,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     port: portNum,
     username: smb && f.auth === "windows" ? "" : f.username.trim(),
     auth: f.auth,
-    keyPath: !smb && f.auth === "private_key" ? f.keyPath.trim() || null : null,
+    keyPath: f.protocol === "sftp" && f.auth === "private_key" ? f.keyPath.trim() || null : null,
     startPath: f.startPath.trim() || null,
     rememberSecret: f.auth !== "windows" && f.auth !== "agent" && f.rememberSecret,
   });
@@ -175,6 +179,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     const u = parseUncAddress(v);
     if (u) {
       setF((x) => ({ ...x, protocol: "smb", auth: x.protocol === "smb" ? x.auth : "windows", port: "445", host: u.host, startPath: u.share }));
+      setReport(null);
+      return;
+    }
+    const w = parseDavAddress(v);
+    if (w) {
+      setF((x) => ({ ...x, protocol: "webdav", auth: "password", port: "443", host: w, startPath: "" }));
       setReport(null);
       return;
     }
@@ -224,12 +234,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   };
 
   const secretLabel = f.auth === "private_key" ? "Key passphrase" : "Password";
-  const helpSections = smb ? SMB_HELP_SECTIONS : HELP_SECTIONS;
+  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : HELP_SECTIONS;
   const rememberBox = (
     <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
       <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
       <span>
-        Remember the {smb ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
+        Remember the {smb || dav ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
         <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
       </span>
     </label>
@@ -296,6 +306,35 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const smbFinish = (
     <Field label="Name" help={SMB_FIELD_HELP.name} htmlFor="c-name">
       <input id="c-name" className={input} placeholder={f.host && f.startPath ? `\\\\${f.host}\\${f.startPath.split(/[\\/]/)[0]}` : "My NAS"} value={f.name} onChange={(e) => set("name", e.target.value)} />
+    </Field>
+  );
+  const davWhere = (
+    <>
+      <Field label="WebDAV address" help={DAV_FIELD_HELP.address} htmlFor="c-host">
+        <input id="c-host" ref={hostRef} className={`${input} font-mono`} placeholder="https://cloud.example.com/remote.php/dav/files/USERNAME/" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+      </Field>
+      {isUnencrypted(f.host) && (
+        <div role="alert" className="flex gap-1.5 rounded-[3px] border border-warning/50 bg-warning/10 p-2 text-[12px] text-fg-1">
+          <AlertTriangle size={14} className="mt-px shrink-0 text-warning" aria-hidden />
+          <span>This address isn't encrypted. Anyone on the network between this PC and the server can read your password and your files. Use https:// if the server offers it.</span>
+        </div>
+      )}
+    </>
+  );
+  const davSignin = (
+    <>
+      <Field label="User name" help={DAV_FIELD_HELP.username} htmlFor="c-user">
+        <input id="c-user" className={input} spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
+      </Field>
+      <Field label="Password" help={DAV_FIELD_HELP.password} htmlFor="c-secret">
+        {secretInput("Asked when you connect if left empty")}
+      </Field>
+      {rememberBox}
+    </>
+  );
+  const davFinish = (
+    <Field label="Name" help={DAV_FIELD_HELP.name} htmlFor="c-name">
+      <input id="c-name" className={input} placeholder="My cloud" value={f.name} onChange={(e) => set("name", e.target.value)} />
     </Field>
   );
   const sftpWhere = (
@@ -420,14 +459,16 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
       )}
       {step === "where" && (
         <>
-          <h3 className="text-[13px] font-semibold text-fg-1">{smb ? "Where is the shared folder?" : "Where is the server?"}</h3>
+          <h3 className="text-[13px] font-semibold text-fg-1">{smb ? "Where is the shared folder?" : dav ? "What is the WebDAV address?" : "Where is the server?"}</h3>
           <p className="text-[12px] text-fg-2">
             {smb
               ? "If you can open the folder in File Explorer, its address bar shows it as \\\\server\\share: the part after the first two backslashes is the server, the next part is the share. You can also paste that whole address here:"
+              : dav
+              ? "Paste the whole WebDAV address. It is not the address of the website: it usually has a longer path after the server's name."
               : "Your server's administrator or host gives you its address, often in a welcome email or the hosting control panel. Paste a full address like user@server:22 here to fill everything in:"}
           </p>
-          <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />
-          {smb ? smbWhere : sftpWhere}
+          {!dav && <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />}
+          {smb ? smbWhere : dav ? davWhere : sftpWhere}
         </>
       )}
       {step === "signin" && (
@@ -436,18 +477,20 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
           <p className="text-[12px] text-fg-2">
             {smb
               ? "Shares on your own network often accept your Windows account. A NAS usually needs an account created on the NAS itself."
+              : dav
+              ? "Use your account on this server. Nextcloud recommends an app password for programs like NEXUS; the help on the right shows where to create one."
               : "Use the account on the server, which may differ from your email or your hosting account login. If you don't know your password or were given a key file instead, ask whoever runs the server."}
           </p>
-          {smb ? smbSignin : sftpSignin}
+          {smb ? smbSignin : dav ? davSignin : sftpSignin}
         </>
       )}
       {step === "finish" && (
         <>
           <h3 className="text-[13px] font-semibold text-fg-1">Check and save</h3>
           <p className="text-[12px] text-fg-2">
-            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : `${f.username}@${f.host}${f.port !== "22" ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
+            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : dav ? `${f.host.trim()} as ${f.username}` : `${f.username}@${f.host}${f.port !== "22" ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
           </p>
-          {smb ? smbFinish : sftpFinish}
+          {smb ? smbFinish : dav ? davFinish : sftpFinish}
         </>
       )}
       {problem && step !== "goal" && <div className="text-[11.5px] text-fg-3">{problem}</div>}
@@ -456,7 +499,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
 
   return (
     <DialogFrame
-      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : "New SFTP connection"}
+      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : "New SFTP connection"}
       onClose={close}
       width={showHelp ? 860 : 520}
     >
@@ -494,6 +537,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                     [
                       ["sftp", "SFTP", "Linux servers, web hosts, NAS with SSH"],
                       ["smb", "SMB", "Windows shares and NAS"],
+                      ["webdav", "WebDAV", "Nextcloud and web storage"],
                     ] as const
                   ).map(([p, label, sub]) => (
                     <button
@@ -510,7 +554,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                   ))}
                 </div>
               )}
-              {!d.initial && (
+              {!d.initial && !dav && (
                 <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
                   <input
                     id="c-quick"
@@ -527,6 +571,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                   {smbWhere}
                   {smbSignin}
                   {smbFinish}
+                </>
+              ) : dav ? (
+                <>
+                  {davWhere}
+                  {davSignin}
+                  {davFinish}
                 </>
               ) : (
                 <>

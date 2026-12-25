@@ -1,5 +1,6 @@
 // Help text for the connection form. Only general, protocol-level facts that
-// hold for any OpenSSH-compatible server; no vendor-specific menus.
+// hold for any OpenSSH-compatible server. What is said about Nextcloud follows its user manual
+// (docs.nextcloud.com, "Accessing Nextcloud files using WebDAV").
 
 export const FIELD_HELP = {
   quick: "Paste an address like user@server or sftp://user@server:2222/path to fill in the fields below.",
@@ -91,6 +92,54 @@ export const HELP_SECTIONS: { title: string; body: string[] }[] = [
     ],
   },
 ];
+
+export const DAV_FIELD_HELP = {
+  address: "The full address of the WebDAV folder, as your server or its help pages show it. Without http:// or https:// in front, NEXUS uses https://.",
+  username: "Your account on this server.",
+  password: "Your password, or an app password if the server offers them. NEXUS keeps it only in memory unless you choose to save it in Windows Credential Manager.",
+  name: "Any name you like. It is shown in the sidebar. Leave empty to use the server's name.",
+} as const;
+
+export const DAV_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "What you need",
+    body: [
+      "WebDAV is a way to reach files over the web. Nextcloud, ownCloud and many NAS devices offer it.",
+      "You need the WebDAV address (not the address of the website) and an account on the server.",
+    ],
+  },
+  {
+    title: "Nextcloud",
+    body: [
+      "The address is `https://cloud.example.com/remote.php/dav/files/USERNAME/`, with your server's name and your user name in it.",
+      "Use an app password: on the Nextcloud website click your avatar, choose Personal settings, then Security, and create one at the bottom of the page. You can revoke it there later without changing your main password.",
+    ],
+  },
+  {
+    title: "Encryption and certificates",
+    body: [
+      "With `https://` the connection is encrypted, and Windows checks the server's certificate. If the certificate isn't valid, NEXUS doesn't connect and sends no password.",
+      "With `http://` nothing is encrypted: others on the network can read your password and files.",
+      "A device with a certificate it made itself is refused until you install that certificate in Windows as trusted.",
+    ],
+  },
+  {
+    title: "If it doesn't connect",
+    body: [
+      "Use Test connection: it shows whether the server answered, whether the sign-in worked, and whether the folder opened.",
+      "“Answers, but not as a WebDAV server” usually means the address of the website was entered instead of the WebDAV address.",
+    ],
+  },
+];
+
+/** A WebDAV address, or null if this looks like something else. */
+export function parseDavAddress(input: string): string | null {
+  const s = input.trim();
+  return /^(https?|davs?):\/\/[^\s/]/i.test(s) ? s : null;
+}
+
+/** Its password and files would travel unencrypted. */
+export const isUnencrypted = (address: string) => /^(http|dav):\/\//i.test(address.trim());
 
 /** The host key file to compare against on a typical OpenSSH server, by key type. */
 export function hostKeyFileFor(algorithm: string): string {

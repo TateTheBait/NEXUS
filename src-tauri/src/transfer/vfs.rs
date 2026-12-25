@@ -89,6 +89,15 @@ pub trait Vfs: Send + Sync {
     fn set_origin_mark(&self, _path: &str, _mark: &[u8]) {}
     /// Create or truncate.
     fn create(&self, path: &str) -> io::Result<Box<dyn VWrite>>;
+    /// Create or truncate, for a file of `size` bytes last changed at `modified`. Uploads
+    /// over HTTP must announce the size, and set the date, before the contents.
+    fn create_sized(&self, path: &str, _size: u64, _modified: Option<i64>) -> io::Result<Box<dyn VWrite>> {
+        self.create(path)
+    }
+    /// Whether a partial file can be continued, so it is worth keeping after a failure.
+    fn can_append(&self) -> bool {
+        true
+    }
     /// Open an existing file to continue writing at `offset` (its current size), for resuming.
     /// Providers that can't do this keep the default, and copies start over.
     fn append(&self, _path: &str, _offset: u64) -> io::Result<Box<dyn VWrite>> {

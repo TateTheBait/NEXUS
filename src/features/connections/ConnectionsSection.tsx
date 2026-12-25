@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { HardDrive, Loader2, Plus, Server } from "lucide-react";
+import { Cloud, HardDrive, Loader2, Plus, Server } from "lucide-react";
 import { useEffect, useState } from "react";
 import { queryClient } from "../../lib/queryClient";
 import { IconButton } from "../../components/ui";
@@ -8,6 +8,7 @@ import type { ConnectionState, ConnStatus } from "../../types/nexus";
 import { BrowserMenu } from "../browser/BrowserMenu";
 import { useConnections } from "../queries";
 import { connectAndOpen, deleteConnection, disconnect, forgetHostKey } from "./connect";
+import { isUnencrypted } from "./help";
 import { openConnectionEditor } from "./store";
 
 // Every state has its own words; the dot's colour is never the only signal.
@@ -36,7 +37,9 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
   const status = st.label + (c.statusDetail && !busy ? ` — ${c.statusDetail}` : "");
   const spinning = busy || c.status === "reconnecting" || c.status === "connecting";
   const where =
-    c.protocol === "smb"
+    c.protocol === "webdav"
+      ? `${c.username} at ${c.host.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}`
+      : c.protocol === "smb"
       ? `\\\\${c.host}\\${(c.startPath ?? "").split(/[\\/]/)[0]}${c.auth === "password" ? ` as ${c.username}` : ""}`
       : `${c.username}@${c.host}${c.port === 22 ? "" : `:${c.port}`}`;
   return (
@@ -67,6 +70,8 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
               <Loader2 size={15} className="animate-spin text-network" aria-hidden />
             ) : c.protocol === "smb" ? (
               <HardDrive size={15} strokeWidth={1.75} className="text-network" aria-hidden />
+            ) : c.protocol === "webdav" ? (
+              <Cloud size={15} strokeWidth={1.75} className="text-network" aria-hidden />
             ) : (
               <Server size={15} strokeWidth={1.75} className="text-network" aria-hidden />
             )}
@@ -80,7 +85,8 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
             <span className="block truncate text-[10.5px] text-fg-3">
               {c.status === "connected" || c.status === "disconnected" ? (
                 <>
-                  {c.protocol === "smb" ? "SMB" : "SFTP"} · {where}
+                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : "SFTP"}
+                  {c.protocol === "webdav" && isUnencrypted(c.host) && <span className="text-warning"> (not encrypted)</span>} · {where}
                   <span className="sr-only">, {status}</span>
                 </>
               ) : (

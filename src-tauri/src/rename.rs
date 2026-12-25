@@ -46,7 +46,7 @@ struct Item {
 
 pub async fn rename_many(provider: Arc<dyn StorageProvider>, fs: Arc<dyn Vfs>, names: Vec<NewName>) -> NexusResult<RenameReport> {
     let err = |kind, m: String| NexusError::new(kind, m).op("rename");
-    let windows = !fs.provider_id().starts_with("sftp:");
+    let windows = !crate::providers::is_server(fs.provider_id());
     // What counts as the same name: Windows ignores case, servers usually don't.
     let key = |n: &str| if windows { n.to_lowercase() } else { n.to_string() };
 

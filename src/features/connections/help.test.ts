@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostKeyFileFor, parseQuickAddress, parseUncAddress } from "./help";
+import { hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, parseUncAddress } from "./help";
 import { connectionIdOf, usesWindowsPaths } from "../../types/nexus";
 
 describe("parseQuickAddress", () => {
@@ -13,6 +13,17 @@ describe("parseQuickAddress", () => {
     expect(parseQuickAddress("")).toBeNull();
     expect(parseQuickAddress("two words")).toBeNull();
     expect(parseQuickAddress("host:70000")).toBeNull();
+  });
+});
+
+describe("WebDAV addresses", () => {
+  it("are told apart from others, and unencrypted ones are noticed", () => {
+    expect(parseDavAddress(" https://cloud.example/dav ")).toBe("https://cloud.example/dav");
+    expect(parseDavAddress("sftp://me@host")).toBeNull();
+    expect(parseDavAddress("https://")).toBeNull();
+    expect([isUnencrypted("http://nas/"), isUnencrypted("DAV://nas/"), isUnencrypted("https://nas/"), isUnencrypted("nas/dav")]).toEqual([true, true, false, false]);
+    expect(connectionIdOf("webdav:4")).toBe(4);
+    expect(usesWindowsPaths("webdav:4")).toBe(false);
   });
 });
 

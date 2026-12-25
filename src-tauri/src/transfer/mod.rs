@@ -1422,7 +1422,8 @@ impl Runner {
         };
 
         // Continue an earlier attempt when its partial file still matches the source.
-        let mut written: u64 = resumable(src_fs.as_ref(), src, dst_fs.as_ref(), &tmp, src_st.size).unwrap_or(0);
+        let can_append = dst_fs.can_append();
+        let mut written: u64 = if can_append { resumable(src_fs.as_ref(), src, dst_fs.as_ref(), &tmp, src_st.size).unwrap_or(0) } else { 0 };
         let opened = if written > 0 {
             match (src_fs.open_read_at(src, written), dst_fs.append(&tmp, written)) {
                 (Ok(i), Ok(o)) => Some((i, o)),
@@ -1440,7 +1441,7 @@ impl Runner {
             None => {
                 written = 0;
                 let input = src_fs.open_read(src).map_err(|e| io_msg(&e, src))?;
-                let out = dst_fs.create(&tmp).map_err(|e| io_msg(&e, dst))?;
+                let out = dst_fs.create_sized(&tmp, src_st.size, src_st.modified).map_err(|e| io_msg(&e, dst))?;
                 (input, out)
             }
         };
@@ -1465,7 +1466,7 @@ impl Runner {
         }
         // A failure part-way keeps what was copied so a retry can continue from it.
         let kept = |written: u64, msg: String| -> String {
-            if written > 0 {
+            if written > 0 && can_append {
                 format!("{msg} The part already copied was kept next to the destination; Retry continues from there.")
             } else {
                 msg
@@ -1486,7 +1487,7 @@ impl Runner {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
                     let _ = out.finish(None);
-                    if written == 0 {
+                    if written == 0 || !can_append {
                         cleanup();
                     }
                     return Err(kept(written, io_msg(&e, src)));
@@ -1495,7 +1496,7 @@ impl Runner {
             if let Err(e) = out.write_all(&buf[..n]) {
                 drop(out);
                 // How much reached the disk is unknown; the next attempt re-checks the tail.
-                if written == 0 {
+                if written == 0 || !can_append {
                     cleanup();
                 }
                 return Err(kept(written, io_msg(&e, dst)));
