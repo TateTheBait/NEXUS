@@ -127,6 +127,12 @@ its folder is `/` in NEXUS. `open` first asks without a password, then signs in.
 for paths: entries that aren't direct children of the listed folder are dropped and counted. Uploads need
 their size first, hence `Vfs::create_sized`; they can't be continued, hence `Vfs::can_append`.
 
+WebDAV and FTP share one connect path through the `Server` trait (`server.rs`): one user name, one password.
+`ftp/control.rs` is one control connection and its data connections, `ftp/listing.rs` reads MLSD and both LIST
+styles, `ftp/mod.rs` keeps a small pool of sessions, because an FTP session can do only one thing at a time.
+All sessions share one `SchannelCred`, so Windows resumes the TLS session for file connections, which many
+servers demand. The address in a PASV answer is ignored; the control connection's address is used.
+
 ## Archives
 `archive.rs` opens an archive file into an in-memory index (names validated once, unsafe ones dropped
 and reported) and registers a read-only provider `archive:<n>` plus a `Vfs` for the transfer engine.

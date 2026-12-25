@@ -14,6 +14,7 @@ use crate::error::{ErrorKind, NexusError, NexusResult};
 use crate::ops::{DeleteFailure, DeleteReport};
 use crate::providers::capabilities::{Capability, CapabilitySet, Support};
 use crate::providers::{Entry, EntryKind, Listing, ProviderInfo, ProviderKind, Space, StorageProvider};
+use crate::server::{OpenError as DavOpenError, Server};
 use crate::sftp::provider::{base_name, join, normalize, parent, validate_name};
 use crate::sftp::session::TestStep;
 use crate::transfer::vfs::{VKind, VStat, VWrite, Vfs};
@@ -28,7 +29,6 @@ use tauri::Url;
 const LISTING_LIMIT: u64 = 64 << 20;
 
 pub struct DavConn {
-    pub id: i64,
     /// `webdav:<id>`
     pub pid: String,
     pub name: String,
@@ -348,11 +348,6 @@ impl DavConn {
 
 // ---- Connecting -----------------------------------------------------------------
 
-pub enum DavOpenError {
-    NeedsSecret { rejected: bool },
-    Failed(NexusError),
-}
-
 fn connect_error(e: io::Error, host: &str) -> NexusError {
     let certificate = e.get_ref().and_then(|x| x.downcast_ref::<Failure>()).is_some_and(Failure::is_certificate);
     let (kind, hint) = if certificate {
@@ -468,7 +463,19 @@ pub fn open(p: &ConnectionProfile, secret: Option<&str>, mut steps: Option<&mut 
         return Err(fail(ErrorKind::InvalidPath, format!("This address on {host} is not a folder."), not_dav));
     };
     record("Open folder", true, "The folder can be opened".into());
-    Ok(DavConn { id: p.id, pid: provider_id(p.id), name: p.name.clone(), http, origin: url.origin().ascii_serialization(), base, root: root.path })
+    Ok(DavConn { pid: provider_id(p.id), name: p.name.clone(), http, origin: url.origin().ascii_serialization(), base, root: root.path })
+}
+
+impl Server for DavConn {
+    fn pid(&self) -> &str {
+        &self.pid
+    }
+    fn provider(self: Arc<Self>) -> Arc<dyn StorageProvider> {
+        Arc::new(DavProvider(self))
+    }
+    fn vfs(self: Arc<Self>) -> Arc<dyn Vfs> {
+        Arc::new(DavFs(self))
+    }
 }
 
 // ---- StorageProvider --------------------------------------------------------------

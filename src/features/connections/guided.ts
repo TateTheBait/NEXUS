@@ -3,13 +3,14 @@
 // it can be tested; the dialog renders it.
 import type { AuthMethod, Protocol } from "../../types/nexus";
 
-export type Goal = "nas" | "server" | "hosting" | "webdav" | "onedrive" | "google_drive" | "dropbox" | "s3" | "other";
+export type Goal = "nas" | "server" | "hosting" | "webdav" | "ftp" | "onedrive" | "google_drive" | "dropbox" | "s3" | "other";
 
 export const GOALS: { id: Goal; title: string; sub: string }[] = [
   { id: "nas", title: "A NAS or network folder", sub: "A storage box at home or work, or a folder shared by another PC" },
   { id: "server", title: "A remote server", sub: "A Linux server, VPS, Raspberry Pi or anything you reach with SSH" },
   { id: "hosting", title: "A hosting account", sub: "The files of a website at a web host" },
   { id: "webdav", title: "Nextcloud or WebDAV", sub: "Nextcloud, ownCloud, or anything that gave you a WebDAV address" },
+  { id: "ftp", title: "An FTP server", sub: "Anything that gave you an FTP or FTPS login" },
   { id: "onedrive", title: "OneDrive", sub: "Microsoft's cloud storage" },
   { id: "google_drive", title: "Google Drive", sub: "Google's cloud storage" },
   { id: "dropbox", title: "Dropbox", sub: "Dropbox cloud storage" },
@@ -46,13 +47,21 @@ export function planFor(goal: Goal): GoalPlan {
         protocol: "sftp",
         intro: [
           "Many web hosts offer SFTP as part of SSH access. Look for “SSH access” or “SFTP” in your hosting control panel or welcome email; it lists the server address, port and user name.",
-          "If your host offers only FTP, NEXUS can't connect to it yet. FTP support is planned.",
+          "If your host offers only FTP or FTPS, choose “An FTP server” instead.",
         ],
       };
     case "webdav":
       return {
         protocol: "webdav",
         intro: ["NEXUS connects with WebDAV, which works over the web like a browser does. You need the WebDAV address from the server and an account there; the help on the right shows how to find both for Nextcloud."],
+      };
+    case "ftp":
+      return {
+        protocol: "ftps",
+        intro: [
+          "NEXUS connects with encrypted FTP (FTPS) unless you choose otherwise. You need the server's address, a user name and a password.",
+          "If the server also offers SFTP or SSH, choose “A remote server” instead: it is always encrypted and has less trouble with firewalls.",
+        ],
       };
     case "onedrive":
       return {
@@ -83,6 +92,7 @@ export function planFor(goal: Goal): GoalPlan {
         intro: [
           "If the folder opens in File Explorer with an address like \\\\server\\share, choose “A NAS or network folder”.",
           "If you were given an SSH or SFTP login (a server address and a user name), choose “A remote server”.",
+          "If you were given an FTP login, choose “An FTP server”.",
           "If you were given a web address for WebDAV, choose “Nextcloud or WebDAV”.",
           "If it already has a drive letter in Windows, it's under This PC in the sidebar; there's nothing to set up.",
         ],
@@ -115,16 +125,16 @@ export function hostProblem(host: string, protocol: Protocol): string | null {
     if (/^[^/]*(:\/\/)?[^/]*@/.test(h)) return "Leave the user name out of the address; it is asked for in the next step.";
     return /[?#]/.test(h) ? "This is the address of a web page. Use the WebDAV address, without a ? or #." : null;
   }
-  if (h.includes("://")) return protocol === "smb" ? "Enter just the server name, without smb:// or a folder." : "Enter just the address, without sftp:// — for example files.example.com.";
+  if (h.includes("://")) return protocol === "smb" ? "Enter just the server name, without smb:// or a folder." : `Enter just the address, without ${protocol === "sftp" ? "sftp" : "ftp"}:// — for example files.example.com.`;
   if (protocol === "smb" && /[\\/]/.test(h)) return "Enter just the server name here; the shared folder goes in the next box.";
-  if (protocol === "sftp" && h.includes("/")) return "Enter just the address; the folder to open is asked for later.";
-  if (protocol === "sftp" && h.includes("@")) return "Enter the user name separately; here, only the part after @.";
+  if (protocol !== "smb" && h.includes("/")) return "Enter just the address; the folder to open is asked for later.";
+  if (protocol !== "smb" && h.includes("@")) return "Enter the user name separately; here, only the part after @.";
   return null;
 }
 
-export function portProblem(port: string): string | null {
+export function portProblem(port: string, protocol: Protocol = "sftp"): string | null {
   const n = Number(port);
-  return !/^\d+$/.test(port) || n < 1 || n > 65535 ? "Enter a port from 1 to 65535 (usually 22)." : null;
+  return !/^\d+$/.test(port) || n < 1 || n > 65535 ? `Enter a port from 1 to 65535 (usually ${protocol === "sftp" ? 22 : 21}).` : protocol === "ftp" && n === 990 ? "Port 990 is for encrypted FTP. Choose “Encrypted”, or another port." : null;
 }
 
 /** The first thing that stops the user from leaving this step, or null. */
@@ -136,7 +146,7 @@ export function stepProblem(step: Step, f: GuidedFields, goal: Goal | null): str
     case "where":
       if (f.protocol === "smb") return hostProblem(f.host, "smb") ?? (f.startPath.trim() ? null : "Enter the name of the shared folder.");
       if (f.protocol === "webdav") return hostProblem(f.host, "webdav");
-      return hostProblem(f.host, "sftp") ?? portProblem(f.port);
+      return hostProblem(f.host, f.protocol) ?? portProblem(f.port, f.protocol);
     case "signin":
       if (f.protocol === "smb") return f.auth === "windows" || f.username.trim() ? null : "Enter the user name of an account on the server.";
       if (!f.username.trim()) return "Enter your user name on the server.";

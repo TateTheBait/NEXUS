@@ -61,6 +61,9 @@ windows = { version = "0.62", features = [
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# FTPS. Reviewed before use: only bindings to Windows' own TLS, with no dependencies.
+schannel = "=0.1.31"
+socket2 = "0.6"
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",

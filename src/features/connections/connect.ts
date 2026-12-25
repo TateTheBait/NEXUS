@@ -107,7 +107,7 @@ export async function disconnect(id: number) {
     toastError(e, "Couldn't disconnect");
   }
   refreshConnections();
-  for (const p of ["sftp", "smb", "webdav"]) queryClient.invalidateQueries({ queryKey: ["listing", `${p}:${id}`] });
+  for (const p of ["sftp", "smb", "webdav", "ftp"]) queryClient.invalidateQueries({ queryKey: ["listing", `${p}:${id}`] });
 }
 
 export async function deleteConnection(c: ConnectionState) {

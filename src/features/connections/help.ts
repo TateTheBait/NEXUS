@@ -132,6 +132,43 @@ export const DAV_HELP_SECTIONS: { title: string; body: string[] }[] = [
   },
 ];
 
+export const FTP_FIELD_HELP = {
+  quick: "Paste an address like ftp://user@server/folder to fill in the fields below.",
+  host: "The server's name or IP address, for example ftp.example.com. Do not include ftp:// or a folder.",
+  port: "Usually 21. Port 990 is for servers that are encrypted from the first moment (\"implicit\" FTPS).",
+  encryption: "Encrypted FTP is called FTPS, or FTP over TLS. NEXUS never switches to unencrypted FTP by itself: if the server doesn't offer encryption, connecting fails and says so.",
+  username: "The account you sign in to the server with. For servers that are open to everyone, use anonymous and leave the password empty.",
+} as const;
+
+export const FTP_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "What you need",
+    body: [
+      "The server's address, a user name and a password. Web hosts list them in the control panel or the welcome email, often under “FTP accounts”.",
+      "If your host also offers SFTP, choose that instead: it is always encrypted and needs only one connection, so firewalls cause less trouble. SFTP and FTPS are different things despite the names.",
+    ],
+  },
+  {
+    title: "Encryption and certificates",
+    body: [
+      "With “Encrypted (FTPS)”, your password and your files are encrypted, and Windows checks the server's certificate before the password is sent.",
+      "With “Not encrypted (FTP)”, anyone on the network between this PC and the server can read your password and files.",
+      "“The certificate is for a different address” often happens at web hosts: the certificate has the host's own server name, not your domain. Ask your host which server name to use for FTPS.",
+    ],
+  },
+  {
+    title: "If it doesn't connect",
+    body: [
+      "Use Test connection: it shows whether the server answered, whether the sign-in worked, and whether the folder could be listed.",
+      "FTP uses a second connection for listings and files. If signing in works but the folder can't be listed, a firewall is usually blocking the server's “passive ports”.",
+      "Some servers allow only a few connections at once. NEXUS waits for a free one, but other programs using the same account count too.",
+    ],
+  },
+];
+
+/** Whether the profile sends the password and files readable for others. */
+export const sendsInTheClear = (c: { protocol: string; host: string }) => c.protocol === "ftp" || (c.protocol === "webdav" && isUnencrypted(c.host));
+
 /** A WebDAV address, or null if this looks like something else. */
 export function parseDavAddress(input: string): string | null {
   const s = input.trim();
@@ -159,11 +196,11 @@ export function parseUncAddress(input: string): { host: string; share: string } 
   return { host: parts[0]!, share: parts.slice(1).join("\\") };
 }
 
-/** Parse "sftp://user@host:port/path" or "user@host:port". */
+/** Parse "sftp://user@host:port/path" (also ftp:// and ftps://) or "user@host:port". */
 export function parseQuickAddress(input: string): { host: string; port?: number; username?: string; startPath?: string } | null {
   let s = input.trim();
   if (!s) return null;
-  s = s.replace(/^sftp:\/\//i, "").replace(/^ssh:\/\//i, "");
+  s = s.replace(/^(sftp|ssh|ftps?|ftpes):\/\//i, "");
   let startPath: string | undefined;
   const slash = s.indexOf("/");
   if (slash >= 0) {

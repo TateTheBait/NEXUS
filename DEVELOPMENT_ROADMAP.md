@@ -50,10 +50,10 @@ What people coming from Explorer or a two-pane manager miss first.
 One provider at a time, each finished before the next: same safety tests, same capability report.
 
 1. [x] WebDAV (Nextcloud, many NAS devices); still to try against a real server
-2. [ ] FTPS and FTP (FTP with a clear "not encrypted" warning)
+2. [x] FTPS and FTP (FTP with a clear "not encrypted" warning); uploads still to try against a real server
 3. [ ] S3-compatible storage (Amazon S3, Backblaze B2, MinIO, …)
 
-WebDAV needed no new library. FTP and S3 are checked for the same before asking for a download.
+WebDAV needed no new library, FTPS one (`schannel`). S3 needs none: HTTP, HMAC and SHA-256 are already here.
 Needs: a real server or account of each kind to test against.
 
 ## 0.5 — Cloud drives

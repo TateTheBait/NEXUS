@@ -9,6 +9,7 @@ describe("guided connect", () => {
     expect(planFor("server").protocol).toBe("sftp");
     expect(planFor("hosting").protocol).toBe("sftp");
     expect(planFor("webdav").protocol).toBe("webdav");
+    expect(planFor("ftp").protocol).toBe("ftps");
     for (const g of ["onedrive", "google_drive", "dropbox", "s3", "other"] as const) expect(planFor(g).protocol).toBeNull();
     expect(GOALS.map((g) => g.id)).toContain("s3");
   });
@@ -25,6 +26,15 @@ describe("guided connect", () => {
     expect(hostProblem("nas\\media", "smb")).toMatch(/shared folder/);
     expect(hostProblem("files.example.com", "sftp")).toBeNull();
     expect(hostProblem("192.168.1.20", "smb")).toBeNull();
+  });
+
+  it("checks FTP addresses and ports", () => {
+    const ftp = { ...base, protocol: "ftp" as const, host: "ftp.example.com", port: "21" };
+    expect(stepProblem("where", ftp, "ftp")).toBeNull();
+    expect(stepProblem("where", { ...ftp, port: "990" }, "ftp")).toMatch(/encrypted/);
+    expect(stepProblem("where", { ...ftp, protocol: "ftps", port: "990" }, "ftp")).toBeNull();
+    expect(stepProblem("where", { ...ftp, port: "x" }, "ftp")).toMatch(/usually 21/);
+    expect(hostProblem("ftp://ftp.example.com", "ftps")).toMatch(/without ftp:/);
   });
 
   it("takes a whole WebDAV address", () => {

@@ -188,16 +188,25 @@ export function buildSample() {
     wd.text("Welcome.txt", "This is a sample folder on a made-up WebDAV server.\n", 60),
   ].forEach((n) => cloud.attach(cloud.roots.get("/")!, n));
 
+  // ---- Sample web host (FTP) ----
+  const host = new Space("ftp:5", new Map([["/", makeNode("/", true, at(700))]]), false);
+  const h = kit(host);
+  [
+    h.dir("public_html", 90, [h.text("index.html", html("An older site, still on FTP."), 90), h.photo("banner.jpg", 11, 90)]),
+    h.dir("logs", 2, [h.text("error.log", "No errors.\n", 2)]),
+  ].forEach((n) => host.attach(host.roots.get("/")!, n));
+
   const profile = (id: number, p: Partial<ConnectionProfile>): ConnectionProfile => ({ id, protocol: "sftp", name: "", host: "", port: 22, username: "demo", auth: "agent", keyPath: null, startPath: null, rememberSecret: false, lastConnectedAt: null, ...p });
   const connections: ConnectionProfile[] = [
     profile(1, { name: "Sample web server", host: "web.example", username: "deploy", startPath: "/var/www/site" }),
     profile(2, { protocol: "smb", name: "Sample NAS", host: "nas.example", port: 445, username: "", auth: "windows", startPath: "media" }),
     profile(3, { name: "Sample vault (two-factor)", host: "vault.example" }),
     profile(4, { protocol: "webdav", name: "Sample cloud", host: "https://cloud.example/dav/files/demo/", port: 443, auth: "password" }),
+    profile(5, { protocol: "ftps", name: "Sample web host", host: "ftp.example", port: 21, auth: "password" }),
   ];
   const rules: AutomationRule[] = [
     { id: 1, name: "Photos out of Downloads", enabled: true, sourceProvider: "local", sourcePath: `${HOME}\\Downloads`, pattern: "*.jpg", matchCase: false, minAgeMinutes: 5, action: "move", destProvider: "local", destPath: `${HOME}\\Pictures\\From phone`, conflict: "keep_both", intervalMinutes: 0, lastRun: null, lastResult: null },
   ];
   const searches: SavedSearch[] = [{ id: 1, name: "Files that mention “invoice”", providerId: "local", path: HOME, query: "", content: "invoice", matchCase: false, kind: "all" }];
-  return { local, servers: new Map([[1, web], [2, nas], [3, vault], [4, cloud]]), connections, rules, searches };
+  return { local, servers: new Map([[1, web], [2, nas], [3, vault], [4, cloud], [5, host]]), connections, rules, searches };
 }

@@ -89,6 +89,16 @@ Needs the WebDAV address (not the website's address), a user name and a password
 - Only Basic sign-in is supported. The password is sent after the certificate was accepted, and never to
   another address the server redirects to.
 
+## FTP and FTPS
+Needs the server's address, a user name and a password (`anonymous` works without one). New connections use
+encryption (FTPS); an `ftp://` address pasted into Quick connect does too.
+
+- Port 21 starts plain and switches to TLS before anything else is sent (`AUTH TLS`); port 990 is encrypted from
+  the first byte. Files are encrypted as well (`PROT P`). A server that refuses either is an error, never a
+  quiet fallback.
+- Unencrypted FTP has to be chosen, shows a warning, and is marked "not encrypted" in the sidebar.
+- "The certificate is for a different address" is common at web hosts: use the host's own server name.
+- Signing in works but the folder can't be listed: a firewall is blocking the server's passive ports.
+
 ## Not available yet
-FTP/FTPS (plain FTP will carry an unencrypted-connection
-warning), cloud and object storage. No help is shown for them until they exist.
+Cloud and object storage. No help is shown for them until they exist.

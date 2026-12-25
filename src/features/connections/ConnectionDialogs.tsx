@@ -7,8 +7,8 @@ import { toastError } from "../../stores/ui";
 import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } from "../../types/nexus";
 import { useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
-import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, HELP_SECTIONS, hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
-import { GOALS, hostProblem, planFor, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
+import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, parseDavAddress, parseQuickAddress, sendsInTheClear, parseUncAddress, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
+import { GOALS, hostProblem, planFor, portProblem, STEP_LABEL, STEPS, stepProblem, type Goal, type Step } from "./guided";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
 const input =
@@ -132,7 +132,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     localStorage.setItem("nexus.connectMode", m);
     // Coming back to Guided with fields filled in: skip the question already answered.
     if (m === "guided" && step === "goal" && f.host.trim()) {
-      setGoal(f.protocol === "smb" ? "nas" : f.protocol === "webdav" ? "webdav" : "server");
+      setGoal(f.protocol === "smb" ? "nas" : f.protocol === "webdav" ? "webdav" : f.protocol === "sftp" ? "server" : "ftp");
       setStep("where");
     }
   };
@@ -146,16 +146,17 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   };
   const smb = f.protocol === "smb";
   const dav = f.protocol === "webdav";
+  const ftp = f.protocol === "ftp" || f.protocol === "ftps";
   // A WebDAV address has its port in it.
   const portNum = smb ? 445 : dav ? 443 : Number(f.port);
-  const portError = !smb && !dav && (!/^\d+$/.test(f.port) || portNum < 1 || portNum > 65535) ? "Enter a port from 1 to 65535." : null;
+  const portError = smb || dav ? null : portProblem(f.port, f.protocol);
   const ready = smb
     ? f.host.trim() && f.startPath.trim() && (f.auth === "windows" || f.username.trim())
     : dav
     ? !hostProblem(f.host, "webdav") && f.username.trim()
     : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.auth === "agent" || (f.auth === "private_key" && f.keyPath.trim()));
   const setProtocol = (p: Protocol) => {
-    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" ? "443" : "22", startPath: "", host: parseDavAddress(x.host) && p !== "webdav" ? "" : x.host }));
+    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" ? "443" : p === "sftp" ? "22" : "21", startPath: "", host: parseDavAddress(x.host) && p !== "webdav" ? "" : x.host }));
     setReport(null);
     setError(null);
   };
@@ -190,6 +191,10 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     }
     const q = parseQuickAddress(v);
     if (!q) return;
+    // An FTP address is tried with encryption, whatever it says; without it only when chosen.
+    const scheme = /^(\w+):\/\//.exec(v.trim())?.[1]?.toLowerCase();
+    const to = scheme?.startsWith("ftp") ? (ftp ? f.protocol : "ftps") : scheme === "sftp" || scheme === "ssh" ? "sftp" : null;
+    if (to && to !== f.protocol) setProtocol(to);
     setF((x) => ({ ...x, host: q.host, port: q.port ? String(q.port) : x.port, username: q.username ?? x.username, startPath: q.startPath ?? x.startPath }));
     setReport(null);
   };
@@ -234,12 +239,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   };
 
   const secretLabel = f.auth === "private_key" ? "Key passphrase" : "Password";
-  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : HELP_SECTIONS;
+  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
   const rememberBox = (
     <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
       <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
       <span>
-        Remember the {smb || dav ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
+        Remember the {f.protocol !== "sftp" ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
         <span className="block text-[11px] text-fg-3">{f.rememberSecret ? FIELD_HELP.remember : existing?.hasSavedSecret ? "The saved one will be removed when you save." : "You'll be asked each time you connect."}</span>
       </span>
     </label>
@@ -308,17 +313,21 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
       <input id="c-name" className={input} placeholder={f.host && f.startPath ? `\\\\${f.host}\\${f.startPath.split(/[\\/]/)[0]}` : "My NAS"} value={f.name} onChange={(e) => set("name", e.target.value)} />
     </Field>
   );
+  const clearWarning = (what: string, instead: string) =>
+    sendsInTheClear(f) && (
+      <div role="alert" className="flex gap-1.5 rounded-[3px] border border-warning/50 bg-warning/10 p-2 text-[12px] text-fg-1">
+        <AlertTriangle size={14} className="mt-px shrink-0 text-warning" aria-hidden />
+        <span>
+          {what} Anyone on the network between this PC and the server can read your password and your files. {instead}
+        </span>
+      </div>
+    );
   const davWhere = (
     <>
       <Field label="WebDAV address" help={DAV_FIELD_HELP.address} htmlFor="c-host">
         <input id="c-host" ref={hostRef} className={`${input} font-mono`} placeholder="https://cloud.example.com/remote.php/dav/files/USERNAME/" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
       </Field>
-      {isUnencrypted(f.host) && (
-        <div role="alert" className="flex gap-1.5 rounded-[3px] border border-warning/50 bg-warning/10 p-2 text-[12px] text-fg-1">
-          <AlertTriangle size={14} className="mt-px shrink-0 text-warning" aria-hidden />
-          <span>This address isn't encrypted. Anyone on the network between this PC and the server can read your password and your files. Use https:// if the server offers it.</span>
-        </div>
-      )}
+      {clearWarning("This address isn't encrypted.", "Use https:// if the server offers it.")}
     </>
   );
   const davSignin = (
@@ -346,6 +355,48 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
         <input id="c-port" className={input} inputMode="numeric" aria-invalid={!!portError} value={f.port} onChange={(e) => set("port", e.target.value)} />
       </Field>
     </div>
+  );
+  const ftpWhere = (
+    <>
+      <div className="grid grid-cols-[1fr_88px] gap-2">
+        <Field label="Server address" help={FTP_FIELD_HELP.host} htmlFor="c-host">
+          <input id="c-host" ref={hostRef} className={input} placeholder="ftp.example.com" spellCheck={false} value={f.host} onChange={(e) => set("host", e.target.value)} />
+        </Field>
+        <Field label="Port" help={FTP_FIELD_HELP.port} htmlFor="c-port">
+          <input id="c-port" className={input} inputMode="numeric" aria-invalid={!!portError} value={f.port} onChange={(e) => set("port", e.target.value)} />
+        </Field>
+      </div>
+      <fieldset>
+        <div className="mb-0.5 flex items-center gap-1">
+          <legend className="text-fg-2">Encryption</legend>
+          <Tip label={FTP_FIELD_HELP.encryption} side="right">
+            <button type="button" aria-label="About encryption" className="text-fg-3 hover:text-fg-1">
+              <Info size={11} />
+            </button>
+          </Tip>
+        </div>
+        <div className="flex gap-4">
+          {(["ftps", "ftp"] as const).map((p) => (
+            <label key={p} className="flex cursor-pointer items-center gap-1.5 text-fg-1">
+              <input type="radio" name="c-enc" className="accent-[var(--accent)]" checked={f.protocol === p} onChange={() => set("protocol", p)} />
+              {p === "ftps" ? "Encrypted (FTPS)" : "Not encrypted (FTP)"}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {clearWarning("This connection won't be encrypted.", "Use it only if the server offers nothing else.")}
+    </>
+  );
+  const ftpSignin = (
+    <>
+      <Field label="User name" help={FTP_FIELD_HELP.username} htmlFor="c-user">
+        <input id="c-user" className={input} spellCheck={false} autoComplete="off" value={f.username} onChange={(e) => set("username", e.target.value)} />
+      </Field>
+      <Field label="Password" help={FIELD_HELP.password} htmlFor="c-secret">
+        {secretInput("Asked when you connect if left empty")}
+      </Field>
+      {rememberBox}
+    </>
   );
   const sftpSignin = (
     <>
@@ -465,10 +516,10 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               ? "If you can open the folder in File Explorer, its address bar shows it as \\\\server\\share: the part after the first two backslashes is the server, the next part is the share. You can also paste that whole address here:"
               : dav
               ? "Paste the whole WebDAV address. It is not the address of the website: it usually has a longer path after the server's name."
-              : "Your server's administrator or host gives you its address, often in a welcome email or the hosting control panel. Paste a full address like user@server:22 here to fill everything in:"}
+              : `Your server's administrator or host gives you its address, often in a welcome email or the hosting control panel. Paste a full address like ${ftp ? "ftp://user@server" : "user@server:22"} here to fill everything in:`}
           </p>
-          {!dav && <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />}
-          {smb ? smbWhere : dav ? davWhere : sftpWhere}
+          {!dav && <input aria-label="Paste an address" className={`${input} font-mono`} placeholder={smb ? "\\\\server\\share" : ftp ? "ftp://user@server" : "user@server:22"} value={quick} spellCheck={false} onChange={(e) => applyQuick(e.target.value)} />}
+          {smb ? smbWhere : dav ? davWhere : ftp ? ftpWhere : sftpWhere}
         </>
       )}
       {step === "signin" && (
@@ -481,14 +532,14 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
               ? "Use your account on this server. Nextcloud recommends an app password for programs like NEXUS; the help on the right shows where to create one."
               : "Use the account on the server, which may differ from your email or your hosting account login. If you don't know your password or were given a key file instead, ask whoever runs the server."}
           </p>
-          {smb ? smbSignin : dav ? davSignin : sftpSignin}
+          {smb ? smbSignin : dav ? davSignin : ftp ? ftpSignin : sftpSignin}
         </>
       )}
       {step === "finish" && (
         <>
           <h3 className="text-[13px] font-semibold text-fg-1">Check and save</h3>
           <p className="text-[12px] text-fg-2">
-            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : dav ? `${f.host.trim()} as ${f.username}` : `${f.username}@${f.host}${f.port !== "22" ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
+            Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : dav ? `${f.host.trim()} as ${f.username}` : `${f.username}@${f.host}${f.port !== (ftp ? "21" : "22") ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
           </p>
           {smb ? smbFinish : dav ? davFinish : sftpFinish}
         </>
@@ -499,7 +550,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
 
   return (
     <DialogFrame
-      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : "New SFTP connection"}
+      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : ftp ? "New FTP connection" : "New SFTP connection"}
       onClose={close}
       width={showHelp ? 860 : 520}
     >
@@ -535,18 +586,19 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                 <div role="radiogroup" aria-label="Connection type" className="flex rounded-[3px] border border-line-strong p-0.5">
                   {(
                     [
-                      ["sftp", "SFTP", "Linux servers, web hosts, NAS with SSH"],
+                      ["sftp", "SFTP", "Linux servers, web hosts"],
                       ["smb", "SMB", "Windows shares and NAS"],
                       ["webdav", "WebDAV", "Nextcloud and web storage"],
+                      ["ftps", "FTP", "Older servers and web hosts"],
                     ] as const
                   ).map(([p, label, sub]) => (
                     <button
                       key={p}
                       type="button"
                       role="radio"
-                      aria-checked={f.protocol === p}
-                      className={`flex-1 rounded-[2px] px-2 py-1 text-left ${f.protocol === p ? "bg-accent-soft text-fg-1" : "text-fg-2 hover:bg-bg-3"}`}
-                      onClick={() => setProtocol(p)}
+                      aria-checked={f.protocol === p || (ftp && p === "ftps")}
+                      className={`flex-1 rounded-[2px] px-2 py-1 text-left ${f.protocol === p || (ftp && p === "ftps") ? "bg-accent-soft text-fg-1" : "text-fg-2 hover:bg-bg-3"}`}
+                      onClick={() => !(ftp && p === "ftps") && setProtocol(p)}
                     >
                       <span className="block text-[12.5px] font-medium">{label}</span>
                       <span className="block text-[11px] text-fg-3">{sub}</span>
@@ -555,11 +607,11 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                 </div>
               )}
               {!d.initial && !dav && (
-                <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
+                <Field label="Quick connect" help={smb ? SMB_FIELD_HELP.quick : ftp ? FTP_FIELD_HELP.quick : FIELD_HELP.quick} htmlFor="c-quick">
                   <input
                     id="c-quick"
                     className={`${input} font-mono`}
-                    placeholder={smb ? "\\\\server\\share" : "user@server:22  or  \\\\server\\share"}
+                    placeholder={smb ? "\\\\server\\share" : ftp ? "ftp://user@server/folder" : "user@server:22  or  \\\\server\\share"}
                     value={quick}
                     spellCheck={false}
                     onChange={(e) => applyQuick(e.target.value)}
@@ -577,6 +629,12 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                   {davWhere}
                   {davSignin}
                   {davFinish}
+                </>
+              ) : ftp ? (
+                <>
+                  {ftpWhere}
+                  {ftpSignin}
+                  {sftpFinish}
                 </>
               ) : (
                 <>

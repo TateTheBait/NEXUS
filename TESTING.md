@@ -5,7 +5,7 @@
 npx vitest run                          # frontend unit tests
 npx tsc --noEmit -p .                   # typecheck
 cd src-tauri; cargo test                # Rust unit + real-filesystem tests
-cd src-tauri; cargo test -- --ignored   # also touches the real Recycle Bin, Credential Manager, this PC's SMB server (\\localhost\C$), and badssl.com for refused certificates
+cd src-tauri; cargo test -- --ignored   # also touches the real Recycle Bin, Credential Manager, this PC's SMB server (\\localhost\C$), badssl.com for refused certificates, and public FTP servers (read-only, anonymous)
 # Real SFTP server on 127.0.0.1 for manual testing (new host key each run; user "nexus", password "nexus-dev"):
 cd src-tauri; cargo run --example dev_sftp_server --features dev-sftp-server -- <folder> [port] [authorized_key.pub]
 npm run tauri dev                       # run the app

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, parseUncAddress } from "./help";
+import { hostKeyFileFor, isUnencrypted, parseDavAddress, parseQuickAddress, sendsInTheClear, parseUncAddress } from "./help";
 import { connectionIdOf, usesWindowsPaths } from "../../types/nexus";
 
 describe("parseQuickAddress", () => {
   it("reads user, host, port and path", () => {
     expect(parseQuickAddress("me@files.example.com")).toEqual({ host: "files.example.com", port: undefined, username: "me", startPath: undefined });
     expect(parseQuickAddress("sftp://me@10.0.0.5:2222/var/www")).toEqual({ host: "10.0.0.5", port: 2222, username: "me", startPath: "/var/www" });
+    expect(parseQuickAddress("ftp://me@ftp.example.com/site")).toEqual({ host: "ftp.example.com", port: undefined, username: "me", startPath: "/site" });
     expect(parseQuickAddress("nas.local:22")).toEqual({ host: "nas.local", port: 22, username: undefined, startPath: undefined });
     expect(parseQuickAddress("me@[fe80::1]:22")).toEqual({ host: "fe80::1", port: 22, username: "me", startPath: undefined });
   });
@@ -22,7 +23,10 @@ describe("WebDAV addresses", () => {
     expect(parseDavAddress("sftp://me@host")).toBeNull();
     expect(parseDavAddress("https://")).toBeNull();
     expect([isUnencrypted("http://nas/"), isUnencrypted("DAV://nas/"), isUnencrypted("https://nas/"), isUnencrypted("nas/dav")]).toEqual([true, true, false, false]);
-    expect(connectionIdOf("webdav:4")).toBe(4);
+    expect(["ftp", "ftps", "sftp"].map((protocol) => sendsInTheClear({ protocol, host: "x" }))).toEqual([true, false, false]);
+    expect(sendsInTheClear({ protocol: "webdav", host: "http://nas/" })).toBe(true);
+    expect([connectionIdOf("webdav:4"), connectionIdOf("ftp:5")]).toEqual([4, 5]);
+    expect(usesWindowsPaths("ftp:5")).toBe(false);
     expect(usesWindowsPaths("webdav:4")).toBe(false);
   });
 });

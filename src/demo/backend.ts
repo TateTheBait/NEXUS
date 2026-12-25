@@ -49,7 +49,7 @@ const ok: Support = { level: "native" };
 const via = (note: string): Support => ({ level: "managed", note });
 const no = (reason: string): Support => ({ level: "unsupported", reason });
 const ALL: Capability[] = ["list_directory", "metadata_retrieval", "create_directory", "read_file", "write_file", "upload", "download", "copy", "move", "rename", "delete", "search", "recursive_scan", "file_preview", "file_watching", "permissions", "symbolic_links", "checksums", "version_history", "quota_information", "server_side_copy", "atomic_operations", "metadata_modification", "resumable_transfers"];
-function capabilities(kind: "local" | "smb" | "sftp" | "webdav" | "archive", recycle: boolean, fat: boolean): CapabilitySet {
+function capabilities(kind: "local" | "smb" | "sftp" | "webdav" | "ftp" | "archive", recycle: boolean, fat: boolean): CapabilitySet {
   const over: Partial<Record<Capability, Support>> = {
     list_directory: ok,
     metadata_retrieval: ok,
@@ -81,10 +81,10 @@ function capabilities(kind: "local" | "smb" | "sftp" | "webdav" | "archive", rec
     over.permissions = via("Properties shows and changes Unix permissions.");
     over.metadata_modification = via("Unix permissions can be changed in Properties.");
   }
-  if (kind === "webdav") {
+  if (kind === "webdav" || kind === "ftp") {
     over.upload = over.download = via("Copy between this server and other storage.");
-    over.permissions = no("Basic WebDAV has no permissions to show or change.");
-    over.metadata_modification = no("Not offered by WebDAV in NEXUS.");
+    over.permissions = no("Neither basic WebDAV nor FTP has a standard way to show or change permissions.");
+    over.metadata_modification = no("Not offered for this kind of server.");
   }
   if (kind === "archive") for (const c of ["create_directory", "rename", "delete", "move", "write_file", "upload", "metadata_modification", "permissions", "file_watching", "quota_information"] as const) over[c] = no("Archives are opened read-only.");
   return Object.fromEntries(ALL.map((c) => [c, over[c]!])) as CapabilitySet;
@@ -219,7 +219,7 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
   let rules = sample.rules;
 
   // ---- Connections ----
-  const providerIdOf = (c: ConnectionProfile) => `${c.protocol}:${c.id}`;
+  const providerIdOf = (c: ConnectionProfile) => `${c.protocol === "ftps" ? "ftp" : c.protocol}:${c.id}`;
   /** One of the built-in sample servers, still pointing at its sample host. */
   const sampleServer = (c: ConnectionProfile) => servers.has(c.id) && /^(https:\/\/)?[a-z]+\.example(\/|$)/.test(c.host);
   const unreachable = (c: ConnectionProfile): NexusError => fail("connection_failed", `"${c.host}" wasn't contacted.`, "The browser demo can't reach real servers. Try one of the sample connections, or install NEXUS.");
@@ -528,7 +528,7 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     stat_entry: ({ providerId, path }) => space(providerId).entry(space(providerId).get(path)),
     get_capabilities: ({ providerId, path }) => {
       space(providerId);
-      const kind = providerId.split(":")[0] as "local" | "smb" | "sftp" | "webdav" | "archive";
+      const kind = providerId.split(":")[0] as "local" | "smb" | "sftp" | "webdav" | "ftp" | "archive";
       const usb = kind === "local" && path.toUpperCase().startsWith("E:");
       return capabilities(kind, kind === "local" && !usb, usb);
     },

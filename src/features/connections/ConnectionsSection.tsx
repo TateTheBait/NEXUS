@@ -8,7 +8,7 @@ import type { ConnectionState, ConnStatus } from "../../types/nexus";
 import { BrowserMenu } from "../browser/BrowserMenu";
 import { useConnections } from "../queries";
 import { connectAndOpen, deleteConnection, disconnect, forgetHostKey } from "./connect";
-import { isUnencrypted } from "./help";
+import { sendsInTheClear } from "./help";
 import { openConnectionEditor } from "./store";
 
 // Every state has its own words; the dot's colour is never the only signal.
@@ -85,8 +85,8 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
             <span className="block truncate text-[10.5px] text-fg-3">
               {c.status === "connected" || c.status === "disconnected" ? (
                 <>
-                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : "SFTP"}
-                  {c.protocol === "webdav" && isUnencrypted(c.host) && <span className="text-warning"> (not encrypted)</span>} · {where}
+                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : c.protocol.toUpperCase()}
+                  {sendsInTheClear(c) && <span className="text-warning"> (not encrypted)</span>} · {where}
                   <span className="sr-only">, {status}</span>
                 </>
               ) : (

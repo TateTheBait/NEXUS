@@ -688,7 +688,7 @@ impl Store {
     pub fn delete_connection(&self, id: i64) -> NexusResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM connections WHERE id = ?1", [id]).map_err(db_err)?;
-        for prefix in ["sftp", "smb", "webdav"] {
+        for prefix in ["sftp", "smb", "webdav", "ftp"] {
             conn.execute("DELETE FROM bookmarks WHERE provider_id = ?1", [format!("{prefix}:{id}")]).map_err(db_err)?;
         }
         Ok(())

@@ -115,7 +115,10 @@ See ARCHITECTURE.md. Additions this phase:
 
 - WebDAV: `src-tauri/src/webdav/`, `Vfs::create_sized` / `can_append`, protocol `webdav` in the connection
   window, guided steps, help and demo. No new libraries: WinHTTP through `windows-sys`. After the 0.3.0 installer.
-- Tests: Rust **171 passed**, 6 ignored; vitest **84 passed**; `tsc` clean.
+- FTPS and FTP: `src-tauri/src/ftp/`, `src-tauri/src/server.rs`. One new library, `schannel` 0.1.31 (pinned; source
+  read before use; no dependencies). `native-tls` was downloaded too but dropped: it hides the credentials that
+  session reuse needs. The tests keep one key container, `nexus-ftp-test-key`, in the Windows user profile.
+- Tests: Rust **188 passed**, 7 ignored; vitest **85 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 
