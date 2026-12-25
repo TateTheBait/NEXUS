@@ -1,5 +1,10 @@
 import type { Selection } from "../../stores/workspace";
 
+/** The ".." row. It can have the cursor but is never selected; no real path looks like this. */
+export const UP = "..";
+
+export const withoutUp = (s: Selection): Selection => (s.selection.includes(UP) ? { ...s, selection: s.selection.filter((p) => p !== UP) } : s);
+
 /** Pure selection model, Explorer-style. `paths` is the visible, sorted order. */
 export function clickSelect(paths: string[], cur: Selection, target: string, mods: { shift: boolean; ctrl: boolean }): Selection {
   if (mods.shift) {

@@ -119,7 +119,7 @@ See ARCHITECTURE.md. Additions this phase:
   read before use; no dependencies). `native-tls` was downloaded too but dropped: it hides the credentials that
   session reuse needs. The tests keep one key container, `nexus-ftp-test-key`, in the Windows user profile.
 - S3-compatible storage: `src-tauri/src/s3/`; the HTTP client moved from `webdav/http.rs` to `web.rs`. No new library.
-- Tests: Rust **205 passed**, 8 ignored; vitest **87 passed**; `tsc` clean.
+- Tests: Rust **205 passed**, 8 ignored; vitest **91 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { ArrowDown, ArrowUp, FolderUp } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { EntryIcon } from "../../components/icons";
 import { formatBytes, formatDate } from "../../lib/format";
 import { typeLabel, type SortKey, type SortSpec } from "../../lib/sort";
@@ -9,13 +9,17 @@ import { useUi } from "../../stores/ui";
 import { draggedItems, dragsNatively, filesFromOutside, NEXUS_MIME, setDrag, startNativeDrag, type DragPayload } from "./dnd";
 import type { PaneView, Selection } from "../../stores/workspace";
 import { useThumbnail } from "../../lib/systemIcons";
-import { clickSelect, moveSelect, typeAhead } from "./selection";
+import { clickSelect, moveSelect, typeAhead, UP, withoutUp } from "./selection";
 
 interface Props {
   providerId: string;
   /** Details list or grid of tiles. */
   view: PaneView;
   entries: Entry[];
+  /** The ".." row above everything else, unless this is the top. `target` is null where nothing can be dropped on it. */
+  up: { name: string; target: string | null; go: () => void } | null;
+  /** Shown below ".." when there are no entries. */
+  emptyNote?: ReactNode;
   sel: Selection;
   sort: SortSpec;
   rowHeight: number;
@@ -54,7 +58,7 @@ export function columnsForWidth(width: number): Col[] {
 /** Tile size per density (width; height adds two lines of name). */
 const TILE = { 22: 96, 26: 112, 30: 136 } as Record<number, number>;
 
-export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSort, onSelect, onOpen, onPreview, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
+export function FileList({ providerId, view, entries, up, emptyNote, sel, sort, rowHeight, onSort, onSelect, onOpen, onPreview, onKeyDown, focusSignal, onDragStartEntries, onDropInto, canDropInto, onDropFiles }: Props) {
   const grid = view === "grid";
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -71,11 +75,15 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
   const tileH = tileW + 30;
   // Tiles per row in grid view (the list's padding is 8 px each side).
   const perRow = grid ? Math.max(1, Math.floor((width - 16) / tileW)) : 1;
-  const lineCount = grid ? Math.ceil(entries.length / perRow) : entries.length;
+  // Everything is counted with ".." as number 0.
+  const off = up ? 1 : 0;
+  const total = entries.length + off;
+  const lineCount = grid ? Math.ceil(total / perRow) : total;
   const lineHeight = grid ? tileH : rowHeight;
   const gridTemplateColumns = cols.map((c) => c.width).join(" ");
   const selected = useMemo(() => new Set(sel.selection), [sel.selection]);
-  const paths = useMemo(() => entries.map((e) => e.path), [entries]);
+  const paths = useMemo(() => [...(off ? [UP] : []), ...entries.map((e) => e.path)], [entries, off]);
+  const entryAt = (i: number): Entry | undefined => entries[i - off];
   const typed = useRef({ text: "", at: 0 });
   const virt = useVirtualizer({
     count: lineCount,
@@ -100,13 +108,13 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
   const cursorIndex = sel.cursor ? paths.indexOf(sel.cursor) : -1;
 
   const clickRow = (ev: MouseEvent, idx: number) => {
-    onSelect(clickSelect(paths, sel, paths[idx]!, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey }));
+    onSelect(withoutUp(clickSelect(paths, sel, paths[idx]!, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey })));
   };
 
   const moveTo = (to: number, extend: boolean) => {
-    if (entries.length === 0) return;
-    onSelect(moveSelect(paths, sel, to, extend));
-    const idx = Math.max(0, Math.min(entries.length - 1, to));
+    if (total === 0) return;
+    onSelect(withoutUp(moveSelect(paths, sel, to, extend)));
+    const idx = Math.max(0, Math.min(total - 1, to));
     virt.scrollToIndex(Math.floor(idx / perRow), { align: "auto" });
   };
 
@@ -118,30 +126,33 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
       const text = now - typed.current.at < 900 ? typed.current.text + e.key : e.key;
       // Within a typed name a space is part of it.
       if (text === " ") {
-        if (cursorIndex >= 0) onPreview(entries[cursorIndex]!);
+        const e = entryAt(cursorIndex);
+        if (e) onPreview(e);
         return true;
       }
       typed.current = { text, at: now };
-      const to = typeAhead(entries.map((x) => x.name), cursorIndex, text);
+      const to = typeAhead([...(off ? [""] : []), ...entries.map((x) => x.name)], cursorIndex, text);
       if (to >= 0) moveTo(to, false);
       return true;
     };
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 300) / lineHeight) - 1) * perRow;
+    // Without a cursor the arrows start at the first real item; ".." is one step above it.
+    const start = Math.min(off, total - 1);
     const handled = (() => {
       switch (e.key) {
         case "ArrowDown":
-          moveTo(cursorIndex < 0 ? 0 : Math.min(entries.length - 1, cursorIndex + perRow), e.shiftKey);
+          moveTo(cursorIndex < 0 ? start : Math.min(total - 1, cursorIndex + perRow), e.shiftKey);
           return true;
         case "ArrowUp":
-          moveTo(cursorIndex < 0 ? 0 : Math.max(0, cursorIndex - perRow), e.shiftKey);
+          moveTo(cursorIndex < 0 ? start : Math.max(0, cursorIndex - perRow), e.shiftKey);
           return true;
         case "ArrowRight":
           if (!grid) return false;
-          moveTo(cursorIndex + 1, e.shiftKey);
+          moveTo(cursorIndex < 0 ? start : cursorIndex + 1, e.shiftKey);
           return true;
         case "ArrowLeft":
           if (!grid) return false;
-          moveTo(cursorIndex < 0 ? 0 : cursorIndex - 1, e.shiftKey);
+          moveTo(cursorIndex < 0 ? start : cursorIndex - 1, e.shiftKey);
           return true;
         case "PageDown":
           moveTo(cursorIndex + page, e.shiftKey);
@@ -153,17 +164,20 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
           moveTo(0, e.shiftKey);
           return true;
         case "End":
-          moveTo(entries.length - 1, e.shiftKey);
+          moveTo(total - 1, e.shiftKey);
           return true;
-        case "Enter":
-          if (cursorIndex >= 0) onOpen(entries[cursorIndex]!);
+        case "Enter": {
+          const at = entryAt(cursorIndex);
+          if (at) onOpen(at);
+          else if (cursorIndex >= 0) up?.go();
           return true;
+        }
         case "Escape":
           onSelect({ selection: [], anchor: null, cursor: sel.cursor });
           return true;
         case "a":
           if (e.ctrlKey) {
-            onSelect({ ...sel, selection: paths });
+            onSelect({ ...sel, selection: entries.map((x) => x.path) });
             return true;
           }
           return jump();
@@ -227,6 +241,41 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
     },
   });
 
+  const upFocus = off === 1 && cursorIndex === 0;
+  /** ".." can be opened and dropped on, but it is never selected: nothing may delete or move the folder above. */
+  const upHandlers = {
+    title: `Up to ${up?.name}`,
+    "aria-label": `Up to ${up?.name}`,
+    "aria-selected": false,
+    onMouseDown: (ev: MouseEvent) => {
+      if (ev.button === 0) clickRow(ev, 0);
+    },
+    onDoubleClick: () => up?.go(),
+    onContextMenu: () => onSelect({ selection: [], anchor: null, cursor: UP }),
+    onDragLeave: () => {
+      if (dropTarget === UP) setDropTarget(null);
+    },
+    onDragOver: (ev: DragEvent) => {
+      // Never falls through to the list: that would drop into this folder instead.
+      ev.stopPropagation();
+      const drag = draggedItems(ev.dataTransfer);
+      const outside = filesFromOutside(ev.dataTransfer);
+      if (!up?.target || !(drag || outside) || !canDropInto(up.target, drag)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = outside || ev.ctrlKey ? "copy" : "move";
+      if (dropTarget !== UP) setDropTarget(UP);
+    },
+    onDrop: (ev: DragEvent) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      setDropTarget(null);
+      const drag = draggedItems(ev.dataTransfer);
+      if (!up?.target || !(drag || filesFromOutside(ev.dataTransfer)) || !canDropInto(up.target, drag)) return;
+      if (!drag) onDropFiles(up.target, ev.dataTransfer.files);
+      else onDropInto(up.target, drag, { ctrl: ev.ctrlKey, shift: ev.shiftKey });
+    },
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
@@ -287,8 +336,24 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
                     if (e.target === e.currentTarget) onSelect({ selection: [], anchor: null, cursor: null });
                   }}
                 >
-                  {entries.slice(first, first + perRow).map((entry, j) => {
+                  {paths.slice(first, first + perRow).map((path, j) => {
                     const idx = first + j;
+                    const entry = entryAt(idx);
+                    if (!entry)
+                      return (
+                        <div
+                          key={path}
+                          role="gridcell"
+                          className={`m-0.5 flex flex-col items-center gap-1 rounded-[4px] px-1 pt-2 text-fg-1 hover:bg-bg-3 ${upFocus ? "outline outline-1 -outline-offset-1 outline-accent" : ""} ${dropTarget === UP ? "outline outline-2 -outline-offset-2 outline-accent" : ""}`}
+                          style={{ width: tileW - 4, height: tileH - 4 }}
+                          {...upHandlers}
+                        >
+                          <div className="flex shrink-0 items-center justify-center" style={{ width: tileW - 40, height: tileW - 40 }}>
+                            <FolderUp size={Math.round((tileW - 40) * 0.6)} strokeWidth={1.25} className="text-fg-2" aria-hidden />
+                          </div>
+                          <span className="text-[11.5px] leading-[1.3]">..</span>
+                        </div>
+                      );
                     const st = itemState(entry, idx);
                     return (
                       <div
@@ -310,7 +375,23 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
                 </div>
               );
             }
-            const entry = entries[vi.index]!;
+            const entry = entryAt(vi.index);
+            if (!entry)
+              return (
+                <div
+                  key={UP}
+                  role="row"
+                  aria-rowindex={1}
+                  className={`absolute left-0 right-0 flex items-center gap-2 bg-[color-mix(in_srgb,var(--bg-1)_92%,var(--bg-2))] px-2 text-fg-1 hover:bg-bg-3 ${upFocus ? "shadow-[inset_2px_0_0_var(--accent)]" : ""} ${
+                    dropTarget === UP ? "outline outline-2 -outline-offset-2 outline-accent" : ""
+                  }`}
+                  style={{ height: vi.size, transform: `translateY(${vi.start}px)` }}
+                  {...upHandlers}
+                >
+                  <FolderUp size={16} strokeWidth={1.75} className="shrink-0 text-fg-2" aria-hidden />
+                  <span role="gridcell">..</span>
+                </div>
+              );
             const st = itemState(entry, vi.index);
             return (
               <div
@@ -333,6 +414,7 @@ export function FileList({ providerId, view, entries, sel, sort, rowHeight, onSo
             );
           })}
         </div>
+        {entries.length === 0 && emptyNote}
       </div>
     </div>
   );

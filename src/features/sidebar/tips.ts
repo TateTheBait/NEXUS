@@ -14,7 +14,7 @@ export const TIPS: string[] = [
   "F6 moves the selection to the other pane; Shift+F6 copies it.",
   "Ctrl+Shift+2 shows large icons, Ctrl+Shift+6 the detail list.",
   "Ctrl+L lets you type a path; Ctrl+F filters the current folder.",
-  "Alt+Left and Alt+Right go back and forward; Backspace goes up a folder.",
+  "Alt+Left and Alt+Right go back and forward; Backspace, or “..” at the top of the list, goes up a folder.",
   "When dragging files, hold Ctrl to copy or Shift to move.",
   "A transfer that failed part-way? Retry continues where it stopped.",
   "Folder rules (the automation button in the title bar) move or copy matching files on a schedule.",

@@ -248,6 +248,23 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
     return true;
   };
 
+  const emptyNote = (
+    <>
+      <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
+      <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
+      {pane.filter && (
+        <button type="button" className="text-accent hover:underline" onClick={() => openSearch(providerId, path, pane.filter)}>
+          Search the folders inside for "{pane.filter}"
+        </button>
+      )}
+      {!pane.filter && hiddenCount > 0 && (
+        <button type="button" className="text-accent hover:underline" onClick={() => ws.setShowHidden(true)}>
+          Show {hiddenCount} hidden item{hiddenCount === 1 ? "" : "s"}
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div
       className="flex h-full flex-col bg-bg-1"
@@ -417,7 +434,7 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
           />
         ) : (
           <>
-            {visible.length === 0 ? (
+            {visible.length === 0 && !parent ? (
               <div
                 ref={emptyRef}
                 tabIndex={0}
@@ -428,24 +445,15 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
                   if (e.target === e.currentTarget) paneKeys(e);
                 }}
               >
-                <FolderOpen size={22} strokeWidth={1.5} aria-hidden />
-                <span>{pane.filter ? `No items match "${pane.filter}".` : hiddenCount > 0 ? "Only hidden items here." : "This folder is empty."}</span>
-                {pane.filter && (
-                  <button type="button" className="text-accent hover:underline" onClick={() => openSearch(providerId, path, pane.filter)}>
-                    Search the folders inside for "{pane.filter}"
-                  </button>
-                )}
-                {!pane.filter && hiddenCount > 0 && (
-                  <button type="button" className="text-accent hover:underline" onClick={() => ws.setShowHidden(true)}>
-                    Show {hiddenCount} hidden item{hiddenCount === 1 ? "" : "s"}
-                  </button>
-                )}
+                {emptyNote}
               </div>
             ) : (
               <FileList
                 providerId={providerId}
                 view={pane.view ?? "details"}
                 entries={visible}
+                up={parent ? { name: baseName(parent), target: parentOf(path), go: up } : null}
+                emptyNote={<div className="flex flex-col items-center gap-1 pt-12 text-fg-3">{emptyNote}</div>}
                 sel={pane}
                 sort={pane.sort}
                 rowHeight={ROW_HEIGHT[ws.density]}
