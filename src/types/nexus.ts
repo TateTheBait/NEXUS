@@ -132,7 +132,8 @@ export interface DeleteReport {
   recycled: boolean;
 }
 
-export type TransferKind = "copy" | "move" | "compress";
+/** "remove" undoes a copy; only the undo list starts it. */
+export type TransferKind = "copy" | "move" | "compress" | "remove";
 export type ConflictPolicy = "ask" | "skip" | "replace" | "keep_both";
 export type ConflictAction = "skip" | "replace" | "keep_both" | "cancel";
 export type JobStatus =
@@ -173,26 +174,34 @@ export interface WindowsClipboard {
 /** When a copy is read back and compared with its source, on top of the size check. */
 export type VerifyMode = "size" | "moves" | "always";
 
-/** The newest action Ctrl+Z can undo. */
+/** An action that can be undone or redone. */
 export interface UndoInfo {
   id: number;
-  /** Follows "Undo": `rename of "a.txt"`. */
+  /** Follows "Undo" or "Redo": `rename of "a.txt"`. */
   label: string;
-  /** What undoing can't bring back; confirm first. */
+  /** What can't be brought back afterwards; confirm first. */
   note: string | null;
+}
+
+/** What Ctrl+Z and Ctrl+Y would do. */
+export interface UndoState {
+  undo: UndoInfo | null;
+  redo: UndoInfo | null;
 }
 
 export interface UndoResult {
   label: string;
-  /** A move is undone by this transfer. */
+  /** Moves and copies are undone by this transfer. */
   jobId: number | null;
   folders: { providerId: string; path: string }[];
+  /** It was done, but not for every item. */
+  problem: string | null;
 }
 
 export interface TransferJob {
   id: number;
   kind: TransferKind;
-  /** It puts back what an earlier move moved. */
+  /** It undoes an earlier transfer. */
   undo: boolean;
   providerId: string;
   destinationProviderId: string;
@@ -441,7 +450,7 @@ export interface SearchUpdate {
 
 export interface HistoryEntry {
   id: number;
-  kind: "copy" | "move" | "compress";
+  kind: TransferKind;
   providerId: string;
   sources: string[];
   destinationProviderId: string;

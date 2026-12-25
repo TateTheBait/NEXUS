@@ -24,7 +24,7 @@ across local drives, network shares, remote servers, cloud storage and archives 
   conflicts, pause, cancel and retry; moves are read back and compared before the original is deleted
 - Copy, cut and paste files between NEXUS and Windows Explorer
 - Drag files to and from Explorer and other programs
-- Undo (Ctrl+Z) for renames, moves, new folders and Recycle Bin deletes
+- Undo and redo (Ctrl+Z, Ctrl+Y) for renames, moves, copies, new folders and Recycle Bin deletes
 - Archives as read-only folders: ZIP, RAR, 7z, TAR (+gz/bz2/xz/zst), .gz/.bz2/.xz/.zst; safe extraction;
   Compress to ZIP, 7z or TAR (.gz/.bz2/.xz/.zst) with read-back verification
 - Storage analyzer: treemap, largest files, file types, duplicate finder (SHA-256); act on results directly

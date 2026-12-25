@@ -82,21 +82,28 @@ export async function renameEntry(paneId: string | null, providerId: string, ent
   }
 }
 
-/** Undo the newest rename, move, new folder or Recycle Bin delete (Ctrl+Z). */
-export async function undoLast() {
+/** Undo (Ctrl+Z) or redo (Ctrl+Y) the newest rename, move, copy, new folder or Recycle Bin delete. */
+export async function stepBack(which: "undo" | "redo") {
+  const undo = which === "undo";
   try {
-    const top = await api.undoPeek();
+    const top = (await api.undoState())[which];
     if (!top) {
-      toast({ tone: "info", title: "Nothing to undo", body: "Renames, moves, new folders and Recycle Bin deletes can be undone until NEXUS closes." });
+      toast({
+        tone: "info",
+        title: `Nothing to ${which}`,
+        body: undo ? "Renames, moves, copies, new folders and Recycle Bin deletes can be undone until NEXUS closes." : "What you undo can be redone until you change something else.",
+      });
       return;
     }
-    if (top.note && !(await confirmDialog({ title: `Undo ${top.label}?`, body: top.note, confirmLabel: "Undo" }))) return;
-    const r = await api.undoLast(top.id);
+    const title = undo ? "Undo" : "Redo";
+    if (top.note && !(await confirmDialog({ title: `${title} ${top.label}?`, body: top.note, confirmLabel: title }))) return;
+    const r = await (undo ? api.undoLast(top.id) : api.redoLast(top.id));
     r.folders.forEach((f) => refreshFolder(f.providerId, f.path));
-    // A move back is a transfer, which reports for itself when it's done.
-    if (r.jobId == null) toast({ tone: "success", title: `Undid ${r.label}` });
+    if (r.problem) toast({ tone: "warning", title: `${undo ? "Undid" : "Redid"} part of the ${r.label}`, body: r.problem });
+    // Moves and copies run as a transfer, which reports for itself when it's done.
+    else if (r.jobId == null) toast({ tone: "success", title: `${undo ? "Undid" : "Redid"} ${r.label}` });
   } catch (err) {
-    toastError(err, "Couldn't undo");
+    toastError(err, `Couldn't ${which}`);
   }
 }
 

@@ -42,8 +42,8 @@ import type {
   TreeNode,
   TransferJob,
   TransferKind,
-  UndoInfo,
   UndoResult,
+  UndoState,
   VerifyMode,
   WindowsClipboard,
   Volume,
@@ -161,8 +161,9 @@ export const api = {
   /** Drag files to any program; ends when they are dropped or it is cancelled. */
   dragOut: (paths: string[]) => call<void>("drag_out", { paths }),
   droppedFiles: (id: string) => call<{ paths: string[]; withoutPath: number }>("dropped_files", { id }),
-  undoPeek: () => call<UndoInfo | null>("undo_peek"),
+  undoState: () => call<UndoState>("undo_state"),
   undoLast: (id: number) => call<UndoResult>("undo_last", { id }),
+  redoLast: (id: number) => call<UndoResult>("redo_last", { id }),
   transferVerifyMode: () => call<VerifyMode>("transfer_verify_mode"),
   transferSetVerifyMode: (mode: VerifyMode) => call<void>("transfer_set_verify_mode", { mode }),
 

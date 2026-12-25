@@ -6,7 +6,7 @@ import type {
   ConnectionProfile, ConnectionState, ConnectOutcome, ConnStatus, DuplicateReport, FileCategory, FilePreviewData, HostKeyInfo, NexusError, ScanProgress, SearchHit, SearchKind, SearchUpdate, Support, TestReport, TreeNode, UnixPermissions, Volume,
 } from "../types/nexus";
 import { baseName } from "../lib/paths";
-import { isFinished, type UndoInfo } from "../types/nexus";
+import { isFinished, type UndoInfo, type UndoState } from "../types/nexus";
 import { buildSample, DEMO_CODE, DEMO_ZIP_PASSWORD, HOME } from "./data";
 import { digest, drawPicture, toneWav } from "./media";
 import { DemoTransfers } from "./transfers";
@@ -157,22 +157,51 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     }
   };
   // ---- Undo ----
-  const undos: { info: UndoInfo; run: () => { jobId: number | null; folders: { providerId: string; path: string }[] } }[] = [];
-  const undoTop = () => undos[undos.length - 1]?.info ?? null;
+  type Folders = { providerId: string; path: string }[];
+  /** Runs one step and gives the step that reverses it; transfers add theirs when they finish. */
+  type Step = () => { jobId: number | null; folders: Folders; opposite: Step | null };
+  type Undoable = { info: UndoInfo; run: Step | ((back: boolean) => number) };
+  const lists = { undo: [] as Undoable[], redo: [] as Undoable[] };
+  let epoch = 0;
+  const undoState = (): UndoState => ({ undo: lists.undo[lists.undo.length - 1]?.info ?? null, redo: lists.redo[lists.redo.length - 1]?.info ?? null });
   const what = (names: string[]) => (names.length === 1 ? `"${names[0]}"` : `${names.length} items`);
-  const undoable = (label: string, note: string | null, run: (typeof undos)[number]["run"]) => {
-    undos.push({ info: { id: id(), label, note }, run });
-    emit("undo://changed", undoTop());
+  const list = (to: "undo" | "redo", label: string, note: string | null, run: Undoable["run"]) => {
+    lists[to].push({ info: { id: id(), label, note }, run });
+    emit("undo://changed", undoState());
   };
-  const here = (providerId: string, s: Space, d: DemoNode) => ({ jobId: null, folders: [{ providerId, path: s.pathOf(d) }] });
+  const undoable = (label: string, note: string | null, run: Undoable["run"]) => {
+    epoch++;
+    lists.redo = [];
+    list("undo", label, note, run);
+  };
+  const here = (providerId: string, s: Space, d: DemoNode): Folders => [{ providerId, path: s.pathOf(d) }];
+  const step = (which: "undo" | "redo", itemId: number) => {
+    const top = lists[which][lists[which].length - 1];
+    if (top?.info.id !== itemId) throw fail("not_found", "Something else was done since. Try again to see what is next.");
+    const back = which === "undo";
+    const { label } = top!.info;
+    const r = top!.run.length ? { jobId: (top!.run as (back: boolean) => number)(back), folders: [], opposite: null } : (top!.run as Step)();
+    lists[which].pop();
+    if (r.opposite) list(back ? "redo" : "undo", label, null, r.opposite);
+    else emit("undo://changed", undoState());
+    return { label, jobId: r.jobId, folders: r.folders, problem: null };
+  };
 
-  const transfers = new DemoTransfers(space, emit, changed, readable, pace, (rec) =>
-    undoable(
-      `move of ${what(rec.job.sources.map(baseName))}`,
-      rec.replaced ? `This move replaced ${rec.replaced === 1 ? "a file" : `${rec.replaced} files`}. Undoing moves yours back, but what was replaced can't be restored.` : null,
-      () => ({ jobId: transfers.startUndo(rec), folders: [] }),
-    ),
-  );
+  const transfers = new DemoTransfers(space, emit, changed, readable, pace, (rec, kind, again) => {
+    const many = rec.replaced === 1 ? "a file" : `${rec.replaced} files`;
+    const note =
+      kind === "copy"
+        ? `The copies are deleted for good; the originals stay. A copy is kept if it was changed, or if its original was changed or is gone.${rec.replaced ? ` This copy replaced ${many}, which can't be restored, so what is there now stays.` : ""}`
+        : rec.replaced
+          ? `This move replaced ${many}. Undoing moves yours back, but what was replaced can't be restored.`
+          : null;
+    const next = ({ move: "move_back", copy: "remove_copies", remove: "copy_again" } as const)[kind as "move" | "copy" | "remove"];
+    const label = again?.label ?? `${kind} of ${what(rec.job.sources.map(baseName))}`;
+    const run = (back: boolean) => transfers.replay({ what: next, rec, back, label, epoch });
+    if (!again) undoable(label, note, run);
+    else if (!again.back) list("undo", label, note, run);
+    else if (again.epoch === epoch) list("redo", label, note, run);
+  });
 
   // ---- Bookmarks, layouts, rules ----
   const known = [["home", "Home", HOME], ...["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].map((n) => [n.toLowerCase(), n, `${HOME}\\${n}`])] as [string, string, string][];
@@ -505,12 +534,19 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
       const n = makeNode(name.trim(), true);
       s.attach(d, n);
       changed(d);
-      undoable(`new folder "${n.name}"`, null, () => {
+      const remove: Step = () => {
         if (n.children.size) throw fail("unsupported", `"${n.name}" is no longer empty, so it was not removed.`);
         s.detach(n);
         changed(d);
-        return here(providerId, s, d);
-      });
+        return { jobId: null, folders: here(providerId, s, d), opposite: create };
+      };
+      const create: Step = () => {
+        if (s.child(d, n.name)) throw fail("already_exists", `An item named "${n.name}" already exists here.`);
+        s.attach(d, n);
+        changed(d);
+        return { jobId: null, folders: here(providerId, s, d), opposite: remove };
+      };
+      undoable(`new folder "${n.name}"`, null, remove);
       return s.entry(n);
     },
     rename_entry: ({ providerId, path, newName }) => {
@@ -528,12 +564,13 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
         changed(d);
       };
       name(newName);
-      undoable(`rename of "${old}"`, null, () => {
-        const taken = s.child(d, old);
-        if (taken && taken !== n) throw fail("already_exists", `An item named "${old}" already exists in this folder.`);
-        name(old);
-        return here(providerId, s, d);
-      });
+      const back = (to: string, other: string): Step => () => {
+        const taken = s.child(d, to);
+        if (taken && taken !== n) throw fail("already_exists", `An item named "${to}" already exists in this folder.`);
+        name(to);
+        return { jobId: null, folders: here(providerId, s, d), opposite: back(other, to) };
+      };
+      undoable(`rename of "${old}"`, null, back(old, newName));
       return s.entry(n);
     },
     delete_entries: ({ providerId, paths, permanent }) => {
@@ -554,16 +591,23 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
         gone.push({ n, d });
         report.deleted.push(p);
       }
-      if (!permanent && gone.length)
-        undoable(`delete of ${what(gone.map((g) => g.n.name))}`, null, () => {
-          const back = gone.filter((g) => !s.child(g.d, g.n.name));
-          if (back.length < gone.length) throw fail("already_exists", "An item with that name exists again.");
-          for (const g of back) {
-            s.attach(g.d, g.n);
-            changed(g.d);
-          }
-          return { jobId: null, folders: back.map((g) => ({ providerId, path: s.pathOf(g.d) })) };
-        });
+      const folders = () => gone.map((g) => ({ providerId, path: s.pathOf(g.d) }));
+      const restore: Step = () => {
+        if (gone.some((g) => s.child(g.d, g.n.name))) throw fail("already_exists", "An item with that name exists again.");
+        for (const g of gone) {
+          s.attach(g.d, g.n);
+          changed(g.d);
+        }
+        return { jobId: null, folders: folders(), opposite: recycle };
+      };
+      const recycle: Step = () => {
+        for (const g of gone) {
+          if (g.n.parent) s.detach(g.n);
+          changed(g.d);
+        }
+        return { jobId: null, folders: folders(), opposite: restore };
+      };
+      if (!permanent && gone.length) undoable(`delete of ${what(gone.map((g) => g.n.name))}`, null, restore);
       return report;
     },
     provider_space: ({ providerId }) => {
@@ -656,15 +700,9 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     dropped_files: () => {
       throw desktopOnly("The demo can't take files from your PC.");
     },
-    undo_peek: undoTop,
-    undo_last: ({ id: which }) => {
-      const top = undos[undos.length - 1];
-      if (top?.info.id !== which) throw fail("not_found", "Something else was done since. Press Ctrl+Z again to undo that.");
-      const done = { label: top!.info.label, ...top!.run() };
-      undos.pop();
-      emit("undo://changed", undoTop());
-      return done;
-    },
+    undo_state: undoState,
+    undo_last: (a) => step("undo", a.id),
+    redo_last: (a) => step("redo", a.id),
     transfer_verify_mode: () => transfers.verify,
     transfer_set_verify_mode: (a) => {
       transfers.verify = a.mode;

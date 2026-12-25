@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, FileArchive, FolderOpen, Trash2, ArrowRightLeft } from "lucide-react";
+import { Copy, FileArchive, FolderOpen, Trash2, ArrowRightLeft, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { IconButton } from "../../components/ui";
 import { formatBytes, formatDate } from "../../lib/format";
@@ -10,7 +10,7 @@ import type { HistoryEntry } from "../../types/nexus";
 import { openLocation } from "../workspace/dock";
 import { STATUS } from "./TransfersPanel";
 
-const KIND = { copy: { label: "Copy", Icon: Copy }, move: { label: "Move", Icon: ArrowRightLeft }, compress: { label: "Compress", Icon: FileArchive } };
+const KIND = { copy: { label: "Copy", Icon: Copy }, move: { label: "Move", Icon: ArrowRightLeft }, compress: { label: "Compress", Icon: FileArchive }, remove: { label: "Undo copy of", Icon: Undo2 } };
 
 /** Where a location lives, for people: "This PC", or the connection's provider id. */
 const where = (providerId: string) => (providerId === "local" ? "" : ` (${providerId.startsWith("sftp:") ? "SFTP" : providerId.startsWith("smb:") ? "share" : providerId.startsWith("archive:") ? "archive" : providerId})`);
@@ -33,7 +33,7 @@ function Row({ h, onRemove }: { h: HistoryEntry; onRemove: () => void }) {
         <div className="min-w-0 flex-1">
           <div className="truncate text-fg-1" title={h.sources.join("\n")}>
             {K.label} {what(h)}
-            <span className="text-fg-3"> → </span>
+            <span className="text-fg-3"> {h.kind === "remove" ? "in" : "→"} </span>
             <span title={h.destination}>{baseName(h.destination) || h.destination}</span>
             <span className="text-fg-3">{where(h.destinationProviderId)}</span>
           </div>

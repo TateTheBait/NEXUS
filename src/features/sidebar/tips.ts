@@ -1,7 +1,7 @@
 /** Short tips shown one at a time at the bottom of the sidebar. Each describes a real feature. */
 export const TIPS: string[] = [
   "Drag files from a pane into Explorer, mail and other apps, or drop theirs onto a pane.",
-  "Ctrl+Z undoes the last rename, move, new folder or Recycle Bin delete.",
+  "Ctrl+Z undoes the last rename, move, copy, new folder or Recycle Bin delete; Ctrl+Y does it again.",
   "Ctrl+click or middle-click a folder to open it in a new tab.",
   "Right-click a bookmark to rename, reorder or remove it.",
   "Ctrl+D bookmarks the folder you're in, on any drive or server.",

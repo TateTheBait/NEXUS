@@ -143,8 +143,8 @@ pub fn run() {
                 transfers.set_verify_mode(mode);
             }
             let undo_app = app.handle().clone();
-            transfers.undo_log().on_change(move |top| {
-                let _ = undo_app.emit("undo://changed", top);
+            transfers.undo_log().on_change(move |state| {
+                let _ = undo_app.emit("undo://changed", state);
             });
             app.manage(transfers.clone());
 
@@ -191,8 +191,9 @@ pub fn run() {
             windows::open_tab_window,
             drag::drag_out,
             drag::dropped_files,
-            commands::undo_peek,
+            commands::undo_state,
             commands::undo_last,
+            commands::redo_last,
             commands::archive_open,
             commands::archives_list,
             commands::preview_file,

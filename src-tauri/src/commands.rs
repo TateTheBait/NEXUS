@@ -130,25 +130,29 @@ pub async fn rename_entry(state: State<'_, AppState>, transfers: State<'_, Trans
 
 #[tauri::command]
 pub async fn delete_entries(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    let from = now();
+    let from = crate::undo::now_ms();
     let report = state.registry.get(&provider_id)?.delete(paths, permanent).await?;
     if report.recycled && !report.deleted.is_empty() {
         let names: Vec<String> = report.deleted.iter().map(|p| p.rsplit('\\').next().unwrap_or(p).to_string()).collect();
-        transfers.undo_log().push(format!("delete of {}", crate::undo::what(&names)), None, Action::Recycle { paths: report.deleted.clone(), from, to: now() });
+        transfers.undo_log().push(format!("delete of {}", crate::undo::what(&names)), None, Action::Restore { paths: report.deleted.clone(), from, to: crate::undo::now_ms() });
     }
     Ok(report)
 }
 
-/// What Ctrl+Z would undo, if anything.
+/// What Ctrl+Z and Ctrl+Y would do, if anything.
 #[tauri::command]
-pub fn undo_peek(transfers: State<'_, TransferManager>) -> Option<crate::undo::UndoInfo> {
-    transfers.undo_log().peek()
+pub fn undo_state(transfers: State<'_, TransferManager>) -> crate::undo::UndoState {
+    transfers.undo_log().state()
 }
 
 #[tauri::command]
 pub async fn undo_last(state: State<'_, AppState>, transfers: State<'_, TransferManager>, id: u64) -> NexusResult<crate::undo::UndoResult> {
-    transfers.undo_log().undo(id, &state.registry, &transfers).await
+    transfers.undo_log().step(true, id, &state.registry, &transfers).await
+}
+
+#[tauri::command]
+pub async fn redo_last(state: State<'_, AppState>, transfers: State<'_, TransferManager>, id: u64) -> NexusResult<crate::undo::UndoResult> {
+    transfers.undo_log().step(false, id, &state.registry, &transfers).await
 }
 
 // ---- Transfers -------------------------------------------------------------

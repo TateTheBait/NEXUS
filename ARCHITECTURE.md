@@ -65,9 +65,11 @@ tools can't remove unsent edits. The working copy's stamp is taken before an upl
 the upload counts as new and is uploaded next.
 
 ## Undo (`undo.rs`, `recycle_bin.rs`)
-One in-memory list for all windows, newest first; the backend records what the user did, and `undo://changed` tells
-the interface what Ctrl+Z would undo. A move records where each item really ended up (`MoveRecord`) and is undone by an
-ordinary transfer with a fixed destination per item, so conflicts are asked about and copies verified. Recycle Bin items
+Two in-memory lists (undo, redo) for all windows; the backend records what the user did, and `undo://changed` tells
+the interface what Ctrl+Z and Ctrl+Y would do. Carrying out an `Action` gives its opposite, which goes on the other list;
+a new action by the user (`epoch`) clears redo. A transfer records what it really did (`Record`) and is undone or redone
+by another transfer (`Replay`) with a fixed destination per item, so conflicts are asked about and copies verified.
+Undoing a copy deletes a file only while its size and date are what was written and the original still has its own. Recycle Bin items
 are found by original path and deletion time in `$Recycle.Bin` and renamed back. Folder rules start transfers with
 `start` and are not recorded; user actions use `start_by_user`.
 

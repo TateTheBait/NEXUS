@@ -7,14 +7,24 @@ import { fail, isWithin, makeNode, totals, type DemoNode, type Space } from "./v
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const FORMATS: [string, string][] = [[".tar.gz", "TAR.GZ"], [".tar.bz2", "TAR.BZ2"], [".tar.xz", "TAR.XZ"], [".tar.zst", "TAR.ZST"], [".tar", "TAR"], [".7z", "7z"], [".zip", "ZIP"]];
 
-/** What a move did, so it can be put back. */
-export interface MoveRecord {
+/** What a transfer did, so it can be undone. */
+export interface Record {
   job: TransferJob;
   pairs: { was: string; now: string }[];
   created: string[];
   removed: string[];
   replaced: number;
+  copies: { src: string; dst: string; modified: number | null; size: number }[];
 }
+/** An undo (`back`) or redo that runs as a transfer. */
+export interface Again {
+  what: "move_back" | "remove_copies" | "copy_again";
+  rec: Record;
+  back: boolean;
+  label: string;
+  epoch: number;
+}
+const newRecord = (job: TransferJob): Record => ({ job, pairs: [], created: [], removed: [], replaced: 0, copies: [] });
 
 interface Running {
   job: TransferJob;
@@ -23,10 +33,9 @@ interface Running {
   /** Bytes moved since the last pause, for pacing. */
   owed: number;
   rate: number;
-  /** Kept for moves the user started. */
-  record?: MoveRecord;
-  /** This job puts these back. */
-  undo?: MoveRecord;
+  /** Kept for what the user started. */
+  record?: Record;
+  again?: Again;
 }
 class Cancelled extends Error {}
 
@@ -44,12 +53,13 @@ export class DemoTransfers {
     private readable: (providerId: string, n: DemoNode) => boolean,
     /** 0 in tests: no waiting. */
     private pace = 1,
-    private onMoved: (r: MoveRecord) => void = () => {},
+    private onRecord: (r: Record, kind: TransferKind, again?: Again) => void = () => {},
   ) {}
 
   list = () => [...this.jobs.values()].map((r) => structuredClone(r.job));
 
   start(kind: TransferKind, providerId: string, sources: string[], destProvider: string, destination: string, policy: ConflictPolicy, byUser = false): number {
+    if (kind === "remove") throw fail("unsupported", "Copies are only removed by undoing them.");
     if (sources.length === 0) throw fail("invalid_path", "Nothing was selected to transfer.");
     const src = this.space(providerId);
     const dst = this.space(destProvider);
@@ -72,52 +82,99 @@ export class DemoTransfers {
       current: null, bytesPerSec: 0, errors: [], warnings: [], conflict: null, message: null, createdAt: Date.now(), finishedAt: null,
     };
     const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1 };
-    if (byUser && kind === "move") r.record = { job, pairs: [], created: [], removed: [], replaced: 0 };
+    if (byUser && kind !== "compress") r.record = newRecord(job);
     this.jobs.set(job.id, r);
     this.update(r);
     void this.run(r, src, dst);
     return job.id;
   }
 
-  /** Move everything back to where it was, as an ordinary move. */
-  startUndo(rec: MoveRecord): number {
+  replay(again: Again): number {
+    const { rec, what } = again;
     const from = rec.job;
-    const src = this.space(from.destinationProviderId);
-    const dst = this.space(from.providerId);
+    const ends = {
+      move_back: { kind: "move", providerId: from.destinationProviderId, destinationProviderId: from.providerId, sources: rec.pairs.map((p) => p.now), destination: parentOf(from.sources[0]!) ?? from.sources[0]! },
+      remove_copies: { kind: "remove", providerId: from.destinationProviderId, destinationProviderId: from.destinationProviderId, sources: [...rec.created, ...rec.copies.map((c) => c.dst)].filter((p) => parentOf(p) === from.destination), destination: from.destination },
+      copy_again: { kind: "copy", providerId: from.providerId, destinationProviderId: from.destinationProviderId, sources: from.sources, destination: from.destination },
+    } as const;
+    const e = ends[what];
+    const src = this.space(e.providerId);
+    const dst = this.space(e.destinationProviderId);
     const job: TransferJob = {
-      ...structuredClone(from), id: ++this.next, undo: true, providerId: from.destinationProviderId, destinationProviderId: from.providerId, policy: "ask", status: "queued",
-      sources: rec.pairs.map((p) => p.now), destination: parentOf(from.sources[0]!) ?? from.sources[0]!,
+      ...structuredClone(from), ...e, sources: [...e.sources], id: ++this.next, undo: again.back, policy: "ask", status: "queued",
       totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, readBackFiles: 0, skippedFiles: 0, errors: [], warnings: [], message: null, createdAt: Date.now(), finishedAt: null,
     };
-    const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1, undo: rec };
+    // Doing a copy again needs the first job's folders, not those of the job that removed it.
+    const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1, again, record: newRecord(what === "remove_copies" ? from : job) };
     this.jobs.set(job.id, r);
     this.update(r);
     void this.run(r, src, dst);
     return job.id;
   }
 
-  private ensureDir(space: Space, path: string): DemoNode {
+  private ensureDir(r: Running, space: Space, path: string): DemoNode {
     if (space.find(path)) return space.getDir(path);
-    const dir = this.ensureDir(space, parentOf(path)!);
+    const dir = this.ensureDir(r, space, parentOf(path)!);
     const n = makeNode(baseName(path), true);
     space.attach(dir, n);
+    r.record?.created.push(path);
     this.changed(dir);
     return n;
   }
 
-  private async putBack(r: Running, rec: MoveRecord, src: Space, dst: Space) {
-    for (const d of [...rec.removed].reverse()) this.ensureDir(dst, d);
-    for (const { was, now } of [...rec.pairs].reverse()) {
-      const n = src.find(now);
-      if (n) await this.item(r, src, n, dst, this.ensureDir(dst, parentOf(was)!), baseName(was));
-    }
-    for (const d of [...rec.created].reverse()) {
-      const n = src.find(d);
+  private dropEmpty(r: Running, space: Space, dirs: string[]) {
+    for (const d of [...dirs].reverse()) {
+      const n = space.find(d);
       const parent = n?.parent ?? null;
       if (!n || n.children.size) continue;
-      src.detach(n);
+      space.detach(n);
+      r.record?.removed.push(d);
       this.changed(parent);
     }
+  }
+
+  private async removeCopies(r: Running, rec: Record, src: Space) {
+    const originals = this.space(rec.job.providerId);
+    r.job.totalFiles = rec.copies.length;
+    r.job.totalBytes = rec.copies.reduce((a, c) => a + c.size, 0);
+    for (const c of rec.copies) {
+      if (r.cancelled) throw new Cancelled();
+      r.job.current = c.dst;
+      r.job.doneBytes += c.size;
+      const now = src.find(c.dst);
+      const from = originals.find(c.src);
+      const same = (n: DemoNode | null | undefined) => !!n && !n.dir && n.size === c.size && n.modified === c.modified;
+      if (now && !same(now)) r.job.warnings.push({ path: c.dst, message: "Kept: it was changed after it was copied." });
+      else if (now && !same(from)) r.job.warnings.push({ path: c.dst, message: "Kept: its original was changed or is gone, so this may be the only copy." });
+      else if (now) {
+        const dir = now.parent;
+        src.detach(now);
+        this.changed(dir);
+        r.job.doneFiles++;
+        r.record?.copies.push(c);
+        continue;
+      }
+      r.job.skippedFiles++;
+    }
+    this.dropEmpty(r, src, rec.created);
+  }
+
+  private async copyAgain(r: Running, rec: Record, src: Space, dst: Space) {
+    for (const d of [...rec.removed].reverse()) this.ensureDir(r, dst, d);
+    for (const c of rec.copies) {
+      const n = src.find(c.src);
+      if (n) await this.item(r, src, n, dst, this.ensureDir(r, dst, parentOf(c.dst)!), baseName(c.dst));
+      else r.job.errors.push({ path: c.src, message: "The original no longer exists." });
+    }
+  }
+
+  private async putBack(r: Running, rec: Record, src: Space, dst: Space) {
+    for (const d of [...rec.removed].reverse()) this.ensureDir(r, dst, d);
+    for (const { was, now } of [...rec.pairs].reverse()) {
+      const n = src.find(now);
+      if (n) await this.item(r, src, n, dst, this.ensureDir(r, dst, parentOf(was)!), baseName(was));
+    }
+    this.dropEmpty(r, src, rec.created);
   }
 
   private update(r: Running) {
@@ -149,9 +206,9 @@ export class DemoTransfers {
     r.decide(action);
   }
   retry(id: number) {
-    const { job, undo, record } = this.get(id);
+    const { job, again, record } = this.get(id);
     if (!isFinished(job.status) || job.status === "completed") throw fail("unsupported", "Only failed, cancelled or partially completed transfers can be retried.");
-    if (undo) return this.startUndo(undo);
+    if (again) return this.replay(again);
     return this.start(job.kind, job.providerId, job.sources, job.destinationProviderId, job.destination, "ask", !!record);
   }
   clearFinished() {
@@ -215,14 +272,16 @@ export class DemoTransfers {
       r.rate = Math.max(60 * 1024 * 1024, job.totalBytes / 5);
       if ((job.status as string) !== "paused") job.status = "running";
       this.update(r);
-      if (r.undo) await this.putBack(r, r.undo, src, dst);
+      if (r.again?.what === "move_back") await this.putBack(r, r.again.rec, src, dst);
+      else if (r.again?.what === "remove_copies") await this.removeCopies(r, r.again.rec, src);
+      else if (r.again) await this.copyAgain(r, r.again.rec, src, dst);
       else if (job.kind === "compress") await this.compress(r, nodes, src, dst);
       else {
         const dir = dst.getDir(job.destination);
         for (const n of nodes) await this.item(r, src, n, dst, dir);
       }
       job.doneBytes = Math.min(job.doneBytes, job.totalBytes);
-      job.status = job.errors.length ? (job.doneFiles === 0 ? "failed" : "completed_with_errors") : job.kind === "compress" && job.warnings.length ? "completed_with_errors" : "completed";
+      job.status = job.errors.length ? (job.doneFiles === 0 ? "failed" : "completed_with_errors") : (job.kind === "compress" || job.kind === "remove") && job.warnings.length ? "completed_with_errors" : "completed";
     } catch (e) {
       if (e instanceof Cancelled) job.status = "cancelled";
       else {
@@ -230,7 +289,8 @@ export class DemoTransfers {
         job.message = (e as { message?: string }).message ?? String(e);
       }
     }
-    if (r.record && (r.record.pairs.length || r.record.removed.length)) this.onMoved(r.record);
+    const rec = r.record;
+    if (rec && (rec.pairs.length || rec.copies.length || rec.removed.length || (job.kind === "copy" && rec.created.length))) this.onRecord(rec, job.kind, r.again);
     job.doneBytes = Math.round(job.doneBytes);
     job.current = null;
     job.bytesPerSec = 0;
@@ -326,7 +386,9 @@ export class DemoTransfers {
         if (old) record.replaced++;
       }
       this.changed(from);
-    }
+    } else if (old) {
+      if (record) record.replaced++;
+    } else record?.copies.push({ src: path, dst: dst.pathOf(copy), modified: n.modified, size: n.size });
     this.changed(dir);
   }
 

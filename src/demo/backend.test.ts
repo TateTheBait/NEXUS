@@ -73,7 +73,7 @@ describe("browser demo backend", () => {
     await call("create_folder", { providerId: "local", parent: "D:\\Footage", name: "Fresh" });
     await call("rename_entry", { providerId: "local", path: "D:\\Footage\\Fresh", newName: "Older" });
     await call("delete_entries", { providerId: "local", paths: ["D:\\Footage\\Older"], permanent: false });
-    const undo = async () => call("undo_last", { id: (await call("undo_peek")).id });
+    const undo = async () => call("undo_last", { id: (await call("undo_state")).undo.id });
     expect((await undo()).label).toBe('delete of "Older"');
     expect(await names("D:\\Footage")).toContain("Older");
     await undo();
@@ -83,7 +83,38 @@ describe("browser demo backend", () => {
     expect((await names("D:\\Footage")).sort()).toEqual([...before].sort());
     expect((await names("D:\\Footage\\Exports")).sort()).toEqual([...deep].sort());
     expect(await names("E:\\")).not.toContain("Exports");
-    expect(await call("undo_peek")).toBeNull();
+    expect((await call("undo_state")).undo).toBeNull();
+
+    // And all of it again.
+    const redo = async () => call("redo_last", { id: (await call("undo_state")).redo.id });
+    expect((await done((await redo()).jobId)).status).toBe("completed");
+    expect(await names("E:\\")).toContain("Exports");
+    expect((await redo()).label).toBe('new folder "Fresh"');
+    await redo();
+    expect(await names("D:\\Footage")).toContain("Older");
+    await redo();
+    expect(await names("D:\\Footage")).not.toContain("Older");
+    expect((await call("undo_state")).redo).toBeNull();
+    await undo();
+    await call("create_folder", { providerId: "local", parent: "D:\\Footage", name: "New" });
+    expect((await call("undo_state")).redo).toBeNull();
+  });
+
+  it("undoes a copy, keeps what may be the only version, and copies again", async () => {
+    const { call, names, done, start } = setup();
+    await call("create_folder", { providerId: "local", parent: "E:\\", name: "Backup" });
+    const before = await names("E:\\");
+    await done(await start("copy", ["D:\\Footage\\Exports"], "E:\\Backup"));
+    const copied = await names("E:\\Backup\\Exports");
+    const go = async (which: "undo" | "redo") => done((await call(`${which}_last`, { id: (await call("undo_state"))[which].id })).jobId);
+    expect(await go("undo")).toMatchObject({ kind: "remove", status: "completed" });
+    expect(await names("E:\\Backup")).not.toContain("Exports");
+    expect(await go("redo")).toMatchObject({ kind: "copy", status: "completed" });
+    expect(await names("E:\\Backup\\Exports")).toEqual(copied);
+    expect(await names("E:\\")).toEqual(before);
+    await call("delete_entries", { providerId: "local", paths: ["D:\\Footage\\Exports"], permanent: true });
+    expect(await go("undo")).toMatchObject({ status: "completed_with_errors", doneFiles: 0 });
+    expect(await names("E:\\Backup\\Exports")).toEqual(copied);
   });
 
   it("only ever connects to the sample servers", async () => {

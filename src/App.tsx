@@ -58,6 +58,14 @@ function onTransferFinished(j: TransferJob) {
     else if (j.status === "failed") toast({ tone: "error", title: "Compressing failed", body: j.message ?? j.errors[0]?.message ?? undefined });
     return;
   }
+  if (j.kind === "remove") {
+    const n = (c: number) => `${c.toLocaleString()} cop${c === 1 ? "y" : "ies"}`;
+    const kept = j.warnings.length;
+    if (j.status === "completed") toast({ tone: "success", title: `Undid the copy: removed ${n(j.doneFiles)}` });
+    else if (j.status === "completed_with_errors") toast({ tone: "warning", title: `Removed ${n(j.doneFiles)}${kept ? `, kept ${kept.toLocaleString()}` : ""}`, body: "See the Transfers panel for the reasons." });
+    else if (j.status === "failed") toast({ tone: "error", title: "Couldn't undo the copy", body: j.errors[0]?.message ?? j.message ?? undefined });
+    return;
+  }
   const verb = j.undo ? "Moved back" : j.kind === "move" ? "Moved" : "Copied";
   const files = `${j.doneFiles.toLocaleString()} file${j.doneFiles === 1 ? "" : "s"}`;
   if (j.status === "completed") toast({ tone: "success", title: `${verb} ${files}`, body: j.skippedFiles ? `${j.skippedFiles} skipped.` : undefined });

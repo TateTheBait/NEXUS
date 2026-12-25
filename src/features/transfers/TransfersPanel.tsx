@@ -1,5 +1,5 @@
 import type { IDockviewPanelProps } from "dockview-react";
-import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Copy, FileArchive, Loader2, Pause, Play, RotateCcw, ShieldCheck, X, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Copy, FileArchive, Loader2, Pause, Play, RotateCcw, ShieldCheck, Undo2, X, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { TransferHistory } from "./TransferHistory";
 import { EditSessions } from "../edit/EditSessions";
@@ -48,17 +48,20 @@ function JobRow({ j }: { j: TransferJob }) {
           <ArrowRightLeft size={13} className="shrink-0 text-fg-2" aria-label="Move" />
         ) : j.kind === "compress" ? (
           <FileArchive size={13} className="shrink-0 text-fg-2" aria-label="Compress" />
+        ) : j.kind === "remove" ? (
+          <Undo2 size={13} className="shrink-0 text-fg-2" aria-label="Undo copy" />
         ) : (
           <Copy size={13} className="shrink-0 text-fg-2" aria-label="Copy" />
         )}
         <div className="min-w-0 flex-1">
           <div className="truncate text-fg-1" title={j.sources.join("\n")}>
-            {title} <span className="text-fg-3">→</span> <span className="text-fg-2">{baseName(j.destination)}</span>
+            {j.kind === "remove" && "Undo copy: "}
+            {title} <span className="text-fg-3">{j.kind === "remove" ? "in" : "→"}</span> <span className="text-fg-2">{baseName(j.destination)}</span>
           </div>
         </div>
         <span className={`flex shrink-0 items-center gap-1 text-[11.5px] ${st.cls}`}>
           <st.Icon size={12} className={j.status === "running" || j.status === "planning" ? "animate-spin" : ""} aria-hidden />
-          {st.label}
+          {j.kind === "remove" && j.status === "running" ? "Removing" : j.kind === "remove" && j.status === "completed_with_errors" && !j.errors.length ? "Some copies kept" : st.label}
         </span>
         <div className="flex shrink-0 gap-0.5">
           {!done && j.status !== "paused" && (
@@ -107,7 +110,7 @@ function JobRow({ j }: { j: TransferJob }) {
             <ShieldCheck size={11} aria-hidden /> {j.verifiedFiles.toLocaleString()} {j.readBackFiles === j.verifiedFiles ? "verified by contents" : "size-verified"}
           </span>
         )}
-        {j.skippedFiles > 0 && <span>{j.skippedFiles} skipped</span>}
+        {j.skippedFiles > 0 && <span>{j.skippedFiles} {j.kind === "remove" ? "not removed" : "skipped"}</span>}
         {j.resumedFiles > 0 && (
           <span title="Continued from the part an earlier attempt had already copied, after checking it still matches the source.">
             {j.resumedFiles.toLocaleString()} resumed

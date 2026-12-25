@@ -15,7 +15,7 @@ import { openFile } from "../edit/openFile";
 import { connect } from "../connections/connect";
 import { qk, useArchives, useCapabilities, useConnections, useListing } from "../queries";
 import { addBookmarkCurrent, buildMenu } from "./menu";
-import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane, undoLast } from "./actions";
+import { copyToClipboard, deleteEntries, dropKind, newFolder, pasteInto, renameEntry, startTransfer, toOtherPane, stepBack } from "./actions";
 import { draggedItems, filesFromOutside, pathsOf, setDrag, type DragPayload } from "./dnd";
 import { useFolderWatch } from "./useFolderWatch";
 import { useUi } from "../../stores/ui";
@@ -192,7 +192,9 @@ export function FileBrowserPanel(props: IDockviewPanelProps<BrowserParams>) {
     } else if (e.ctrlKey && !e.shiftKey && k === "v") {
       pasteInto(providerId, path);
     } else if (e.ctrlKey && !e.shiftKey && k === "z") {
-      undoLast();
+      stepBack("undo");
+    } else if (e.ctrlKey && ((!e.shiftKey && k === "y") || (e.shiftKey && k === "z"))) {
+      stepBack("redo");
     } else if (e.ctrlKey && k === "d") {
       addBookmarkCurrent(providerId, path);
     } else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) {

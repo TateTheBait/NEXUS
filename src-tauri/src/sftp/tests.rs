@@ -683,12 +683,24 @@ async fn a_move_to_the_server_can_be_undone() {
     assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
     assert!(!tree.exists() && e.root.join("tree/sub/a.bin").exists());
 
-    let top = m.undo_log().peek().unwrap();
-    let id = m.undo_log().undo(top.id, &e.registry, &m).await.unwrap().job_id.unwrap();
+    let top = m.undo_log().state().undo.unwrap();
+    let id = m.undo_log().step(true, top.id, &e.registry, &m).await.unwrap().job_id.unwrap();
     let r = wait(&m, id).await;
     assert_eq!((r.status, r.read_back_files), (JobStatus::Completed, 2), "{r:?}");
     assert_eq!(fs::read(tree.join("sub/a.bin")).unwrap(), vec![3u8; 300_000]);
     assert_eq!(fs::read_to_string(tree.join("b.txt")).unwrap(), "b");
     assert!(tree.join("sub/empty").is_dir());
     assert!(!e.root.join("tree").exists(), "nothing is left on the server");
+
+    // A copy there, undone and made again.
+    let id = m.start_by_user(TransferKind::Copy, "local", vec![tree.to_string_lossy().into()], &pid, "/", ConflictPolicy::Ask).unwrap();
+    assert_eq!(wait(&m, id).await.status, JobStatus::Completed);
+    let top = m.undo_log().state().undo.unwrap();
+    let r = wait(&m, m.undo_log().step(true, top.id, &e.registry, &m).await.unwrap().job_id.unwrap()).await;
+    assert_eq!((r.status, r.done_files), (JobStatus::Completed, 2), "{r:?}");
+    assert!(!e.root.join("tree").exists() && tree.join("sub/a.bin").exists());
+    let top = m.undo_log().state().redo.unwrap();
+    let r = wait(&m, m.undo_log().step(false, top.id, &e.registry, &m).await.unwrap().job_id.unwrap()).await;
+    assert_eq!(r.status, JobStatus::Completed, "{r:?}");
+    assert_eq!(fs::read(e.root.join("tree/sub/a.bin")).unwrap(), vec![3u8; 300_000]);
 }

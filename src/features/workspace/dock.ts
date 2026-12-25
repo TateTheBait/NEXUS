@@ -181,6 +181,7 @@ export function ensureTransfersPanel(focus = false) {
   }
   const ref = dockApi.panels.find((p) => p.id.startsWith("browser-"));
   const previous = dockApi.activePanel;
+  const focused = document.activeElement;
   // Not `inactive: true`: in a new group that leaves the group with no active
   // panel and Dockview shows the empty watermark instead of the queue.
   dockApi.addPanel({
@@ -190,7 +191,12 @@ export function ensureTransfersPanel(focus = false) {
     position: ref ? { referencePanel: ref.id, direction: "below" } : { direction: "below" },
     initialHeight: 200,
   });
-  if (!focus) previous?.api.setActive();
+  if (focus) return;
+  previous?.api.setActive();
+  // Making room moves the file list in the page, which drops the keyboard: Ctrl+Z right after a paste would do nothing.
+  requestAnimationFrame(() => {
+    if (document.activeElement === document.body && focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
+  });
 }
 
 export function toggleTransfers() {

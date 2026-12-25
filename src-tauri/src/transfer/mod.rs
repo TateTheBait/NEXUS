@@ -40,6 +40,8 @@ pub enum TransferKind {
     Move,
     /// Make a ZIP archive: `destination` is the archive's full path.
     Compress,
+    /// Undo a copy: delete the files it made. Only ever started from the undo list.
+    Remove,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,7 +120,7 @@ pub struct ItemIssue {
 pub struct JobSnapshot {
     pub id: u64,
     pub kind: TransferKind,
-    /// It puts back what an earlier move moved.
+    /// It undoes an earlier transfer.
     pub undo: bool,
     /// Provider of the sources.
     pub provider_id: String,
@@ -171,8 +173,28 @@ struct JobEntry {
 enum Origin {
     User,
     Other,
-    /// It moves these back.
-    Undo(Arc<MoveRecord>),
+    Replay(Again),
+}
+
+/// An undo or redo that runs as a transfer.
+#[derive(Clone)]
+pub struct Again {
+    pub what: Replay,
+    /// Undo; otherwise redo.
+    pub back: bool,
+    pub label: String,
+    /// See `UndoLog::replayed`.
+    pub epoch: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum Replay {
+    /// Move everything back to where it was. Undoes a move, and also the undo of a move.
+    MoveBack(Arc<Record>),
+    /// Delete the copies a copy made.
+    RemoveCopies(Arc<Record>),
+    /// Make those copies again.
+    CopyAgain(Arc<Record>),
 }
 
 /// Both ends of a transfer.
@@ -183,24 +205,37 @@ struct Ends {
     dst_fs: Arc<dyn Vfs>,
 }
 
-/// What a move really did, item by item, so it can be undone.
+/// One copied file, with what both files looked like right after.
+#[derive(Debug, Clone)]
+struct Copied {
+    src: String,
+    dst: String,
+    size: u64,
+    src_modified: Option<i64>,
+    dst_modified: Option<i64>,
+}
+
+/// What a transfer really did, item by item, so it can be undone.
 #[derive(Debug, Default)]
-pub struct MoveRecord {
+pub struct Record {
     pub src_provider: String,
     pub dst_provider: String,
     pub sources: Vec<String>,
     pub destination: String,
     /// (where it was, where it is now): files, and folders that were renamed whole.
     pairs: Vec<(String, String)>,
+    /// Copies made, or deleted again by an undo. Not those that replaced a file: what they
+    /// replaced is gone, so deleting them would leave nothing there.
+    copies: Vec<Copied>,
     /// Folders made at the destination, parents first.
     created_dirs: Vec<String>,
-    /// Source folders removed once empty, deepest first.
+    /// Folders removed once empty, deepest first: a move's source folders, or an undone copy's.
     removed_dirs: Vec<String>,
     /// Files at the destination that were replaced, which undoing can't bring back.
     replaced: u64,
 }
 
-/// Above this many separately moved files the list would take too much memory.
+/// Above this many separate files the list would take too much memory.
 const MAX_UNDO_PAIRS: usize = 200_000;
 
 struct Inner {
@@ -302,7 +337,7 @@ impl TransferManager {
         self.start_as(Origin::Other, kind, src_provider, sources, dst_provider, destination, policy)
     }
 
-    /// Queue a transfer the user started: if it moves something, it can be undone.
+    /// Queue a transfer the user started, which can be undone.
     pub fn start_by_user(&self, kind: TransferKind, src_provider: &str, sources: Vec<String>, dst_provider: &str, destination: &str, policy: ConflictPolicy) -> NexusResult<u64> {
         self.start_as(Origin::User, kind, src_provider, sources, dst_provider, destination, policy)
     }
@@ -326,6 +361,7 @@ impl TransferManager {
             TransferKind::Move => "moved",
             TransferKind::Copy => "copied",
             TransferKind::Compress => "compressed",
+            TransferKind::Remove => return Err(NexusError::new(ErrorKind::Unsupported, "Copies are only removed by undoing them.").op("transfer")),
         };
         if sources.is_empty() {
             return Err(NexusError::new(ErrorKind::InvalidPath, "Nothing was selected to transfer.").op("transfer"));
@@ -364,18 +400,35 @@ impl TransferManager {
         Ok(self.launch(kind, ends, srcs, dest, policy, origin))
     }
 
-    /// Move everything in `record` back to where it was: an ordinary move with a fixed
-    /// destination per item, so conflicts are asked about and copies are verified.
-    pub fn start_undo(&self, record: Arc<MoveRecord>) -> NexusResult<u64> {
-        let ends = Ends {
-            src_fs: (self.inner.resolve)(&record.dst_provider).map_err(|e| e.op("undo"))?,
-            src_provider: record.dst_provider.clone(),
-            dst_fs: (self.inner.resolve)(&record.src_provider).map_err(|e| e.op("undo"))?,
-            dst_provider: record.src_provider.clone(),
+    /// Undo or redo a transfer. Moves and copies are ordinary ones with a fixed destination
+    /// per item, so conflicts are asked about and copies are verified.
+    pub fn replay(&self, again: Again) -> NexusResult<u64> {
+        let fs = |provider: &str| (self.inner.resolve)(provider).map_err(|e| e.op(if again.back { "undo" } else { "redo" }));
+        let (kind, ends, sources, dest) = match &again.what {
+            Replay::MoveBack(r) => {
+                let ends = Ends { src_fs: fs(&r.dst_provider)?, src_provider: r.dst_provider.clone(), dst_fs: fs(&r.src_provider)?, dst_provider: r.src_provider.clone() };
+                let sources = r.sources.iter().filter_map(|s| Some(ends.src_fs.join(&r.destination, &ends.dst_fs.file_name(s)?))).collect();
+                let home = r.sources.first().and_then(|s| ends.dst_fs.parent(s)).unwrap_or_default();
+                (TransferKind::Move, ends, sources, home)
+            }
+            Replay::CopyAgain(r) => {
+                let ends = Ends { src_fs: fs(&r.src_provider)?, src_provider: r.src_provider.clone(), dst_fs: fs(&r.dst_provider)?, dst_provider: r.dst_provider.clone() };
+                (TransferKind::Copy, ends, r.sources.clone(), r.destination.clone())
+            }
+            Replay::RemoveCopies(r) => {
+                // Shown as a job in the folder the copies are in; `dst_fs` is where the originals are.
+                let ends = Ends { src_fs: fs(&r.dst_provider)?, src_provider: r.dst_provider.clone(), dst_fs: fs(&r.src_provider)?, dst_provider: r.dst_provider.clone() };
+                let on = ends.src_fs.clone();
+                let top = |p: &&String| on.parent(p).is_some_and(|d| on.same_path(&d, &r.destination));
+                let mut items: Vec<String> = r.created_dirs.iter().chain(r.copies.iter().map(|c| &c.dst)).filter(top).cloned().collect();
+                if items.is_empty() {
+                    // Everything went into folders that were there already.
+                    items = r.sources.iter().filter_map(|s| Some(on.join(&r.destination, &ends.dst_fs.file_name(s)?))).collect();
+                }
+                (TransferKind::Remove, ends, items, r.destination.clone())
+            }
         };
-        let sources = record.sources.iter().filter_map(|s| Some(ends.src_fs.join(&record.destination, &ends.dst_fs.file_name(s)?))).collect();
-        let home = record.sources.first().and_then(|s| ends.dst_fs.parent(s)).unwrap_or_default();
-        Ok(self.launch(TransferKind::Move, ends, sources, home, ConflictPolicy::Ask, Origin::Undo(record)))
+        Ok(self.launch(kind, ends, sources, dest, ConflictPolicy::Ask, Origin::Replay(again)))
     }
 
     fn launch(&self, kind: TransferKind, ends: Ends, srcs: Vec<String>, dest: String, policy: ConflictPolicy, origin: Origin) -> u64 {
@@ -384,7 +437,7 @@ impl TransferManager {
         let snap = JobSnapshot {
             id,
             kind,
-            undo: matches!(origin, Origin::Undo(_)),
+            undo: matches!(&origin, Origin::Replay(a) if a.back),
             provider_id: src_provider,
             sources: srcs.clone(),
             destination_provider_id: dst_provider,
@@ -491,8 +544,8 @@ impl TransferManager {
             return Err(NexusError::new(ErrorKind::Unsupported, "Only failed, cancelled or partially completed transfers can be retried.").op("retry"));
         }
         let origin = self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| j.origin.clone()).unwrap_or(Origin::Other);
-        if let Origin::Undo(record) = origin {
-            return self.start_undo(record);
+        if let Origin::Replay(again) = origin {
+            return self.replay(again);
         }
         // Retrying with Ask means files that already arrived show up as conflicts the user can skip.
         self.start_as(origin, s.kind, &s.provider_id, s.sources.clone(), &s.destination_provider_id, &s.destination, s.policy)
@@ -533,7 +586,9 @@ struct Runner {
     /// Source directories that may be removed after a copy-based move, deepest first.
     moved_dirs: Vec<String>,
     origin: Origin,
-    done: MoveRecord,
+    done: Record,
+    /// Source and copy of the last copied file, as they were right after.
+    copied: Option<(VStat, VStat)>,
 }
 
 enum Resolution {
@@ -581,7 +636,8 @@ impl Runner {
             window_bytes: 0,
             moved_dirs: vec![],
             origin,
-            done: MoveRecord::default(),
+            done: Record::default(),
+            copied: None,
         }
     }
 
@@ -642,35 +698,155 @@ impl Runner {
         self.mgr.finish(self.id, status, message);
     }
 
-    /// Note where something went. Nothing is noted for copies, rules and undos.
+    /// What folder rules do is not recorded.
+    fn recording(&self) -> bool {
+        !matches!(self.origin, Origin::Other) && self.done.pairs.len() + self.done.copies.len() <= MAX_UNDO_PAIRS
+    }
+
     fn moved(&mut self, src: &str, dst: &str) {
-        if self.kind == TransferKind::Move && matches!(self.origin, Origin::User) && self.done.pairs.len() <= MAX_UNDO_PAIRS {
+        if self.recording() {
             self.done.pairs.push((src.into(), dst.into()));
         }
     }
 
-    /// Also after a cancel or an error: whatever did move can go back.
+    /// Also after a cancel or an error: whatever was done can be undone.
     fn offer_undo(&mut self) {
+        let recording = self.recording();
         let mut done = std::mem::take(&mut self.done);
-        if !matches!(self.origin, Origin::User) || done.pairs.len() > MAX_UNDO_PAIRS || (done.pairs.is_empty() && done.removed_dirs.is_empty()) {
+        let nothing = done.pairs.is_empty() && done.copies.is_empty() && done.removed_dirs.is_empty() && (self.kind != TransferKind::Copy || done.created_dirs.is_empty());
+        if !recording || nothing {
             return;
         }
         let Some(job) = self.mgr.get(self.id) else { return };
-        (done.src_provider, done.dst_provider) = (job.provider_id, job.destination_provider_id);
-        (done.sources, done.destination) = (self.sources.clone(), self.dest.clone());
+        if let Origin::Replay(Again { what: Replay::RemoveCopies(r), .. }) = &self.origin {
+            (done.src_provider, done.dst_provider) = (r.src_provider.clone(), r.dst_provider.clone());
+            (done.sources, done.destination) = (r.sources.clone(), r.destination.clone());
+        } else {
+            (done.src_provider, done.dst_provider) = (job.provider_id, job.destination_provider_id);
+            (done.sources, done.destination) = (self.sources.clone(), self.dest.clone());
+        }
+        let again = matches!(&self.origin, Origin::Replay(a) if a.back);
         let names: Vec<String> = done.sources.iter().filter_map(|s| self.src_fs.file_name(s)).collect();
-        let note = match done.replaced {
-            0 => None,
-            1 => Some("This move replaced a file. Undoing moves yours back, but the replaced file can't be restored.".to_string()),
-            n => Some(format!("This move replaced {n} files. Undoing moves yours back, but the replaced files can't be restored.")),
+        let replaced = match done.replaced {
+            1 => "a file".to_string(),
+            n => format!("{n} files"),
         };
-        self.mgr.undo_log().push(format!("move of {}", undo::what(&names)), note, undo::Action::Move(Arc::new(done)));
+        let note = match self.kind {
+            TransferKind::Copy => Some(format!(
+                "The copies are deleted for good; the originals stay. A copy is kept if it was changed, or if its original was changed or is gone.{}",
+                if done.replaced > 0 { format!(" This copy replaced {replaced}, which can't be restored, so what is there now stays.") } else { String::new() }
+            )),
+            TransferKind::Move if done.replaced > 0 && again => Some(format!("Undoing this move replaced {replaced}. Doing it again moves yours, but what was replaced can't be restored.")),
+            TransferKind::Move if done.replaced > 0 => Some(format!("This move replaced {replaced}. Undoing moves yours back, but what was replaced can't be restored.")),
+            _ => None,
+        };
+        let (verb, what) = match self.kind {
+            TransferKind::Move => ("move", Replay::MoveBack(Arc::new(done))),
+            TransferKind::Remove => ("copy", Replay::CopyAgain(Arc::new(done))),
+            _ => ("copy", Replay::RemoveCopies(Arc::new(done))),
+        };
+        let (log, action) = (self.mgr.undo_log(), undo::Action::Transfer(what));
+        match &self.origin {
+            Origin::Replay(a) => log.replayed(a.back, a.epoch, a.label.clone(), note, action),
+            _ => log.push(format!("{verb} of {}", undo::what(&names)), note, action),
+        }
+    }
+
+    /// Undo a copy. A copy is only deleted while it is what was written and its original is
+    /// still there, unchanged: nothing is lost, and the copy can be made again.
+    fn run_remove(&mut self, record: &Record) -> (JobStatus, Option<String>) {
+        let paused = self.ctl.paused.load(Ordering::Relaxed);
+        self.mgr.update(self.id, true, |s| {
+            s.total_bytes = record.copies.iter().map(|c| c.size).sum();
+            s.total_files = record.copies.len() as u64;
+            s.status = if paused { JobStatus::Paused } else { JobStatus::Running };
+        });
+        let is = |st: Option<VStat>, size: u64, modified: Option<i64>| st.is_some_and(|s| s.kind == VKind::File && s.size == size && s.modified == modified);
+        for c in &record.copies {
+            self.wait_if_paused();
+            if self.cancelled() {
+                return (JobStatus::Cancelled, Some("Cancelled. Copies deleted before cancelling are gone; the originals were not touched.".into()));
+            }
+            self.mgr.update(self.id, false, |s| s.current = Some(c.dst.clone()));
+            let mut removed = false;
+            match self.src_fs.lstat(&c.dst) {
+                Ok(None) => {} // deleted by hand already
+                Ok(st) if !is(st, c.size, c.dst_modified) => self.issue(true, &c.dst, "Kept: it was changed after it was copied.".into()),
+                Ok(_) => match self.dst_fs.lstat(&c.src) {
+                    Ok(st) if !is(st, c.size, c.src_modified) => self.issue(true, &c.dst, "Kept: its original was changed or is gone, so this may be the only copy.".into()),
+                    Err(e) => self.issue(true, &c.dst, format!("Kept: its original could not be checked. {}", io_msg(&e, &c.src))),
+                    Ok(_) => match self.src_fs.remove_file(&c.dst) {
+                        Ok(()) => {
+                            removed = true;
+                            if self.recording() {
+                                self.done.copies.push(c.clone());
+                            }
+                        }
+                        Err(e) => self.issue(false, &c.dst, io_msg(&e, &c.dst)),
+                    },
+                },
+                Err(e) => self.issue(false, &c.dst, io_msg(&e, &c.dst)),
+            }
+            self.mgr.update(self.id, false, |s| {
+                s.done_bytes += c.size;
+                if removed {
+                    s.done_files += 1;
+                } else {
+                    s.skipped_files += 1;
+                }
+            });
+            self.progress(0, false);
+        }
+        // Folders the copy made go too, if nothing else is in them.
+        for d in record.created_dirs.iter().rev() {
+            if self.src_fs.remove_dir(d).is_ok() {
+                self.done.removed_dirs.push(d.clone());
+            }
+        }
+        let s = self.mgr.get(self.id).unwrap();
+        let status = match (s.errors.is_empty(), s.warnings.is_empty()) {
+            (true, true) => JobStatus::Completed,
+            (false, _) if s.done_files == 0 => JobStatus::Failed,
+            _ => JobStatus::CompletedWithErrors,
+        };
+        (status, None)
+    }
+
+    /// The steps that make undone copies again.
+    fn plan_copies(&mut self, record: &Record) -> Vec<Step> {
+        let mut steps: Vec<Step> = record.removed_dirs.iter().rev().map(|d| Step::Mkdir { dst: d.clone() }).collect();
+        let mut parents: HashSet<String> = record.removed_dirs.iter().cloned().collect();
+        for c in &record.copies {
+            if self.cancelled() {
+                break;
+            }
+            let size = match self.src_fs.lstat(&c.src) {
+                Ok(Some(st)) if st.kind == VKind::File => st.size,
+                Ok(_) => {
+                    self.issue(false, &c.src, "The original no longer exists.".into());
+                    continue;
+                }
+                Err(e) => {
+                    self.issue(false, &c.src, io_msg(&e, &c.src));
+                    continue;
+                }
+            };
+            if let Some(dir) = self.dst_fs.parent(&c.dst) {
+                if parents.insert(dir.clone()) && matches!(self.dst_fs.lstat(&dir), Ok(None)) {
+                    steps.push(Step::Mkdir { dst: dir });
+                }
+            }
+            steps.push(Step::File { src: c.src.clone(), dst: c.dst.clone(), size });
+        }
+        steps
     }
 
     fn run_steps(&mut self) -> (JobStatus, Option<String>) {
         self.mgr.update(self.id, true, |s| s.status = JobStatus::Planning);
         let steps = match self.origin.clone() {
-            Origin::Undo(record) => self.plan_undo(&record),
+            Origin::Replay(Again { what: Replay::RemoveCopies(record), .. }) => return self.run_remove(&record),
+            Origin::Replay(Again { what: Replay::MoveBack(record), .. }) => self.plan_undo(&record),
+            Origin::Replay(Again { what: Replay::CopyAgain(record), .. }) => self.plan_copies(&record),
             _ => self.plan(),
         };
         if self.cancelled() {
@@ -696,7 +872,7 @@ impl Runner {
             }
             match step {
                 Step::Mkdir { dst } => {
-                    let new = self.kind == TransferKind::Move && matches!(self.dst_fs.lstat(&dst), Ok(None));
+                    let new = self.recording() && matches!(self.dst_fs.lstat(&dst), Ok(None));
                     match self.dst_fs.mkdir_all(&dst) {
                         Ok(()) if new => self.done.created_dirs.push(dst),
                         Ok(()) => {}
@@ -762,7 +938,7 @@ impl Runner {
     }
 
     /// The steps that put a recorded move back. Sources and destinations are swapped already.
-    fn plan_undo(&mut self, record: &MoveRecord) -> Vec<Step> {
+    fn plan_undo(&mut self, record: &Record) -> Vec<Step> {
         let mut steps: Vec<Step> = record.removed_dirs.iter().rev().map(|d| Step::Mkdir { dst: d.clone() }).collect();
         let mut parents: HashSet<String> = record.removed_dirs.iter().cloned().collect();
         for (was, now) in record.pairs.iter().rev() {
@@ -997,6 +1173,10 @@ impl Runner {
                         }
                         Err(e) => self.issue(false, src, format!("Copied and verified, but the original could not be removed: {}", io_msg(&e, src))),
                     }
+                } else if replace {
+                    self.done.replaced += 1;
+                } else if let (Some((from, to)), true) = (self.copied.take(), self.recording()) {
+                    self.done.copies.push(Copied { src: src.into(), dst: target, size: from.size, src_modified: from.modified, dst_modified: to.modified });
                 }
                 true
             }
@@ -1114,7 +1294,8 @@ impl Runner {
         }
 
         // Verify: the written file must match the source size.
-        let actual = dst_fs.lstat(&tmp).ok().flatten().map(|m| m.size).unwrap_or(u64::MAX);
+        let copy_st = dst_fs.lstat(&tmp).ok().flatten();
+        let actual = copy_st.map(|m| m.size).unwrap_or(u64::MAX);
         if actual != src_st.size || written != src_st.size {
             cleanup();
             return Err(format!("Verification failed: wrote {actual} bytes but the source has {} bytes. The source was not changed.", src_st.size));
@@ -1177,6 +1358,7 @@ impl Runner {
                 io_msg(&e, dst)
             });
         }
+        self.copied = copy_st.map(|c| (src_st, c));
         Ok(true)
     }
 
