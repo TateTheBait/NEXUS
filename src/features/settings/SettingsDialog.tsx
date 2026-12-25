@@ -15,10 +15,10 @@ import type { VerifyMode } from "../../types/nexus";
 export const useSettingsDialog = create<{ open: boolean; setOpen: (o: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }));
 export const openSettings = () => useSettingsDialog.getState().setOpen(true);
 
-const SECTIONS = ["Appearance", "Files", "Editors", "Data"] as const;
+const SECTIONS = ["Appearance", "Files", "Editors", "Data", "Updates"] as const;
 type Section = (typeof SECTIONS)[number];
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 border-b border-line py-2.5 last:border-0">
       <div className="min-w-0">
@@ -260,6 +260,41 @@ function Data() {
   );
 }
 
+function Updates() {
+  const ws = useWorkspace();
+  const info = useQuery({ queryKey: ["appInfo"], queryFn: api.appInfo });
+  const [state, setState] = useState<"idle" | "asking" | { newer: string | null }>("idle");
+  const check = async () => {
+    setState("asking");
+    try {
+      setState(await api.updateCheck());
+    } catch (e) {
+      setState("idle");
+      toastError(e, "Couldn't check for updates");
+    }
+  };
+  const newer = typeof state === "object" ? state.newer : null;
+  return (
+    <>
+      <Row label={info.data ? `This is NEXUS ${info.data.version}` : "NEXUS"} hint={<span role="status">{state === "asking" ? "Asking GitHub…" : typeof state === "string" ? "Asks GitHub for the latest release." : newer ? `NEXUS ${newer} is available.` : "You have the latest version."}</span>}>
+        {newer ? (
+          <button type="button" className={btn.primary} onClick={() => api.updateOpenPage().catch((e) => toastError(e))}>
+            Open download page
+          </button>
+        ) : (
+          <button type="button" className={btn.secondary} disabled={state === "asking"} onClick={check}>
+            Check now
+          </button>
+        )}
+      </Row>
+      <Row label="Check once a day" hint="While NEXUS is open. GitHub sees your network address and NEXUS's version number, nothing else.">
+        <Switch label="Check for updates once a day" checked={ws.checkUpdates} onChange={ws.setCheckUpdates} />
+      </Row>
+      <p className="pt-2.5 text-[11.5px] text-fg-3">NEXUS doesn't download or install updates by itself. The installer keeps your settings, bookmarks and connections.</p>
+    </>
+  );
+}
+
 /** Preferences: appearance, files, editors and NEXUS's own data. Changes apply at once. */
 export function SettingsDialog() {
   const { open, setOpen } = useSettingsDialog();
@@ -286,6 +321,7 @@ export function SettingsDialog() {
           {section === "Files" && <Files />}
           {section === "Editors" && <Editors />}
           {section === "Data" && <Data />}
+          {section === "Updates" && <Updates />}
         </section>
       </div>
       <div className="mt-3 flex justify-end">

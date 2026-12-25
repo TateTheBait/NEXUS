@@ -944,6 +944,8 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
 
     // App
     app_info: () => ({ version: "browser demo", dataDir: null, database: null }),
+    update_check: () => { throw desktopOnly("The demo is always the latest version."); },
+    update_open_page: () => void window.open("https://github.com/TateTheBait/NEXUS/releases", "_blank", "noopener"),
     storage_status: () => ({ persistent: false }),
     editors_list: () => ({ editors: [], defaultEditor: null }),
     editor_set_default: () => undefined,

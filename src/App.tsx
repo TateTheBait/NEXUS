@@ -1,3 +1,4 @@
+import { useUpdateChecks } from "./features/update/updates";
 import { EditWithDialog } from "./features/edit/EditWithDialog";
 import { AutomationDialog, openAutomation } from "./features/automation/AutomationDialog";
 import { resolveTheme, useApplyAppearance, useSystemDark } from "./lib/appearance";
@@ -136,6 +137,7 @@ function TopBar() {
 }
 
 export default function App() {
+  useUpdateChecks();
   const theme = useWorkspace((s) => s.theme);
   const accent = useWorkspace((s) => s.accent);
   const density = useWorkspace((s) => s.density);

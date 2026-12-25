@@ -27,6 +27,8 @@ mod ftp;
 mod cloud;
 mod dropbox;
 mod google_drive;
+#[cfg(all(test, windows))]
+mod live_tests;
 mod oauth;
 mod onedrive;
 mod s3;
@@ -36,6 +38,7 @@ pub mod recycle_bin;
 pub mod rename;
 pub mod transfer;
 pub mod undo;
+pub mod update;
 pub mod vault;
 pub mod windows;
 pub mod volumes;
@@ -294,6 +297,8 @@ pub fn run() {
             commands::checksum_file,
             commands::checksum_cancel,
             commands::app_info,
+            commands::update_check,
+            commands::update_open_page,
             commands::saved_searches_list,
             commands::saved_search_add,
             commands::saved_search_delete,

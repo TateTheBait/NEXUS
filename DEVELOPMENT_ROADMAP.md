@@ -65,7 +65,7 @@ then Guided Connect explains the desktop-app route.
 2. [ ] OneDrive: built and tested against a stand-in; needs the registration below, then a try with a real account
 3. [ ] Dropbox: built and tested against a stand-in; needs the registration below, then a try with a real account
 4. [ ] Google Drive: built and tested against a stand-in; needs the registration below, then a try with a real account.
-   Later: download Google Docs as Office or PDF files
+   Google Docs are copied out as Office or PDF files
 
 ### Registering NEXUS with Microsoft (owner)
 
@@ -120,7 +120,9 @@ before a public launch because this scope covers the whole Drive.
 
 - [ ] A license for the public repository (owner's choice)
 - [ ] Code signing certificate, so SmartScreen stops warning (owner's purchase)
-- [ ] Install, update and uninstall on a clean PC; automatic updates
+- [ ] Install, update and uninstall on a clean PC
+- [x] Check for a newer version (Settings › Updates; off until switched on)
+- [ ] Updates that install themselves: only after code signing, so that NEXUS can tell a real installer from a swapped one
 - [x] Accessibility pass: screen reader, high contrast, keyboard only (built and tested; listening to it with Narrator and
   seeing it in a Windows contrast theme is still to do by hand, see FEATURE_STATUS.md)
 - [ ] README screenshots

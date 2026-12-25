@@ -1,0 +1,137 @@
+# On GitHub's clean Windows machines: all tests, the same round trip against real servers
+# (OpenSSH, and rclone for SFTP, WebDAV, FTP and S3), and the installer from start to end.
+name: Windows
+
+on:
+  push:
+    branches: [master]
+    paths: ["src-tauri/**", "package-lock.json", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust tests
+        working-directory: src-tauri
+        run: |
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          cargo test --lib --locked 2>&1 | Tee-Object ../tests.log
+          $code = $LASTEXITCODE
+          Select-String -Path ../tests.log -Pattern '^error|panicked at|FAILED' -Context 0,2 | Select-Object -First 8 | ForEach-Object { "::error::" + ($_.ToString() -replace "`r?`n", '%0A') }
+          exit $code
+      - name: Windows Credential Manager
+        working-directory: src-tauri
+        run: cargo test --lib --locked -- --ignored vault
+      - name: Start the servers
+        run: |
+          $rclone = 'v1.71.0'
+          Invoke-WebRequest "https://downloads.rclone.org/$rclone/rclone-$rclone-windows-amd64.zip" -OutFile rclone.zip
+          Expand-Archive rclone.zip rclone
+          $exe = (Get-ChildItem rclone -Recurse -Filter rclone.exe).FullName
+          $root = "$env:RUNNER_TEMP\served"
+          New-Item -ItemType Directory -Force "$root\files", "$root\s3\bucket" | Out-Null
+          # Only for this machine, which is thrown away afterwards.
+          $pass = 'Live-' + [guid]::NewGuid().ToString('N')
+          "::add-mask::$pass"
+          foreach ($s in @(
+            @('webdav', '8081', "$root\files", '--user', 'nexus', '--pass', $pass),
+            @('ftp', '8082', "$root\files", '--user', 'nexus', '--pass', $pass),
+            @('sftp', '8083', "$root\files", '--user', 'nexus', '--pass', $pass),
+            @('s3', '8084', "$root\s3", '--auth-key', "nexus,$pass")
+          )) {
+            Start-Process $exe -WindowStyle Hidden -ArgumentList (@('serve', $s[0], $s[2], '--addr', "127.0.0.1:$($s[1])") + $s[3..9]) -RedirectStandardError "$($s[0]).log"
+          }
+          New-LocalUser nexus -Password (ConvertTo-SecureString $pass -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember Users nexus
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null }
+          Start-Service sshd
+          foreach ($port in 8081, 8082, 8083, 8084, 22) {
+            $ok = $false
+            foreach ($i in 1..40) {
+              try { [Net.Sockets.TcpClient]::new('127.0.0.1', $port).Dispose(); $ok = $true; break } catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $ok) { "::error::Nothing answers on port $port"; exit 1 }
+          }
+          @"
+          NEXUS_LIVE<<END
+          sftp|127.0.0.1|22|nexus|$pass|
+          sftp|127.0.0.1|8083|nexus|$pass|
+          webdav|http://127.0.0.1:8081/|443|nexus|$pass|
+          ftp|127.0.0.1|8082|nexus|$pass|
+          s3|http://127.0.0.1:8084|443|nexus|$pass|/bucket
+          END
+          "@ -replace '(?m)^\s+', '' | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Round trips on real servers
+        working-directory: src-tauri
+        run: |
+          cargo test --lib --locked -- --ignored --nocapture live_servers 2>&1 | Tee-Object ../live.log
+          $code = $LASTEXITCODE
+          Select-String -Path ../live.log -Pattern 'LIVE (ok|failed).*' | ForEach-Object { $l = $_.Matches[0].Value; if ($l -match 'LIVE failed') { "::error::$l" } else { "::notice::$l" } }
+          exit $code
+
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the installer
+        run: npm run tauri build -- --bundles nsis
+      - name: Install, start, update and uninstall
+        run: |
+          function Stop-WithError($m) { "::error::$m"; exit 1 }
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          $dir = "$env:LOCALAPPDATA\NEXUS"
+          $data = "$env:APPDATA\dev.nexus.workstation"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NEXUS'
+          function Start-Nexus($when) {
+            $p = Start-Process "$dir\nexus.exe" -PassThru
+            foreach ($i in 1..60) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.HasExited -or ($p.MainWindowHandle -ne 0 -and (Test-Path "$data\nexus.db"))) { break } }
+            if ($p.HasExited) { Stop-WithError "$when it ended with code $($p.ExitCode)" }
+            if ($p.MainWindowHandle -eq 0) { Stop-WithError "$when it showed no window" }
+            if (-not (Test-Path "$data\nexus.db")) { Stop-WithError "$when it made no database" }
+            Start-Sleep 5
+            if ($p.HasExited) { Stop-WithError "$when it ended after a few seconds" }
+            $p
+          }
+          Start-Process $setup '/S' -Wait
+          if (-not (Test-Path "$dir\nexus.exe")) { Stop-WithError "Not installed in $dir" }
+          if (-not (Test-Path $key)) { Stop-WithError 'Not in the list of installed apps' }
+          $p = Start-Nexus 'After the installation'
+          # An update over a running NEXUS keeps the data.
+          $before = (Get-Item "$data\nexus.db").CreationTimeUtc
+          Start-Process $setup '/S' -Wait
+          $p.Refresh()
+          $closed = $p.HasExited
+          if (-not $closed) { Stop-Process $p.Id }
+          Start-Sleep 2
+          $p = Start-Nexus 'After the update'
+          if ((Get-Item "$data\nexus.db").CreationTimeUtc -ne $before) { Stop-WithError 'The update replaced the database' }
+          Stop-Process $p.Id
+          Start-Sleep 2
+          Start-Process "$dir\uninstall.exe" '/S' -Wait
+          foreach ($i in 1..40) { if (-not (Test-Path "$dir\nexus.exe")) { break }; Start-Sleep -Milliseconds 500 }
+          if (Test-Path "$dir\nexus.exe") { Stop-WithError 'Still there after uninstalling' }
+          if (Test-Path $key) { Stop-WithError 'Still in the list of installed apps' }
+          if (-not (Test-Path "$data\nexus.db")) { Stop-WithError 'A silent uninstall deleted the data' }
+          "::notice::Installed, started, updated (running copy closed by the installer: $closed), uninstalled; the data was kept"

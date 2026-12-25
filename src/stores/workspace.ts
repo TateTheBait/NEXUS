@@ -45,6 +45,8 @@ interface WorkspaceStore {
   systemIcons: boolean;
   /** Drag files on this PC and shares with Windows, so other programs can take them. */
   dragOut: boolean;
+  /** Ask GitHub once a day whether there is a newer NEXUS. */
+  checkUpdates: boolean;
 
   ensurePane: (id: string, providerId: string, path: string) => void;
   removePane: (id: string) => void;
@@ -61,6 +63,7 @@ interface WorkspaceStore {
   setShowHidden: (v: boolean) => void;
   setSystemIcons: (v: boolean) => void;
   setDragOut: (v: boolean) => void;
+  setCheckUpdates: (on: boolean) => void;
   setView: (id: string, view: PaneView) => void;
 }
 
@@ -98,6 +101,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         density: (isTabWindow && mainPrefs().density) || "default",
         showHidden: (isTabWindow && mainPrefs().showHidden) || false,
         systemIcons: isTabWindow ? (mainPrefs().systemIcons ?? true) : true,
+        checkUpdates: false,
         dragOut: isTabWindow ? (mainPrefs().dragOut ?? true) : true,
 
         ensurePane: (id, providerId, path) =>
@@ -136,6 +140,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         setShowHidden: (showHidden) => set({ showHidden }),
         setSystemIcons: (systemIcons) => set({ systemIcons }),
         setDragOut: (dragOut) => set({ dragOut }),
+        setCheckUpdates: (checkUpdates) => set({ checkUpdates }),
         setView: (id, view) => update(id, (p) => ({ ...p, view })),
       };
     },
@@ -153,6 +158,7 @@ export const useWorkspace = create<WorkspaceStore>()(
         showHidden: s.showHidden,
         systemIcons: s.systemIcons,
         dragOut: s.dragOut,
+        checkUpdates: s.checkUpdates,
         activePaneId: s.activePaneId,
         panes: Object.fromEntries(
           Object.entries(s.panes).map(([k, p]) => [k, { ...p, selection: [], anchor: null, cursor: null, filter: "", history: [p.history[p.index]!], providers: [p.providerId], index: 0 }]),

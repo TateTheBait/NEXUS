@@ -76,6 +76,11 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | Windows contrast themes, and no animation when Windows has animations off | 🟡 | Rules written; not seen with a contrast theme on. |
 | Zoom with Ctrl and + / - / 0 or the wheel | 🟡 | Setting of the desktop app; can't be tried in the demo. |
 
+## Updates (1.0)
+| Feature | Status | Notes |
+|---|---|---|
+| Settings › Updates: check now, or once a day (off by default); opens the release page | 🟡 | Unit-tested; GitHub's real answer read by a test. No release has been published yet, so a newer version was never seen. Never downloads or installs anything. |
+
 ## Archives (Phase 7)
 
 | Feature | Status | Notes |
@@ -129,7 +134,7 @@ _Last updated: 2026-12-20. "Verified" = seen working in the running app (`npm ru
 | S3-compatible storage | 🟡 | 17 automatic tests: signatures against Amazon's published examples, the rest against a local server that checks every signature (`s3/test_server.rs`): regions, one-bucket keys, paging, odd names, uploads in parts, no overwriting, failed renames and uploads, resumed downloads. Amazon and Backblaze understood the requests and refused a made-up key. Not tried with a real key, nor in the desktop app. |
 | OneDrive (personal accounts) | 🟡 | Built, but **switched off until NEXUS is registered with Microsoft**. 11 automatic tests against a local stand-in for Microsoft's servers (`onedrive/test_server.rs`): browser sign-in with forged answers, expired sign-ins, listing, names, recycle bin, interrupted uploads, no overwriting, checksums, transfers both ways. The checksum matches Microsoft's published code. Microsoft's sign-in server understood a request with a made-up app ID. Windows seen in a test build of the browser demo. Never used with a real account. |
 | Dropbox | 🟡 | Built, but **switched off until NEXUS is registered with Dropbox**. 8 automatic tests against a local stand-in (`dropbox/test_server.rs`): sign-in on fixed addresses, expired sign-ins, listing, names, renaming only the case, shared folders, interrupted uploads and lost answers, files changed by someone else, checksums, transfers both ways. The checksum matches the example Dropbox publishes. Dropbox's servers understood requests with a made-up sign-in. Window seen in a test build of the browser demo. Never used with a real account. |
-| Google Drive | 🟡 | Built, but **switched off until NEXUS is registered with Google**. 9 automatic tests against a local stand-in (`google_drive/test_server.rs`): sign-in, expired sign-ins, listing, items with the same name, folders wanted by several transfers at once, Google documents, interrupted uploads and lost answers, files changed by someone else, checksums, transfers both ways. Google's servers refused a made-up sign-in as expected. Window seen in a test build of the browser demo. Never used with a real account. |
+| Google Drive | 🟡 | Built, but **switched off until NEXUS is registered with Google**. Google Docs, Sheets, Slides and Drawings are copied out as Office or PDF files and never moved out. 10 automatic tests against a local stand-in (`google_drive/test_server.rs`): sign-in, expired sign-ins, listing, items with the same name, folders wanted by several transfers at once, Google documents, interrupted uploads and lost answers, files changed by someone else, checksums, transfers both ways. Google's servers refused a made-up sign-in as expected. Window seen in a test build of the browser demo. Never used with a real account. |
 | ".." at the top of every folder list | 🟡 | Double-click, Enter or drop files on it; details and large icons, also in empty folders; not at the top of a drive or server. It can't be selected, so nothing can delete or move the folder above. 4 tests; seen in the browser demo, not in the desktop app. |
 | Saved connections in SQLite (no secrets) | ✅ | Integration-tested. |
 | Sidebar "Remote & cloud": list, status dot, connect on click, context menu (connect/disconnect/edit/forget key/delete) | ✅ | Verified on screen (connect, disconnect). Edit/delete not clicked on screen. |

@@ -109,6 +109,17 @@ pub fn app_info(app: tauri::AppHandle) -> AppInfo {
     }
 }
 
+#[tauri::command]
+pub async fn update_check(app: tauri::AppHandle) -> NexusResult<crate::update::Update> {
+    let current = app.package_info().version.to_string();
+    tokio::task::spawn_blocking(move || crate::update::check(&current)).await.map_err(|e| NexusError::new(ErrorKind::Internal, "The check failed unexpectedly.").with_detail(e.to_string()).op("update_check"))?
+}
+
+#[tauri::command]
+pub fn update_open_page(app: tauri::AppHandle) -> NexusResult<()> {
+    app.opener().open_url(crate::update::RELEASES, None::<&str>).map_err(|_| NexusError::new(ErrorKind::Internal, "Windows could not open your browser.").op("update_open_page"))
+}
+
 // ---- File operations -------------------------------------------------------
 
 #[tauri::command]

@@ -141,6 +141,8 @@ export const api = {
   automationDelete: (id: number) => call<void>("automation_delete", { id }),
   automationPreview: (rule: AutomationRule) => call<AutomationPlan>("automation_preview", { rule }),
   automationRun: (id: number) => call<AutomationRun>("automation_run", { id }),
+  updateCheck: () => call<{ current: string; newer: string | null }>("update_check"),
+  updateOpenPage: () => call<void>("update_open_page"),
   appInfo: () => call<{ version: string; dataDir: string | null; database: string | null }>("app_info"),
 
   createFolder: (providerId: string, parent: string, name: string) => call<Entry>("create_folder", { providerId, parent, name }),
