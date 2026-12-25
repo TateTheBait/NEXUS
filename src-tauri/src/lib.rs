@@ -24,6 +24,8 @@ pub mod smb;
 pub mod server;
 mod webdav;
 mod ftp;
+mod oauth;
+mod onedrive;
 mod s3;
 mod web;
 pub mod drag;
@@ -306,6 +308,9 @@ pub fn run() {
             commands::connection_save,
             commands::connection_delete,
             commands::connection_test,
+            commands::cloud_services,
+            commands::connection_sign_in,
+            commands::connection_sign_in_cancel,
             commands::connection_connect,
             commands::connection_disconnect,
             commands::host_key_trust,

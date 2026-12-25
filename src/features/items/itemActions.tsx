@@ -7,7 +7,7 @@ import { parentOf } from "../../lib/paths";
 import { toast, toastError } from "../../stores/ui";
 import { deleteEntries, renameEntry } from "../browser/actions";
 import type { MenuEntry } from "../browser/BrowserMenu";
-import { usesWindowsPaths } from "../../types/nexus";
+import { usesWindowsPaths, hasCloudBin } from "../../types/nexus";
 import { addBrowserPane, openAnalyzer, openLocation } from "../workspace/dock";
 
 /** One file or folder shown in a result view (analysis, search). */
@@ -96,7 +96,7 @@ export function itemMenu(c: ItemCtx, it: AnalyzerItem): MenuEntry[] {
       onSelect: () => deleteItem(c, it, false),
       disabled: c.recycleAvailable ? false : "This location has no Recycle Bin; use Delete permanently.",
     },
-    { label: "Delete permanently…", shortcut: "Shift+Del", danger: true, onSelect: () => deleteItem(c, it, true) },
+    ...(hasCloudBin(c.providerId) ? [] : [{ label: "Delete permanently…", shortcut: "Shift+Del", danger: true, onSelect: () => deleteItem(c, it, true) }]),
   ];
 }
 
@@ -132,7 +132,7 @@ export function ItemButtons({ it }: { it: AnalyzerItem }) {
       )}
       <button
         type="button"
-        title={c.recycleAvailable ? "Move to Recycle Bin (Shift-click: delete permanently)" : "Delete permanently"}
+        title={hasCloudBin(c.providerId) ? "Move to OneDrive's recycle bin" : c.recycleAvailable ? "Move to Recycle Bin (Shift-click: delete permanently)" : "Delete permanently"}
         aria-label="Delete"
         className={`${iconBtn} hover:text-danger`}
         onClick={(e) => deleteItem(c, it, e.shiftKey || !c.recycleAvailable)}

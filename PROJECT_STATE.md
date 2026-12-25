@@ -121,6 +121,13 @@ See ARCHITECTURE.md. Additions this phase:
 - S3-compatible storage: `src-tauri/src/s3/`; the HTTP client moved from `webdav/http.rs` to `web.rs`. No new library.
 - Tests: Rust **205 passed**, 8 ignored; vitest **91 passed**; `tsc` clean.
 
+## 0.5 (started 2026-12-24, after the 0.4.0 installer)
+
+- `src-tauri/src/oauth.rs` (browser sign-in) and `src-tauri/src/onedrive/`. Off until `NEXUS_ONEDRIVE_CLIENT_ID` is set
+  at build time; the owner has to register the app (steps in `DEVELOPMENT_ROADMAP.md`). No new download: `rand`,
+  used by the tests before, is now part of the app.
+- Tests: Rust **216 passed**, 9 ignored; vitest **94 passed**; `tsc` clean.
+
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 
 - Rust `cargo test --offline --lib`: **124 passed**, 5 ignored (same five as below). New since: folder

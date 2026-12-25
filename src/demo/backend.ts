@@ -925,6 +925,10 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
       return { ok: true, steps, outcome: connectedOutcome(profile), error: null };
     },
     connection_connect: ({ id: cid }) => connect(cid),
+    // The demo has no cloud accounts and never asks anyone to sign in.
+    cloud_services: () => [],
+    connection_sign_in: () => fail("unsupported", "The demo can't sign in to cloud accounts."),
+    connection_sign_in_cancel: () => undefined,
     connection_disconnect: ({ id: cid }) => {
       connected.delete(cid);
       setStatus(cid, "disconnected");

@@ -6,7 +6,7 @@ import { confirmDialog, toast, toastError } from "../../stores/ui";
 import type { ConnectionState, ConnectOutcome } from "../../types/nexus";
 import { qk } from "../queries";
 import { openLocation } from "../workspace/dock";
-import { askChangedKey, askHostKey, askSecret } from "./store";
+import { askBrowserSignIn, askChangedKey, askHostKey, askSecret } from "./store";
 
 export const refreshConnections = () => queryClient.invalidateQueries({ queryKey: qk.connections });
 
@@ -83,6 +83,11 @@ export async function connect(
         break;
       }
       case "needs_secret": {
+        if (out.what === "browser sign-in") {
+          const done = await askBrowserSignIn(id, conn.name, out.rejected);
+          refreshConnections();
+          return done;
+        }
         const a = await askSecret({ what: out.what, rejected: out.rejected, connectionName: conn.name, username: conn.username, canRemember: true });
         if (!a) return null;
         secret = a.secret;
@@ -107,13 +112,13 @@ export async function disconnect(id: number) {
     toastError(e, "Couldn't disconnect");
   }
   refreshConnections();
-  for (const p of ["sftp", "smb", "webdav", "ftp", "s3"]) queryClient.invalidateQueries({ queryKey: ["listing", `${p}:${id}`] });
+  for (const p of ["sftp", "smb", "webdav", "ftp", "s3", "onedrive"]) queryClient.invalidateQueries({ queryKey: ["listing", `${p}:${id}`] });
 }
 
 export async function deleteConnection(c: ConnectionState) {
   const ok = await confirmDialog({
     title: "Delete this connection?",
-    body: `"${c.name}" will be removed from NEXUS, along with its bookmarks${c.hasSavedSecret ? " and the password or key saved in Windows Credential Manager" : ""}. Files on the server are not affected.`,
+    body: `"${c.name}" will be removed from NEXUS, along with its bookmarks${c.hasSavedSecret ? c.protocol === "onedrive" ? " and the sign-in saved in Windows Credential Manager" : " and the password or key saved in Windows Credential Manager" : ""}. Files ${c.protocol === "onedrive" ? "in OneDrive" : "on the server"} are not affected.`,
     confirmLabel: "Delete connection",
     destructive: true,
   });

@@ -1,7 +1,7 @@
 //! Saved connections (SQLite, no secrets), secrets (Windows Credential
 //! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
-//! `smb:<id>`, `webdav:<id>`, `ftp:<id>` or `s3:<id>` providers. SMB specifics live in `crate::smb`, WebDAV and
-//! FTP and S3 in `crate::webdav`, `crate::ftp` and `crate::s3`, behind `crate::server`.
+//! `smb:<id>`, `webdav:<id>`, `ftp:<id>`, `s3:<id>` or `onedrive:<id>` providers. SMB specifics
+//! live in `crate::smb`; WebDAV, FTP, S3 and OneDrive are behind `crate::server`.
 
 pub mod agent;
 pub mod provider;
@@ -17,11 +17,12 @@ use crate::transfer::vfs::Vfs;
 use crate::smb;
 use crate::vault;
 use crate::server::{self, Server};
-use crate::{ftp, s3, webdav};
+use crate::{ftp, oauth, onedrive, s3, webdav};
 use provider::{SftpConn, SftpFs, SftpProvider};
 use serde::Serialize;
 use session::{HostKeyCheck, HostKeyInfo, OpenError, TestStep};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -109,6 +110,8 @@ pub struct SftpManager {
     dropped: Mutex<HashSet<i64>>,
     notify: Mutex<Option<Notify>>,
     prompts: Arc<PromptHub>,
+    /// Sign-ins waiting for the browser; set to give up.
+    sign_ins: Mutex<HashMap<i64, Arc<AtomicBool>>>,
 }
 
 /// A server question waiting for the user, as sent to the UI (no secrets in it).
@@ -171,6 +174,8 @@ impl PromptHub {
 fn secret_name(protocol: &str) -> &'static str {
     if protocol == "s3" {
         "secret access key"
+    } else if server::in_browser(protocol) {
+        "browser sign-in"
     } else {
         "password"
     }
@@ -193,6 +198,7 @@ pub fn provider_id_for(p: &ConnectionProfile) -> String {
         "webdav" => webdav::provider_id(p.id),
         "ftp" | "ftps" => ftp::provider_id(p.id),
         "s3" => s3::provider_id(p.id),
+        "onedrive" => onedrive::provider_id(p.id),
         _ => provider::provider_id(p.id),
     }
 }
@@ -218,6 +224,7 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
         "webdav" => return webdav::validate(p),
         "ftp" | "ftps" => return ftp::validate(p),
         "s3" => return s3::validate(p),
+        "onedrive" => return Ok(()),
         _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP, SMB, WebDAV, FTP and S3 connections are available so far.").op("save_connection")),
     }
     if p.auth == AuthMethod::Windows {
@@ -259,6 +266,7 @@ impl SftpManager {
             dropped: Mutex::new(HashSet::new()),
             notify: Mutex::new(None),
             prompts: Arc::new(PromptHub::default()),
+            sign_ins: Mutex::new(HashMap::new()),
         }
     }
 
@@ -401,6 +409,15 @@ impl SftpManager {
             if p.name.trim().is_empty() {
                 p.name = smb::unc_root(&p).unwrap_or_else(|_| p.host.clone());
             }
+        } else if server::in_browser(&p.protocol) {
+            p.host = "OneDrive".into();
+            p.port = 443;
+            p.auth = AuthMethod::Password;
+            p.key_path = None;
+            p.start_path = p.start_path.filter(|s| !s.trim().is_empty()).map(|s| provider::normalize(&format!("/{}", s.trim().replace('\\', "/")))).transpose()?;
+            if p.name.trim().is_empty() {
+                p.name = "OneDrive".into();
+            }
         } else if p.protocol == "s3" {
             let (url, typed) = s3::address(&p.host)?;
             p.host = url.to_string();
@@ -438,6 +455,12 @@ impl SftpManager {
         validate_profile(&p)?;
         let saved = self.store.save_connection(&p)?;
         let target = secret_target(&saved.protocol, saved.id);
+        if server::in_browser(&saved.protocol) {
+            // The connection may be open and about to save, or not save, its next sign-in.
+            if let Some(c) = self.servers.lock().unwrap().get(&saved.id) {
+                self.keep_sign_in(&saved, c.as_ref());
+            }
+        }
         if !saved.remember_secret {
             vault::delete(&target)?;
         } else if let Some(s) = secret.filter(|s| !s.is_empty()) {
@@ -461,7 +484,10 @@ impl SftpManager {
             self.registry.remove(&c.pid);
             smb::close(&c);
         }
+        self.cancel_sign_in(id);
         if let Some(c) = self.servers.lock().unwrap().remove(&id) {
+            // A transfer that is still running must not save a sign-in again.
+            c.keep_secret(Box::new(|_| {}));
             self.registry.remove(c.pid());
         }
         let conn = self.conns.lock().unwrap().remove(&id);
@@ -633,7 +659,14 @@ impl SftpManager {
             Err(server::OpenError::NeedsSecret { rejected }) => return Ok(ConnectOutcome::NeedsSecret { what: secret_name(&profile.protocol).into(), rejected }),
             Err(server::OpenError::Failed(e)) => return Err(e),
         };
-        if remember {
+        if server::in_browser(&profile.protocol) {
+            if let Some(who) = conn.account().filter(|w| *w != profile.username) {
+                let mut p = profile.clone();
+                p.username = who.into();
+                self.store.save_connection(&p)?;
+            }
+            self.keep_sign_in(&profile, conn.as_ref());
+        } else if remember {
             if let Some(s) = secret.as_deref().filter(|_| !from_vault) {
                 vault::store(&secret_target(&profile.protocol, id), &profile.username, s)?;
                 if !profile.remember_secret {
@@ -648,6 +681,58 @@ impl SftpManager {
         self.servers.lock().unwrap().insert(id, conn);
         let _ = self.store.touch_connection(id);
         Ok(r)
+    }
+
+    /// Save a cloud sign-in now and whenever it changes, or stop doing so.
+    fn keep_sign_in(&self, p: &ConnectionProfile, c: &dyn Server) {
+        if !p.remember_secret {
+            return c.keep_secret(Box::new(|_| {}));
+        }
+        let (target, who) = (secret_target(&p.protocol, p.id), c.account().unwrap_or_default().to_string());
+        // If it can't be saved, the user is asked to sign in again next time.
+        c.keep_secret(Box::new(move |s| drop(vault::store(&target, &who, s))));
+    }
+
+    /// Let the user sign in to a cloud connection in their browser, then connect. `open`
+    /// shows them the page.
+    pub async fn sign_in(&self, id: i64, app: oauth::App, open: oauth::OpenPage) -> NexusResult<ConnectOutcome> {
+        let profile = self.store.get_connection(id)?;
+        if !server::in_browser(&profile.protocol) {
+            return Err(NexusError::new(ErrorKind::Unsupported, "This connection doesn't sign in through a browser.").op("sign_in"));
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(old) = self.sign_ins.lock().unwrap().insert(id, stop.clone()) {
+            old.store(true, Ordering::Relaxed);
+        }
+        self.set_status(id, ConnStatus::Connecting, None);
+        let mine = stop.clone();
+        let r = tokio::task::spawn_blocking(move || app.sign_in(&*open, &mine, Duration::from_secs(300)))
+            .await
+            .unwrap_or_else(|e| Err(NexusError::new(ErrorKind::Internal, "The sign-in failed unexpectedly.").with_detail(e.to_string()).op("sign_in")));
+        // Finished in the browser just after it was cancelled here, or after another try began.
+        let current = {
+            let mut all = self.sign_ins.lock().unwrap();
+            let current = all.get(&id).is_some_and(|s| Arc::ptr_eq(s, &stop));
+            if current {
+                all.remove(&id);
+            }
+            current
+        };
+        let r = match r {
+            Ok(_) if !current || stop.load(Ordering::Relaxed) => Err(NexusError::new(ErrorKind::Cancelled, "The sign-in was cancelled.").op("sign_in")),
+            Ok(t) => self.connect(id, Some(t.refresh.to_string()), false).await,
+            Err(e) => Err(e),
+        };
+        if current && r.is_err() {
+            self.set_status(id, ConnStatus::Disconnected, None);
+        }
+        r
+    }
+
+    pub fn cancel_sign_in(&self, id: i64) {
+        if let Some(s) = self.sign_ins.lock().unwrap().remove(&id) {
+            s.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Try a profile (saved or not) without keeping the session.
@@ -755,7 +840,7 @@ impl SftpManager {
                     .hint("Connect to it from Remote & Cloud in the sidebar, then try again."))
             };
         }
-        if let Some(id) = ["webdav:", "ftp:", "s3:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
+        if let Some(id) = ["webdav:", "ftp:", "s3:", "onedrive:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
             return match self.servers.lock().unwrap().get(&id) {
                 Some(c) => Ok(c.clone().vfs()),
                 None => Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")

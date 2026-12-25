@@ -190,6 +190,11 @@ export const api = {
   connectionDelete: (id: number) => call<void>("connection_delete", { id }),
   connectionTest: (profile: ConnectionProfile, secret: string | null) => call<TestReport>("connection_test", { profile, secret }),
   connectionConnect: (id: number, secret: string | null, remember: boolean) => call<ConnectOutcome>("connection_connect", { id, secret, remember }),
+  /** Cloud services this build can sign in to. */
+  cloudServices: () => call<string[]>("cloud_services"),
+  /** Opens the user's browser and waits until they have signed in there. */
+  connectionSignIn: (id: number) => call<ConnectOutcome>("connection_sign_in", { id }),
+  connectionSignInCancel: (id: number) => call<void>("connection_sign_in_cancel", { id }),
   connectionDisconnect: (id: number) => call<void>("connection_disconnect", { id }),
   hostKeyTrust: (host: string, port: number, fingerprint: string) => call<void>("host_key_trust", { host, port, fingerprint }),
   hostKeyForget: (host: string, port: number) => call<number>("host_key_forget", { host, port }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GOALS, hostProblem, planFor, stepProblem, type GuidedFields } from "./guided";
+import { GOALS, hostProblem, planFor, stepProblem, stepsFor, type GuidedFields } from "./guided";
 
 const base: GuidedFields = { protocol: "sftp", host: "", port: "22", username: "", auth: "password", keyPath: "", startPath: "" };
 
@@ -19,6 +19,14 @@ describe("guided connect", () => {
     expect(stepProblem("goal", base, null)).toMatch(/Choose/);
     expect(stepProblem("goal", base, "dropbox")).toMatch(/can't connect/);
     expect(stepProblem("goal", base, "server")).toBeNull();
+  });
+
+  it("offers OneDrive only when this build can sign in", () => {
+    expect(planFor("onedrive", ["onedrive"]).protocol).toBe("onedrive");
+    expect(stepProblem("goal", base, "onedrive", ["onedrive"])).toBeNull();
+    expect(stepProblem("goal", base, "onedrive")).toMatch(/can't connect/);
+    expect(stepsFor("onedrive", "onedrive")).toEqual(["goal", "finish"]);
+    expect(stepsFor("sftp", "server")).toHaveLength(4);
   });
 
   it("explains common address mistakes", () => {

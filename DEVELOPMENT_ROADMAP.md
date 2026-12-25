@@ -58,8 +58,27 @@ Needs: a real server or account of each kind to test against.
 
 ## 0.5 — Cloud drives
 
-OneDrive, Google Drive, Dropbox. Needs: the owner registers NEXUS as an app with each provider, because
-sign-in happens on their pages. Until then Guided Connect explains the desktop-app route.
+Needs: the owner registers NEXUS as an app with each provider, because sign-in happens on their pages. Until
+then Guided Connect explains the desktop-app route.
+
+1. [x] Shared sign-in through the browser
+2. [ ] OneDrive: built and tested against a stand-in; needs the registration below, then a try with a real account
+3. [ ] Dropbox
+4. [ ] Google Drive (last: access to a whole Drive needs a formal review by Google before others can use it)
+
+### Registering NEXUS with Microsoft (owner)
+
+From Microsoft's documentation, read on 2026-12-24. Microsoft asks for an Azure account with an active subscription.
+
+1. Sign in to the Microsoft Entra admin center (entra.microsoft.com).
+2. Entra ID > App registrations > New registration. Name: NEXUS. Supported account types: **Personal accounts only**.
+   Register.
+3. Manage > Authentication > Add Redirect URI > **Mobile and desktop applications**. Custom redirect URI:
+   `http://localhost`. Configure.
+4. Copy the **Application (client) ID** from the Overview page. It is not a secret. No client secret is needed; don't
+   create one.
+
+The ID goes into the build as `NEXUS_ONEDRIVE_CLIENT_ID`, or as the default in `src-tauri/src/onedrive/mod.rs`.
 
 ## 1.0 — Ready for strangers
 

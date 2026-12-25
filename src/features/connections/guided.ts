@@ -25,7 +25,8 @@ export interface GoalPlan {
   intro: string[];
 }
 
-export function planFor(goal: Goal): GoalPlan {
+/** `cloud`: the services this build can sign in to. */
+export function planFor(goal: Goal, cloud: readonly string[] = []): GoalPlan {
   switch (goal) {
     case "nas":
       return {
@@ -64,6 +65,14 @@ export function planFor(goal: Goal): GoalPlan {
         ],
       };
     case "onedrive":
+      if (cloud.includes("onedrive"))
+        return {
+          protocol: "onedrive",
+          intro: [
+            "You sign in on Microsoft's own page in your browser. NEXUS never sees your password. This works with personal Microsoft accounts.",
+            "If OneDrive is already set up in Windows, you may not need this: its folder is on this PC, in your user folder.",
+          ],
+        };
       return {
         protocol: null,
         intro: [
@@ -108,6 +117,8 @@ export function planFor(goal: Goal): GoalPlan {
 
 export type Step = "goal" | "where" | "signin" | "finish";
 export const STEPS: Step[] = ["goal", "where", "signin", "finish"];
+/** A cloud account has no address, and signing in happens in the browser. */
+export const stepsFor = (protocol: Protocol, goal: Goal | null): Step[] => (goal && protocol === "onedrive" ? ["goal", "finish"] : STEPS);
 export const STEP_LABEL: Record<Step, string> = { goal: "What", where: "Where", signin: "Sign in", finish: "Check and save" };
 
 export interface GuidedFields {
@@ -157,11 +168,11 @@ export function portProblem(port: string, protocol: Protocol = "sftp"): string |
 }
 
 /** The first thing that stops the user from leaving this step, or null. */
-export function stepProblem(step: Step, f: GuidedFields, goal: Goal | null): string | null {
+export function stepProblem(step: Step, f: GuidedFields, goal: Goal | null, cloud: readonly string[] = []): string | null {
   switch (step) {
     case "goal":
       if (!goal) return "Choose what you want to connect.";
-      return planFor(goal).protocol ? null : "NEXUS can't connect to this directly yet (see above).";
+      return planFor(goal, cloud).protocol ? null : "NEXUS can't connect to this directly yet (see above).";
     case "where":
       if (f.protocol === "smb") return hostProblem(f.host, "smb") ?? (f.startPath.trim() ? null : "Enter the name of the shared folder.");
       if (f.protocol === "webdav" || f.protocol === "s3") return hostProblem(f.host, f.protocol);

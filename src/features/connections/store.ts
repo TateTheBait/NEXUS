@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ConnectionProfile, HostKeyInfo, NexusError } from "../../types/nexus";
+import type { ConnectionProfile, ConnectOutcome, HostKeyInfo, NexusError } from "../../types/nexus";
 
 /** Answer to "do you trust this server key?" */
 export type HostKeyAnswer = "trust" | "cancel";
@@ -11,10 +11,13 @@ export interface SecretAnswer {
   remember: boolean;
 }
 
+type Connected = Extract<ConnectOutcome, { status: "connected" }>;
+
 export type ConnectionDialog =
   | { kind: "editor"; initial: ConnectionProfile | null; connectAfterSave: boolean }
   | { kind: "host_key"; key: HostKeyInfo; connectionName: string; resolve: (a: HostKeyAnswer) => void }
   | { kind: "host_key_changed"; key: HostKeyInfo; error: NexusError; connectionName: string; resolve: (a: ChangedKeyAnswer) => void }
+  | { kind: "browser"; id: number; connectionName: string; rejected: boolean; resolve: (a: Connected | null) => void }
   | {
       kind: "secret";
       what: "password" | "passphrase" | "secret access key";
@@ -52,3 +55,7 @@ export const askChangedKey = (key: HostKeyInfo, error: NexusError, connectionNam
 
 export const askSecret = (spec: Omit<Extract<ConnectionDialog, { kind: "secret" }>, "kind" | "resolve">) =>
   new Promise<SecretAnswer | null>((resolve) => push({ ...spec, kind: "secret", resolve }));
+
+/** Sign in on the provider's page; null if the user cancelled. */
+export const askBrowserSignIn = (id: number, connectionName: string, rejected: boolean) =>
+  new Promise<Connected | null>((resolve) => push({ kind: "browser", id, connectionName, rejected, resolve }));

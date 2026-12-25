@@ -7,6 +7,7 @@ export const qk = {
   knownFolders: ["knownFolders"] as const,
   bookmarks: ["bookmarks"] as const,
   connections: ["connections"] as const,
+  cloudServices: ["cloud-services"] as const,
   archives: ["archives"] as const,
   listing: (providerId: string, path: string) => ["listing", providerId, path] as const,
   capabilities: (providerId: string, path: string) => ["capabilities", providerId, path] as const,
@@ -52,4 +53,8 @@ export function useArchives() {
 export function useConnections() {
   // Polled so a connection dropped by the server shows as disconnected.
   return useQuery({ queryKey: qk.connections, queryFn: api.connectionsList, refetchInterval: 10_000 });
+}
+
+export function useCloudServices() {
+  return useQuery({ queryKey: qk.cloudServices, queryFn: api.cloudServices, staleTime: Infinity });
 }

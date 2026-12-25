@@ -103,11 +103,73 @@ mod imp {
     }
 }
 
-pub use imp::{delete, load, store};
+/// Windows keeps at most 2,560 bytes in one credential; a cloud sign-in can be longer. What
+/// doesn't fit goes on in `<target>:2`, `<target>:3` and so on.
+const MOST: usize = 2_400;
+
+fn part(target: &str, n: usize) -> String {
+    if n == 1 {
+        target.into()
+    } else {
+        format!("{target}:{n}")
+    }
+}
+
+fn split(secret: &str) -> Vec<&str> {
+    let (mut parts, mut rest) = (vec![], secret);
+    while rest.len() > MOST {
+        let at = (0..=MOST).rev().find(|i| rest.is_char_boundary(*i)).unwrap_or(0);
+        let (a, b) = rest.split_at(at);
+        parts.push(a);
+        rest = b;
+    }
+    parts.push(rest);
+    parts
+}
+
+pub fn store(target: &str, user: &str, secret: &str) -> NexusResult<()> {
+    let parts = split(secret);
+    for (i, p) in parts.iter().enumerate() {
+        imp::store(&part(target, i + 1), user, p)?;
+    }
+    delete_from(target, parts.len() + 1)
+}
+
+pub fn load(target: &str) -> NexusResult<Option<String>> {
+    let Some(mut all) = imp::load(target)? else { return Ok(None) };
+    let mut n = 2;
+    while let Some(more) = imp::load(&part(target, n))? {
+        all.push_str(&more);
+        n += 1;
+    }
+    Ok(Some(all))
+}
+
+pub fn delete(target: &str) -> NexusResult<()> {
+    delete_from(target, 1)
+}
+
+fn delete_from(target: &str, mut n: usize) -> NexusResult<()> {
+    loop {
+        if n > 1 && imp::load(&part(target, n))?.is_none() {
+            return Ok(());
+        }
+        imp::delete(&part(target, n))?;
+        n += 1;
+    }
+}
 
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_secrets_are_split() {
+        assert_eq!(split("short"), ["short"]);
+        let long = "ü".repeat(3000);
+        let parts = split(&long);
+        assert!(parts.len() == 3 && parts.iter().all(|p| p.len() <= MOST) && parts.concat() == long);
+    }
 
     /// Real round trip through the user's Credential Manager; cleans up after itself.
     /// Ignored by default because sandboxed shells (CI, agent sandboxes) have no
@@ -121,6 +183,11 @@ mod tests {
         assert_eq!(load(&t).unwrap().as_deref(), Some("s3cret ✓"));
         store(&t, "nexus-test", "changed").unwrap();
         assert_eq!(load(&t).unwrap().as_deref(), Some("changed"));
+        let long = "x".repeat(6000);
+        store(&t, "nexus-test", &long).unwrap();
+        assert_eq!(load(&t).unwrap(), Some(long));
+        store(&t, "nexus-test", "short").unwrap();
+        assert_eq!(load(&t).unwrap().as_deref(), Some("short"));
         delete(&t).unwrap();
         assert_eq!(load(&t).unwrap(), None);
         delete(&t).unwrap(); // deleting a missing credential is not an error

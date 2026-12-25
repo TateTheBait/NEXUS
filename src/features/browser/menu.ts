@@ -2,7 +2,7 @@ import { api } from "../../lib/ipc";
 import { baseName, samePath } from "../../lib/paths";
 import type { ClipboardState } from "../../stores/ui";
 import { toastError } from "../../stores/ui";
-import { isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry } from "../../types/nexus";
+import { isContainer, isOpenableArchive, usesWindowsPaths, type Capability, type Entry, hasCloudBin } from "../../types/nexus";
 import { addBrowserPane, openAnalyzer, openCompare, openSearch } from "../workspace/dock";
 import { editFile, editorName, openFile } from "../edit/openFile";
 import { useEdits } from "../../stores/edits";
@@ -115,7 +115,7 @@ export function buildMenu(c: MenuContext): MenuEntry[] {
       onSelect: () => deleteEntries(c.providerId, c.selected, { permanent: false, recycleAvailable: c.recycleAvailable }),
       disabled: why(c.can("delete"), notHere),
     },
-    ...(c.recycleAvailable
+    ...(c.recycleAvailable && !hasCloudBin(c.providerId)
       ? [{ label: "Delete permanently", shortcut: "Shift+Del", danger: true, onSelect: () => deleteEntries(c.providerId, c.selected, { permanent: true, recycleAvailable: true }), disabled: why(c.can("delete"), notHere) } as MenuEntry]
       : []),
     "sep",

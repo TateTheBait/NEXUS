@@ -111,5 +111,14 @@ can't list all buckets. The region is read from the address and corrected by the
 - A crash during a large upload can leave parts behind that some providers charge for. A lifecycle rule for
   incomplete multipart uploads, set on the provider's website, removes them.
 
+## OneDrive
+Offered only in builds made with NEXUS's own Microsoft app ID (see "Registering NEXUS" in `DEVELOPMENT_ROADMAP.md`).
+Personal Microsoft accounts only.
+
+- The user signs in on Microsoft's page in their browser. NEXUS never sees the password.
+- "Microsoft no longer accepts the saved sign-in": sign in again. It happens after a password change, for example.
+- Deleted items go to OneDrive's recycle bin and are restored on its website. Ctrl+Z can't do it.
+- Folders shared by other people are shown as links and can't be opened yet.
+
 ## Not available yet
-Cloud drives. No help is shown for them until they exist.
+Google Drive and Dropbox. No help is shown for them until they exist.

@@ -28,8 +28,7 @@ sha2 = "0.10"
 sha1 = "0.11"
 md5 = "0.8"
 zeroize = "1"
-# Only for the localhost SFTP test server (tests and the dev example).
-rand = { version = "0.10", features = ["thread_rng"], optional = true }
+rand = { version = "0.10", features = ["thread_rng"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 flate2 = "1"
@@ -86,7 +85,7 @@ windows-sys = { version = "0.59", features = [
 
 [features]
 # Builds the real localhost SSH/SFTP test server used by `examples/dev_sftp_server.rs`.
-dev-sftp-server = ["dep:rand"]
+dev-sftp-server = []
 
 [dev-dependencies]
 lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz", "encoder"] }

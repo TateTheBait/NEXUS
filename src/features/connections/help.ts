@@ -207,6 +207,35 @@ export const S3_HELP_SECTIONS: { title: string; body: string[] }[] = [
   },
 ];
 
+export const ONEDRIVE_FIELD_HELP = {
+  name: "Any name you like. It is shown in the sidebar.",
+  startPath: "The folder to open first. Leave it empty for the top of your OneDrive.",
+  remember: "Keeps you signed in, in Windows Credential Manager under your Windows account. Your password isn't in it: NEXUS never gets it.",
+} as const;
+
+export const ONEDRIVE_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "Signing in",
+    body: [
+      "NEXUS opens Microsoft's own sign-in page in your browser. You type your password there; NEXUS never sees it.",
+      "Microsoft then asks whether NEXUS may read and change your files. You can take that back at any time in your Microsoft account.",
+      "This works with personal Microsoft accounts. Work and school accounts aren't supported yet.",
+    ],
+  },
+  {
+    title: "Is OneDrive already on this PC?",
+    body: ["If OneDrive is set up in Windows, its folder is on this PC, and NEXUS browses it like any other. You need this connection for an account that isn't set up here, or to work without syncing."],
+  },
+  {
+    title: "Good to know",
+    body: [
+      "Deleted items go to OneDrive's recycle bin. You can restore them on the OneDrive website, but not with Ctrl+Z.",
+      "Folders other people shared with you are shown, but NEXUS can't open them yet.",
+      "An open folder is read again every 30 seconds.",
+    ],
+  },
+];
+
 /** The endpoint of a known S3 service, or null. */
 export function parseS3Address(input: string): string | null {
   const s = input.trim();

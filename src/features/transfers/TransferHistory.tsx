@@ -13,7 +13,7 @@ import { STATUS } from "./TransfersPanel";
 const KIND = { copy: { label: "Copy", Icon: Copy }, move: { label: "Move", Icon: ArrowRightLeft }, compress: { label: "Compress", Icon: FileArchive }, remove: { label: "Undo copy of", Icon: Undo2 } };
 
 /** Where a location lives, for people: "This PC", or the connection's provider id. */
-const where = (providerId: string) => (providerId === "local" ? "" : ` (${providerId.startsWith("sftp:") ? "SFTP" : providerId.startsWith("ftp:") ? "FTP" : providerId.startsWith("s3:") ? "S3" : providerId.startsWith("smb:") ? "share" : providerId.startsWith("webdav:") ? "WebDAV" : providerId.startsWith("archive:") ? "archive" : providerId})`);
+const where = (providerId: string) => (providerId === "local" ? "" : ` (${providerId.startsWith("sftp:") ? "SFTP" : providerId.startsWith("ftp:") ? "FTP" : providerId.startsWith("s3:") ? "S3" : providerId.startsWith("onedrive:") ? "OneDrive" : providerId.startsWith("smb:") ? "share" : providerId.startsWith("webdav:") ? "WebDAV" : providerId.startsWith("archive:") ? "archive" : providerId})`);
 
 function what(h: HistoryEntry) {
   const first = baseName(h.sources[0] ?? "") || h.sources[0] || "items";

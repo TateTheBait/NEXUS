@@ -4,7 +4,7 @@ import { baseName, parentOf, samePath, volumeRoot } from "../../lib/paths";
 import { queryClient } from "../../lib/queryClient";
 import { confirmDialog, promptDialog, toast, toastError, useUi, type ClipboardState } from "../../stores/ui";
 import { currentPath, useWorkspace } from "../../stores/workspace";
-import { usesWindowsPaths, type Entry, type TransferKind, type WindowsClipboard } from "../../types/nexus";
+import { usesWindowsPaths, type Entry, type TransferKind, type WindowsClipboard, hasCloudBin } from "../../types/nexus";
 import { qk } from "../queries";
 import { getDockApi } from "../workspace/dock";
 
@@ -110,7 +110,9 @@ export async function stepBack(which: "undo" | "redo") {
 /** Delete after confirming. Returns the paths that were deleted (empty if cancelled). */
 export async function deleteEntries(providerId: string, entries: Pick<Entry, "name" | "path">[], opts: { permanent: boolean; recycleAvailable: boolean }): Promise<string[]> {
   if (entries.length === 0) return [];
-  const permanent = opts.permanent || !opts.recycleAvailable;
+  // OneDrive has only its own recycle bin; nothing can be deleted past it from here.
+  const cloud = hasCloudBin(providerId);
+  const permanent = !cloud && (opts.permanent || !opts.recycleAvailable);
   const what = entries.length === 1 ? `"${entries[0]!.name}"` : `${entries.length.toLocaleString()} items`;
   const ok = await confirmDialog(
     permanent
@@ -124,8 +126,10 @@ export async function deleteEntries(providerId: string, entries: Pick<Entry, "na
           destructive: true,
         }
       : {
-          title: "Move to Recycle Bin?",
-          body: `${what} will be moved to the Recycle Bin. You can restore ${entries.length === 1 ? "it" : "them"} from there.`,
+          title: cloud ? "Move to OneDrive's recycle bin?" : "Move to Recycle Bin?",
+          body: cloud
+            ? `${what} will be moved to OneDrive's recycle bin. You can restore ${entries.length === 1 ? "it" : "them"} on the OneDrive website, but not with Ctrl+Z.`
+            : `${what} will be moved to the Recycle Bin. You can restore ${entries.length === 1 ? "it" : "them"} from there.`,
           details: entries.slice(0, 8).map((e) => e.name).concat(entries.length > 8 ? [`…and ${entries.length - 8} more`] : []),
           confirmLabel: "Move to Recycle Bin",
         },
@@ -139,7 +143,7 @@ export async function deleteEntries(providerId: string, entries: Pick<Entry, "na
       toast({ tone: "error", title: `${report.failed.length} item${report.failed.length === 1 ? "" : "s"} couldn't be deleted`, body: report.failed[0]!.message });
     }
     if (report.deleted.length) {
-      toast({ tone: "success", title: report.recycled ? `Moved ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} to the Recycle Bin` : `Deleted ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} permanently`, body: report.recycled ? "Ctrl+Z brings it back." : undefined });
+      toast({ tone: "success", title: report.recycled ? `Moved ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} to ${cloud ? "OneDrive's recycle bin" : "the Recycle Bin"}` : `Deleted ${report.deleted.length} item${report.deleted.length === 1 ? "" : "s"} permanently`, body: report.recycled ? (cloud ? "You can restore it on the OneDrive website." : "Ctrl+Z brings it back.") : undefined });
     }
     return report.deleted;
   } catch (err) {

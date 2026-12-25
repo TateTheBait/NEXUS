@@ -37,7 +37,9 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
   const status = st.label + (c.statusDetail && !busy ? ` — ${c.statusDetail}` : "");
   const spinning = busy || c.status === "reconnecting" || c.status === "connecting";
   const where =
-    c.protocol === "webdav"
+    c.protocol === "onedrive"
+      ? c.username || "not signed in yet"
+      : c.protocol === "webdav"
       ? `${c.username} at ${c.host.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}`
       : c.protocol === "smb"
       ? `\\\\${c.host}\\${(c.startPath ?? "").split(/[\\/]/)[0]}${c.auth === "password" ? ` as ${c.username}` : ""}`
@@ -70,7 +72,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
               <Loader2 size={15} className="animate-spin text-network" aria-hidden />
             ) : c.protocol === "smb" ? (
               <HardDrive size={15} strokeWidth={1.75} className="text-network" aria-hidden />
-            ) : c.protocol === "webdav" || c.protocol === "s3" ? (
+            ) : c.protocol === "webdav" || c.protocol === "s3" || c.protocol === "onedrive" ? (
               <Cloud size={15} strokeWidth={1.75} className="text-network" aria-hidden />
             ) : (
               <Server size={15} strokeWidth={1.75} className="text-network" aria-hidden />
@@ -85,7 +87,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
             <span className="block truncate text-[10.5px] text-fg-3">
               {c.status === "connected" || c.status === "disconnected" ? (
                 <>
-                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : c.protocol.toUpperCase()}
+                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : c.protocol === "onedrive" ? "OneDrive" : c.protocol.toUpperCase()}
                   {sendsInTheClear(c) && <span className="text-warning"> (not encrypted)</span>} · {where}
                   <span className="sr-only">, {status}</span>
                 </>
