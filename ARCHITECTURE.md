@@ -147,8 +147,12 @@ replaces it.
 `cloud.rs` holds what cloud drives share: the `Drive` trait has only the single steps (list, move, delete, send a
 part), and browsing, replacing, uploads and their checks are written once on top of it. Uploads wait with their last
 part unsent until `rename`, like S3. `onedrive/` uses Microsoft Graph; its download and upload addresses are on other
-servers and never get the token. `dropbox/` uses the Dropbox API; a replacement names the version it replaces. The app
-IDs come from `NEXUS_ONEDRIVE_CLIENT_ID` and `NEXUS_DROPBOX_CLIENT_ID` at build time (`cloud::SERVICES`); a service
+servers and never get the token. `dropbox/` uses the Dropbox API; a replacement names the version it replaces.
+`google_drive/` looks paths up name by name, because Google knows only ids: folder ids are remembered for 15 seconds,
+items that share a name are shown as `name [end of id].ext`, and the plain name is then refused as unclear. Google
+never refuses a taken name, so that is checked before a file is completed, and folders are made one at a time. The app
+IDs come from `NEXUS_ONEDRIVE_CLIENT_ID`, `NEXUS_DROPBOX_CLIENT_ID` and
+`NEXUS_GOOGLE_DRIVE_CLIENT_ID` (with `NEXUS_GOOGLE_DRIVE_CLIENT_SECRET`) at build time (`cloud::SERVICES`); a service
 without one isn't offered.
 
 ## Archives

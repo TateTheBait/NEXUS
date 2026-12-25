@@ -36,7 +36,7 @@ pub struct Service {
     pub app: fn() -> App,
 }
 
-const fn id(built_in: Option<&'static str>) -> &'static str {
+pub const fn id(built_in: Option<&'static str>) -> &'static str {
     match built_in {
         Some(id) => id,
         None => "",
@@ -46,6 +46,7 @@ const fn id(built_in: Option<&'static str>) -> &'static str {
 pub const SERVICES: &[Service] = &[
     Service { protocol: "onedrive", label: "OneDrive", client_id: id(option_env!("NEXUS_ONEDRIVE_CLIENT_ID")), app: || crate::onedrive::places().app },
     Service { protocol: "dropbox", label: "Dropbox", client_id: id(option_env!("NEXUS_DROPBOX_CLIENT_ID")), app: || crate::dropbox::places().app },
+    Service { protocol: "google_drive", label: "Google Drive", client_id: id(option_env!("NEXUS_GOOGLE_DRIVE_CLIENT_ID")), app: || crate::google_drive::places().app },
 ];
 
 pub fn service(protocol: &str) -> Option<&'static Service> {
@@ -110,6 +111,8 @@ pub trait Drive: Send + Sync + Sized + 'static {
     const PART: usize;
     /// The service can change only the upper and lower case of a name.
     const CASE_ONLY: bool;
+    /// "a" and "A" are the same item.
+    const FOLDS_CASE: bool = true;
     fn service(&self) -> &'static str;
     fn base(&self) -> &Base;
     fn capabilities() -> CapabilitySet;
@@ -456,6 +459,9 @@ impl<D: Drive> CloudProvider<D> {
                 NexusError::new(kind, format!("{}: {e}.", self.0.base().name)).hint("Check your network, then try again.")
             } else if e.to_string().starts_with("You are signed out") {
                 NexusError::new(ErrorKind::AuthenticationFailed, format!("{e}."))
+            } else if e.kind() == K::PermissionDenied && e.get_ref().is_some() {
+                // The drives say why.
+                NexusError::new(ErrorKind::PermissionDenied, format!("{e}."))
             } else if matches!(e.kind(), K::Unsupported | K::ResourceBusy | K::InvalidInput) {
                 NexusError::new(if e.kind() == K::Unsupported { ErrorKind::Unsupported } else { ErrorKind::Io }, format!("{e}."))
             } else {
@@ -540,6 +546,10 @@ impl<D: Drive> StorageProvider for CloudProvider<D> {
 
 pub struct CloudFs<D>(pub Arc<D>);
 
+fn fold<D: Drive>(path: &str) -> String {
+    if D::FOLDS_CASE { path.to_lowercase() } else { path.into() }
+}
+
 fn vstat(i: &Item) -> VStat {
     VStat { kind: i.kind, size: i.size, modified: i.modified }
 }
@@ -557,12 +567,11 @@ impl<D: Drive> Vfs for CloudFs<D> {
     fn parent(&self, path: &str) -> Option<String> {
         parent(path)
     }
-    // Upper and lower case are the same to these services.
     fn same_path(&self, a: &str, b: &str) -> bool {
-        a.trim_end_matches('/').to_lowercase() == b.trim_end_matches('/').to_lowercase()
+        fold::<D>(a.trim_end_matches('/')) == fold::<D>(b.trim_end_matches('/'))
     }
     fn is_within(&self, path: &str, ancestor: &str) -> bool {
-        self.same_path(path, ancestor) || path.to_lowercase().starts_with(&format!("{}/", ancestor.trim_end_matches('/').to_lowercase()))
+        self.same_path(path, ancestor) || fold::<D>(path).starts_with(&format!("{}/", fold::<D>(ancestor.trim_end_matches('/'))))
     }
     fn normalize(&self, path: &str) -> io::Result<String> {
         normalize(path).map_err(|e| io::Error::new(K::InvalidInput, e.message))
@@ -646,7 +655,7 @@ impl<D: Drive> Vfs for CloudFs<D> {
     }
     fn identity(&self, path: &str) -> Option<String> {
         let b = self.0.base();
-        (!b.id.is_empty()).then(|| format!("{}/{}{}", self.0.service(), b.id, path.to_lowercase()))
+        (!b.id.is_empty()).then(|| format!("{}/{}{}", self.0.service(), b.id, fold::<D>(path)))
     }
     fn create(&self, _path: &str) -> io::Result<Box<dyn VWrite>> {
         Err(io::Error::new(K::Unsupported, "an upload needs the file's size"))

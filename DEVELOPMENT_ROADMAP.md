@@ -64,7 +64,8 @@ then Guided Connect explains the desktop-app route.
 1. [x] Shared sign-in through the browser
 2. [ ] OneDrive: built and tested against a stand-in; needs the registration below, then a try with a real account
 3. [ ] Dropbox: built and tested against a stand-in; needs the registration below, then a try with a real account
-4. [ ] Google Drive (last: access to a whole Drive needs a formal review by Google before others can use it)
+4. [ ] Google Drive: built and tested against a stand-in; needs the registration below, then a try with a real account.
+   Later: download Google Docs as Office or PDF files
 
 ### Registering NEXUS with Microsoft (owner)
 
@@ -94,6 +95,26 @@ From Dropbox's documentation, read on 2026-12-24. An ordinary Dropbox account is
 
 The key goes into the build as `NEXUS_DROPBOX_CLIENT_ID`. A new app works only for its owner; "Enable additional users"
 allows up to 500, and after 50 Dropbox wants an application for production status within two weeks.
+
+### Registering NEXUS with Google (owner)
+
+From Google's documentation, read on 2026-12-24. An ordinary Google account.
+
+1. In the Google Cloud console (console.cloud.google.com) create a project and enable the **Google Drive API** in it.
+2. Menu > Google Auth platform > Branding > **Get Started**. App name: NEXUS. Audience: **External**. Read Google's
+   API user data policy; agree if you accept it.
+3. Google Auth platform > **Data Access**: add the scope `https://www.googleapis.com/auth/drive`.
+4. Google Auth platform > **Audience**: add your own Google account as a test user.
+5. Google Auth platform > **Clients** > Create Client > Application type **Desktop app**. Create.
+
+The client ID goes into the build as `NEXUS_GOOGLE_DRIVE_CLIENT_ID` and the client secret as
+`NEXUS_GOOGLE_DRIVE_CLIENT_SECRET`. Google itself says that a desktop app's secret "is obviously not treated as a
+secret", because it is part of the program. Still keep it out of the repository and out of chats, so that nobody uses
+it to pose as NEXUS.
+
+While the status is **Testing**, only test users (up to 100) can sign in, and each sign-in ends after 7 days. **Publish
+app** ends both, but Google warns every user and allows 100 users in total until it has verified NEXUS, which it wants
+before a public launch because this scope covers the whole Drive.
 
 ## 1.0 — Ready for strangers
 

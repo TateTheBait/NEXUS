@@ -60,7 +60,7 @@ impl WatchManager {
         let notifier = if windows { native::Notifier::open(&path) } else { None };
         let mode = if notifier.is_some() { WatchMode::Notify } else { WatchMode::Poll };
         // S3 providers may charge per request; cloud drives slow down apps that ask too often.
-        let every = if ["s3:", "onedrive:", "dropbox:"].iter().any(|p| provider_id.starts_with(p)) { self.poll_every * 6 } else { self.poll_every };
+        let every = if ["s3:", "onedrive:", "dropbox:", "google_drive:"].iter().any(|p| provider_id.starts_with(p)) { self.poll_every * 6 } else { self.poll_every };
         let (cb, st) = (self.on_change.clone(), stop.clone());
         std::thread::Builder::new()
             .name(format!("nexus-watch-{id}"))

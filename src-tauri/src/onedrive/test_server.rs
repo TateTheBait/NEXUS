@@ -156,7 +156,7 @@ pub fn start() -> TestServer {
 impl TestServer {
     pub fn places(&self) -> super::Places {
         let url = |p: &str| Url::parse(&format!("http://127.0.0.1:{}{p}", self.port)).unwrap();
-        super::Places { app: App { service: "Microsoft", client_id: "the-app".into(), authorize: url("/authorize"), token: url("/token"), scope: "Files.ReadWrite offline_access", extra: &[("prompt", "select_account")], ports: &[0] }, drive: url("/v1.0/me/drive") }
+        super::Places { app: App { service: "Microsoft", client_id: "the-app".into(), client_secret: String::new(), local: "localhost", authorize: url("/authorize"), token: url("/token"), scope: "Files.ReadWrite offline_access", extra: &[("prompt", "select_account")], ports: &[0] }, drive: url("/v1.0/me/drive") }
     }
     pub fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()

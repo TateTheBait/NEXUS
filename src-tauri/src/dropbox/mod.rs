@@ -47,6 +47,8 @@ pub fn places() -> Places {
         app: App {
             service: NAME,
             client_id: crate::cloud::service("dropbox").map_or("", |s| s.client_id).into(),
+            client_secret: String::new(),
+            local: "localhost",
             authorize: url("https://www.dropbox.com/oauth2/authorize"),
             token: url("https://api.dropboxapi.com/oauth2/token"),
             scope: "account_info.read files.metadata.read files.content.read files.content.write",

@@ -26,6 +26,7 @@ mod webdav;
 mod ftp;
 mod cloud;
 mod dropbox;
+mod google_drive;
 mod oauth;
 mod onedrive;
 mod s3;

@@ -21,6 +21,11 @@ use zeroize::Zeroizing;
 pub struct App {
     pub service: &'static str,
     pub client_id: String,
+    /// Google gives desktop apps a "client secret" to build into the program and says itself
+    /// that it isn't treated as one. Empty for the others.
+    pub client_secret: String,
+    /// How the provider wants the local address written: `localhost` or `127.0.0.1`.
+    pub local: &'static str,
     pub authorize: Url,
     pub token: Url,
     pub scope: &'static str,
@@ -72,10 +77,14 @@ pub enum Refused {
 
 impl App {
     fn ask(&self, fields: &[(&str, &str)]) -> Result<Tokens, Refused> {
+        let mut fields = fields.to_vec();
+        if !self.client_secret.is_empty() {
+            fields.push(("client_secret", &self.client_secret));
+        }
         let failed = |m: String| Refused::Failed(NexusError::new(ErrorKind::ConnectionFailed, m).op("sign_in"));
         let net = |e: io::Error| failed(format!("Could not reach {}'s sign-in server: {e}.", self.service));
         let http = Arc::new(http(&self.token).map_err(net)?);
-        let a = http.call("POST", self.token.path(), &[("Content-Type", "application/x-www-form-urlencoded"), ("Accept", "application/json")], form(fields).as_bytes()).map_err(net)?;
+        let a = http.call("POST", self.token.path(), &[("Content-Type", "application/x-www-form-urlencoded"), ("Accept", "application/json")], form(&fields).as_bytes()).map_err(net)?;
         let status = a.status;
         let text = Zeroizing::new(a.text(1 << 20).map_err(net)?);
         let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
@@ -125,7 +134,7 @@ impl App {
         for d in &doors {
             d.set_nonblocking(true).map_err(local)?;
         }
-        let back = format!("http://localhost:{port}");
+        let back = format!("http://{}:{port}", self.local);
         let (state, verifier) = (random(), Zeroizing::new(random()));
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let mut page = self.authorize.clone();

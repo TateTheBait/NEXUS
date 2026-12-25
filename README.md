@@ -12,7 +12,7 @@ across local drives, network shares, remote servers, cloud storage and archives 
 
 > Status: pre-release (0.4.0). See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exactly what works today
 > and what has only been tested automatically. Supported today: this PC, SFTP servers, SMB shares,
-> WebDAV and FTP/FTPS servers, S3-compatible storage, and archives. OneDrive and Dropbox are built but not switched on yet; Google Drive is not built.
+> WebDAV and FTP/FTPS servers, S3-compatible storage, and archives. OneDrive, Dropbox and Google Drive are built but not switched on yet.
 
 ## Features (working today)
 - Dual-pane, dockable workspace: tabs (with a + for new tabs), split views, layout presets and restore;
@@ -69,7 +69,7 @@ TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · rus
 [CONNECTION_HELP](CONNECTION_HELP.md) · [TESTING](TESTING.md)
 
 ## Known limitations
-- No cloud drives yet: OneDrive and Dropbox are built but need app registrations with Microsoft and Dropbox first. S3 storage hasn't been tried with a real account. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
+- No cloud drives yet: OneDrive, Dropbox and Google Drive are built but need app registrations with Microsoft, Dropbox and Google first. S3 storage hasn't been tried with a real account. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
 - The installer is not code-signed, so Windows SmartScreen warns before running it.
 - Tested automatically against NEXUS's own SFTP test server; not yet against OpenSSH on Linux or a NAS.
 - WebDAV is tested only against NEXUS's own test server, not yet against Nextcloud or a NAS.

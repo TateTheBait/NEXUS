@@ -49,6 +49,7 @@ pub fn open(p: &ConnectionProfile, secret: Option<&str>, steps: Option<&mut Vec<
         "webdav" => crate::webdav::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         "onedrive" => crate::onedrive::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         "dropbox" => crate::dropbox::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
+        "google_drive" => crate::google_drive::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         "s3" => crate::s3::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         _ => crate::ftp::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
     }

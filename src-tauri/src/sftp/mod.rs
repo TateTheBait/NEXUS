@@ -1,6 +1,7 @@
 //! Saved connections (SQLite, no secrets), secrets (Windows Credential
 //! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
-//! `smb:<id>`, `webdav:<id>`, `ftp:<id>`, `s3:<id>`, `onedrive:<id>` or `dropbox:<id>` providers.
+//! `smb:<id>`, `webdav:<id>`, `ftp:<id>`, `s3:<id>`, `onedrive:<id>`, `dropbox:<id>` or
+//! `google_drive:<id>` providers.
 //! SMB specifics live in `crate::smb`; WebDAV, FTP, S3 and cloud drives are behind `crate::server`.
 
 pub mod agent;
@@ -843,7 +844,7 @@ impl SftpManager {
                     .hint("Connect to it from Remote & Cloud in the sidebar, then try again."))
             };
         }
-        if let Some(id) = ["webdav:", "ftp:", "s3:", "onedrive:", "dropbox:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
+        if let Some(id) = ["webdav:", "ftp:", "s3:", "onedrive:", "dropbox:", "google_drive:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
             return match self.servers.lock().unwrap().get(&id) {
                 Some(c) => Ok(c.clone().vfs()),
                 None => Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")

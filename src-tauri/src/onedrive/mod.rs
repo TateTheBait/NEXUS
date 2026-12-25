@@ -48,6 +48,8 @@ pub fn places() -> Places {
         app: App {
             service: "Microsoft",
             client_id: crate::cloud::service("onedrive").map_or("", |s| s.client_id).into(),
+            client_secret: String::new(),
+            local: "localhost",
             authorize: url("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"),
             token: url("https://login.microsoftonline.com/consumers/oauth2/v2.0/token"),
             scope: "Files.ReadWrite offline_access",

@@ -259,6 +259,28 @@ export const DROPBOX_HELP_SECTIONS: { title: string; body: string[] }[] = [
   },
 ];
 
+export const GOOGLE_DRIVE_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "Signing in",
+    body: [
+      "NEXUS opens Google's own sign-in page in your browser. You type your password there; NEXUS never sees it.",
+      "Google then asks whether NEXUS may see, change and delete your Google Drive files. NEXUS needs that to work as a file manager. You can take it back at any time in your Google Account.",
+      "Google may warn that it hasn't verified NEXUS yet.",
+    ],
+  },
+  {
+    title: "Good to know",
+    body: [
+      "Google Docs, Sheets and Slides exist only on Google's website. NEXUS shows them but can't open or copy them.",
+      "Google Drive allows several items with the same name in one folder. NEXUS adds a short code to those, like Report [x7Kq2pAb].pdf, so that you always know which one you have.",
+      "Items with a / in their name can't be shown. NEXUS tells you how many there are.",
+      "Deleted items go to Google Drive's trash. Google empties it after 30 days. Ctrl+Z can't restore from it.",
+      "You see My Drive. Shared drives and Shared with me are only on the website.",
+      "An open folder is read again every 30 seconds.",
+    ],
+  },
+];
+
 /** The endpoint of a known S3 service, or null. */
 export function parseS3Address(input: string): string | null {
   const s = input.trim();

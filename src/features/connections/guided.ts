@@ -82,6 +82,14 @@ export function planFor(goal: Goal, cloud: readonly string[] = []): GoalPlan {
         ],
       };
     case "google_drive":
+      if (cloud.includes("google_drive"))
+        return {
+          protocol: "google_drive",
+          intro: [
+            "You sign in on Google's own page in your browser. NEXUS never sees your password.",
+            "If you use Google Drive for desktop, you may not need this: your Drive is already under This PC as a drive of its own.",
+          ],
+        };
       return {
         protocol: null,
         intro: [

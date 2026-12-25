@@ -8,7 +8,7 @@ import { toastError } from "../../stores/ui";
 import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } from "../../types/nexus";
 import { useCloudServices, useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
-import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, CLOUD_FIELD_HELP, DROPBOX_HELP_SECTIONS, ONEDRIVE_HELP_SECTIONS, parseDavAddress, parseQuickAddress, sendsInTheClear, parseS3Address, parseUncAddress, S3_FIELD_HELP, S3_HELP_SECTIONS, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
+import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, CLOUD_FIELD_HELP, DROPBOX_HELP_SECTIONS, GOOGLE_DRIVE_HELP_SECTIONS, ONEDRIVE_HELP_SECTIONS, parseDavAddress, parseQuickAddress, sendsInTheClear, parseS3Address, parseUncAddress, S3_FIELD_HELP, S3_HELP_SECTIONS, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
 import { GOALS, hostProblem, keyIdProblem, planFor, portProblem, STEP_LABEL, stepProblem, stepsFor, type Goal, type Step } from "./guided";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
@@ -133,7 +133,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     setMode(m);
     localStorage.setItem("nexus.connectMode", m);
     // Cloud drives have fewer steps than the others.
-    if (m === "guided" && (f.protocol === "onedrive" || f.protocol === "dropbox")) {
+    if (m === "guided" && (f.protocol === "onedrive" || f.protocol === "dropbox" || f.protocol === "google_drive")) {
       setGoal(f.protocol);
       setStep("finish");
       return;
@@ -270,7 +270,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   };
 
   const secretLabel = s3 ? "Secret access key" : f.auth === "private_key" ? "Key passphrase" : "Password";
-  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : s3 ? S3_HELP_SECTIONS : f.protocol === "onedrive" ? ONEDRIVE_HELP_SECTIONS : f.protocol === "dropbox" ? DROPBOX_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
+  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : s3 ? S3_HELP_SECTIONS : f.protocol === "onedrive" ? ONEDRIVE_HELP_SECTIONS : f.protocol === "dropbox" ? DROPBOX_HELP_SECTIONS : f.protocol === "google_drive" ? GOOGLE_DRIVE_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
   const rememberBox = (
     <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
       <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
@@ -678,6 +678,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                       ["s3", "S3", "Amazon, R2, B2 and others"],
                       ["onedrive", CLOUDS.onedrive.label, CLOUDS.onedrive.accounts],
                       ["dropbox", CLOUDS.dropbox.label, CLOUDS.dropbox.accounts],
+                      ["google_drive", CLOUDS.google_drive.label, CLOUDS.google_drive.accounts],
                     ] as const
                   )
                     .filter(([p]) => !cloudOf(p) || cloud.includes(p))

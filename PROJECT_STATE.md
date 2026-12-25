@@ -127,8 +127,10 @@ See ARCHITECTURE.md. Additions this phase:
   at build time; the owner has to register the app (steps in `DEVELOPMENT_ROADMAP.md`). No new download: `rand`,
   used by the tests before, is now part of the app.
 - `src-tauri/src/cloud.rs` (shared by all cloud drives) and `src-tauri/src/dropbox/`, off until
-  `NEXUS_DROPBOX_CLIENT_ID` is set. Next: Google Drive, as another `Drive`.
-- Tests: Rust **224 passed**, 10 ignored; vitest **94 passed**; `tsc` clean.
+  `NEXUS_DROPBOX_CLIENT_ID` is set.
+- `src-tauri/src/google_drive/`, off until `NEXUS_GOOGLE_DRIVE_CLIENT_ID` is set. All of 0.5 now waits for the owner's
+  registrations; after them, try each with a real account.
+- Tests: Rust **233 passed**, 11 ignored; vitest **94 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

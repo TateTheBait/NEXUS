@@ -10,9 +10,10 @@ export interface Cloud {
   bin: string;
 }
 
-export const CLOUDS: Record<"onedrive" | "dropbox", Cloud> = {
+export const CLOUDS: Record<"onedrive" | "dropbox" | "google_drive", Cloud> = {
   onedrive: { label: "OneDrive", company: "Microsoft", accounts: "Personal Microsoft accounts", bin: "OneDrive's recycle bin" },
   dropbox: { label: "Dropbox", company: "Dropbox", accounts: "Dropbox accounts", bin: "Dropbox's deleted files" },
+  google_drive: { label: "Google Drive", company: "Google", accounts: "Google accounts", bin: "Google Drive's trash" },
 };
 
 /** The cloud service of a protocol or a provider id such as `onedrive:4`, if it is one. */

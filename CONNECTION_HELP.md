@@ -130,5 +130,15 @@ Offered only in builds made with NEXUS's own Dropbox app key.
 - NEXUS doesn't delete a shared folder itself: that can affect other people. A folder that contains one is not checked.
 - Dropbox Paper documents are shown but can't be opened or copied.
 
-## Not available yet
-Google Drive. No help is shown for them until they exist.
+## Google Drive
+Offered only in builds made with NEXUS's own Google client ID.
+
+- The user signs in on Google's page in their browser. NEXUS never sees the password. Until Google has verified NEXUS,
+  Google shows a warning first.
+- While the registration is in "Testing", Google ends every sign-in after 7 days: "no longer accepts the saved sign-in".
+- "The Google Drive API isn't switched on": the owner has to enable it in the Google Cloud project.
+- `Report [x7Kq2pAb].pdf`: another item in the folder has the same name. The code is the end of the item's id. "Google
+  Drive has several items called …": rename them, then use the plain name.
+- Google Docs, Sheets and Slides are shown but can't be opened or copied. A move leaves them in Google Drive.
+- Items with `/` in their name are not shown, only counted.
+- Only My Drive. Shared drives and "Shared with me" are not shown; shortcuts are not followed.
