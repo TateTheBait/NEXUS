@@ -266,7 +266,7 @@ async fn run(action: &mut Action, back: bool, label: &str, epoch: u64, registry:
             let fs = transfers.vfs(provider)?;
             let opposite = fs.parent(path).zip(fs.file_name(path)).map(|(parent, name)| Action::CreateFolder { provider: provider.clone(), parent, name });
             let p = path.clone();
-            crate::providers::local::run_blocking(move || {
+            crate::providers::local::run_to_end(move || {
                 let io = |e: std::io::Error| NexusError::from_io(&e, &p);
                 match fs.lstat(&p).map_err(io)? {
                     Some(st) if st.kind == VKind::Dir => {}

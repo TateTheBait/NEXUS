@@ -7,7 +7,7 @@ import { queryClient } from "../../lib/queryClient";
 import { toast, toastError } from "../../stores/ui";
 import { useWorkspace } from "../../stores/workspace";
 import { usesWindowsPaths, type Listing, type Entry } from "../../types/nexus";
-import { refreshFolder } from "../browser/actions";
+import { refreshFolder, whileArchiveIsWritten } from "../browser/actions";
 import { qk } from "../queries";
 import { DEFAULTS, planRename, type Letters, type RenameOptions } from "./plan";
 
@@ -72,7 +72,7 @@ function Body({ r, close }: { r: Request; close: () => void }) {
     if (!ready) return;
     setBusy(true);
     try {
-      const done = await api.renameMany(r.providerId, changed.map((x) => ({ path: x.path, name: x.to })));
+      const done = await whileArchiveIsWritten(r.providerId, api.renameMany(r.providerId, changed.map((x) => ({ path: x.path, name: x.to }))));
       const now = new Map(done.renamed.map((x) => [x.from, x.to]));
       const selection = r.entries.map((e) => now.get(e.path) ?? e.path);
       useWorkspace.getState().setSelection(r.paneId, { selection, anchor: selection[0] ?? null, cursor: selection[0] ?? null });

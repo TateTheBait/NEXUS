@@ -1218,7 +1218,7 @@ impl StorageProvider for ArchiveProvider {
 
     async fn create_dir(&self, parent: &str, name: &str) -> NexusResult<Entry> {
         let (a, dir, name) = (self.0.clone(), parent.to_string(), name.trim().to_string());
-        let path = crate::providers::local::run_blocking(move || {
+        let path = crate::providers::local::run_to_end(move || {
             validate_entry_name(&name).map_err(|e| e.op("create_folder"))?;
             let z = a.now();
             let (n, dir) = z.node(&dir).map_err(|e| io_to_nexus(e, "create_folder", &a.pid))?;
@@ -1235,7 +1235,7 @@ impl StorageProvider for ArchiveProvider {
 
     async fn rename(&self, path: &str, new_name: &str) -> NexusResult<Entry> {
         let (a, path, name) = (self.0.clone(), path.to_string(), new_name.to_string());
-        let to = crate::providers::local::run_blocking(move || {
+        let to = crate::providers::local::run_to_end(move || {
             let (from, to) = a.renamed(&path, &name)?;
             if from != to {
                 a.change_names(&Changes { moves: vec![(from, to.clone())], ..Default::default() })?;
@@ -1251,7 +1251,7 @@ impl StorageProvider for ArchiveProvider {
             return Err(NexusError::new(ErrorKind::Unsupported, "Archives have no Recycle Bin.").op("delete").provider(&self.0.pid));
         }
         let a = self.0.clone();
-        crate::providers::local::run_blocking(move || {
+        crate::providers::local::run_to_end(move || {
             let z = a.now();
             let mut delete = vec![];
             for p in paths {

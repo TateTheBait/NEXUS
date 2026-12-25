@@ -90,7 +90,7 @@ pub async fn rename_many(provider: Arc<dyn StorageProvider>, fs: Arc<dyn Vfs>, n
         // An archive is written anew once, with all the new names, so their order doesn't matter.
         let moves: Vec<(String, String)> = items.iter().map(|i| (i.from.clone(), fs.join(&folder, &i.new_name))).collect();
         let all = moves.clone();
-        crate::providers::local::run_blocking(move || a.change_names(&crate::archive::Changes { moves: all, ..Default::default() })).await?;
+        crate::providers::local::run_to_end(move || a.change_names(&crate::archive::Changes { moves: all, ..Default::default() })).await?;
         report.renamed = moves.into_iter().map(|(from, to)| Renamed { from, to }).collect();
         return Ok(report);
     }

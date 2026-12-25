@@ -55,12 +55,19 @@ export async function newFolder(paneId: string, providerId: string, parent: stri
   const name = await promptDialog({ title: "New folder", label: "Folder name", initial: "New folder", confirmLabel: "Create", validate: validateName });
   if (name == null) return;
   try {
-    const e = await api.createFolder(providerId, parent, name);
+    const e = await whileArchiveIsWritten(providerId, api.createFolder(providerId, parent, name));
     await queryClient.invalidateQueries({ queryKey: qk.listing(providerId, parent) });
     useWorkspace.getState().setSelection(paneId, { selection: [e.path], anchor: e.path, cursor: e.path });
   } catch (err) {
     toastError(err, "Couldn't create the folder");
   }
+}
+
+/** Every change writes the archive anew; say so if that takes a moment. */
+export async function whileArchiveIsWritten<T>(providerId: string, work: Promise<T>): Promise<T> {
+  if (!isArchiveProvider(providerId)) return work;
+  const t = setTimeout(() => toast({ tone: "info", title: "Changing the archive…", body: "NEXUS is writing and checking a new one, which takes a while for a large archive. The old one stays until that is done." }), 1500);
+  return work.finally(() => clearTimeout(t));
 }
 
 /** Rename with a prompt. Returns the renamed entry, or null if cancelled or failed. */
@@ -75,7 +82,7 @@ export async function renameEntry(paneId: string | null, providerId: string, ent
   });
   if (name == null || name === entry.name) return null;
   try {
-    const e = await api.renameEntry(providerId, entry.path, name);
+    const e = await whileArchiveIsWritten(providerId, api.renameEntry(providerId, entry.path, name));
     refreshFolder(providerId, parentOf(entry.path));
     if (paneId) useWorkspace.getState().setSelection(paneId, { selection: [e.path], anchor: e.path, cursor: e.path });
     return e;
@@ -139,7 +146,7 @@ export async function deleteEntries(providerId: string, entries: Pick<Entry, "na
   );
   if (!ok) return [];
   try {
-    const report = await api.deleteEntries(providerId, entries.map((e) => e.path), permanent);
+    const report = await whileArchiveIsWritten(providerId, api.deleteEntries(providerId, entries.map((e) => e.path), permanent));
     const parents = new Set(entries.map((e) => parentOf(e.path)));
     parents.forEach((p) => refreshFolder(providerId, p));
     if (report.failed.length) {

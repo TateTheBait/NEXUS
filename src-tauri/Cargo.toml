@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "0.4.0"
+version = "0.5.0"
 description = "NEXUS — Universal File Management Workstation"
 edition = "2021"
 rust-version = "1.95"

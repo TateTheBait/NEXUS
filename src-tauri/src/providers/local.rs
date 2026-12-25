@@ -247,9 +247,31 @@ pub async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> NexusResult<T> 
     }
 }
 
+/// The same for work that takes as long as it takes, such as writing a large archive: a
+/// time limit would report a failure while the work goes on and succeeds.
+pub async fn run_to_end<T: Send + 'static>(f: impl FnOnce() -> NexusResult<T> + Send + 'static) -> NexusResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| NexusError::new(ErrorKind::Internal, "The operation failed unexpectedly.").with_detail(e.to_string()))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long a very large folder takes, from the disk to the message for the window.
+    #[tokio::test]
+    #[ignore = "makes 100,000 files"]
+    async fn a_hundred_thousand_files() {
+        let d = tempfile::tempdir().unwrap();
+        for i in 0..100_000 {
+            fs::File::create(d.path().join(format!("Holiday picture number {i:06}.jpg"))).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let l = LocalProvider.list_dir(&d.path().to_string_lossy()).await.unwrap();
+        let listed = t.elapsed();
+        let json = serde_json::to_string(&l).unwrap();
+        println!("{} entries: listed in {listed:?}, {} KB of JSON after {:?}", l.entries.len(), json.len() / 1024, t.elapsed());
+        assert_eq!(l.entries.len(), 100_000);
+    }
 
     #[test]
     fn normalizes_paths() {

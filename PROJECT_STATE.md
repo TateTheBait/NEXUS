@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-24 · Version 0.4.0. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
+_Last updated: 2026-12-24 · Version 0.5.0. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
 
 ## Summary
 
@@ -121,7 +121,7 @@ See ARCHITECTURE.md. Additions this phase:
 - S3-compatible storage: `src-tauri/src/s3/`; the HTTP client moved from `webdav/http.rs` to `web.rs`. No new library.
 - Tests: Rust **205 passed**, 8 ignored; vitest **91 passed**; `tsc` clean.
 
-## 0.5 (started 2026-12-24, after the 0.4.0 installer)
+## 0.5 (2026-12-24; the 0.5.0 installer has everything below)
 
 - `src-tauri/src/oauth.rs` (browser sign-in) and `src-tauri/src/onedrive/`. Off until `NEXUS_ONEDRIVE_CLIENT_ID` is set
   at build time; the owner has to register the app (steps in `DEVELOPMENT_ROADMAP.md`). No new download: `rand`,
@@ -137,6 +137,13 @@ See ARCHITECTURE.md. Additions this phase:
 - Accessibility pass: colours held to WCAG AA by a test, `Choices` for tabs and radio groups, `TabHeader` around
   Dockview's own tab, `stepTab` / `closeTab` in `dock.ts`, `aria-activedescendant` and the Menu key in `FileList`,
   `forced-colors` and `prefers-reduced-motion` rules. Not yet tried in the desktop app.
+- Google documents are copied out of Google Drive as Office files (`Vfs::exported`).
+- `src-tauri/src/update.rs`: looks for a newer release; never downloads or installs one.
+- `.github/workflows/windows.yml`: tests on a clean Windows machine, against real servers, and the installer from
+  install to uninstall. `.github/workflows/release.yml`: started by hand, makes a draft release.
+- ZIP archives can be changed: `archive/rewrite.rs`, `archive::OpenArchive`, `transfer/into_archive.rs`. Not yet used in
+  the desktop app.
+- Tests (2026-12-24): Rust **244 passed**, 15 ignored; vitest **124 passed**; `tsc` clean; Clippy no new remarks.
 - License, code signing and updates each wait for the owner's decision.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
@@ -194,6 +201,7 @@ See ARCHITECTURE.md. Additions this phase:
 - Not yet verified on screen: bookmark reordering by drag, bookmark rename, middle/Ctrl-click to new tab,
   cross-drive move (unit-tested only), pause/resume on a large transfer, opening files with the default app.
 - Transfer history is kept in SQLite (newest 500). Interrupted transfers resume on Retry (partial file kept, tail checked).
-- Directory listings return all entries in one response; streaming is planned for huge folders.
+- Directory listings return all entries in one response. That is fast enough: a folder of 100,000 files is listed in 0.2 s
+  and sorted in 0.4 s (measured 2026-12-24), so listing in pieces was dropped.
 - Named layouts are in SQLite; the live layout of the current session is restored from localStorage.
 - Hot reload during development can leave Dockview in a stale state after a crash; reload the window.
