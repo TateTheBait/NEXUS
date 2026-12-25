@@ -1,6 +1,7 @@
 // Guided Connect: start from what the user wants to reach, pick the protocol
 // for them, then walk through the fields one step at a time. Pure logic, so
 // it can be tested; the dialog renders it.
+import { cloudOf } from "../../lib/cloud";
 import type { AuthMethod, Protocol } from "../../types/nexus";
 
 export type Goal = "nas" | "server" | "hosting" | "webdav" | "ftp" | "onedrive" | "google_drive" | "dropbox" | "s3" | "other";
@@ -89,6 +90,14 @@ export function planFor(goal: Goal, cloud: readonly string[] = []): GoalPlan {
         ],
       };
     case "dropbox":
+      if (cloud.includes("dropbox"))
+        return {
+          protocol: "dropbox",
+          intro: [
+            "You sign in on Dropbox's own page in your browser. NEXUS never sees your password.",
+            "If you use the Dropbox desktop app, you may not need this: your Dropbox folder is on this PC already.",
+          ],
+        };
       return {
         protocol: null,
         intro: ["NEXUS can't sign in to Dropbox directly yet.", "If you use the Dropbox desktop app, your Dropbox folder is on this PC already and NEXUS can browse it like any other folder."],
@@ -118,7 +127,7 @@ export function planFor(goal: Goal, cloud: readonly string[] = []): GoalPlan {
 export type Step = "goal" | "where" | "signin" | "finish";
 export const STEPS: Step[] = ["goal", "where", "signin", "finish"];
 /** A cloud account has no address, and signing in happens in the browser. */
-export const stepsFor = (protocol: Protocol, goal: Goal | null): Step[] => (goal && protocol === "onedrive" ? ["goal", "finish"] : STEPS);
+export const stepsFor = (protocol: Protocol, goal: Goal | null): Step[] => (goal && cloudOf(protocol) ? ["goal", "finish"] : STEPS);
 export const STEP_LABEL: Record<Step, string> = { goal: "What", where: "Where", signin: "Sign in", finish: "Check and save" };
 
 export interface GuidedFields {

@@ -15,7 +15,10 @@ impl QuickXor {
         Self { bits: [0; 20], at: 0, len: 0 }
     }
 
-    pub fn update(&mut self, data: &[u8]) {
+}
+
+impl crate::cloud::Hash for QuickXor {
+    fn update(&mut self, data: &[u8]) {
         // Every 160 bytes the pattern starts over: fold first, then place each byte once.
         let mut fold = [0u8; 160];
         for block in data.chunks(160) {
@@ -34,8 +37,7 @@ impl QuickXor {
         self.len += data.len() as u64;
     }
 
-    /// As OneDrive writes it.
-    pub fn text(&self) -> String {
+    fn text(&self) -> String {
         use base64::Engine;
         let mut out = self.bits;
         for (o, l) in out[12..].iter_mut().zip(self.len.to_le_bytes()) {
@@ -48,6 +50,7 @@ impl QuickXor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cloud::Hash;
 
     /// Computed with the code Microsoft publishes.
     #[test]

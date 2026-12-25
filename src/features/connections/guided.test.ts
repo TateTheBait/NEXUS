@@ -21,7 +21,10 @@ describe("guided connect", () => {
     expect(stepProblem("goal", base, "server")).toBeNull();
   });
 
-  it("offers OneDrive only when this build can sign in", () => {
+  it("offers cloud drives only when this build can sign in", () => {
+    expect(planFor("dropbox", ["onedrive"]).protocol).toBeNull();
+    expect(planFor("dropbox", ["dropbox"]).protocol).toBe("dropbox");
+    expect(stepsFor("dropbox", "dropbox")).toEqual(["goal", "finish"]);
     expect(planFor("onedrive", ["onedrive"]).protocol).toBe("onedrive");
     expect(stepProblem("goal", base, "onedrive", ["onedrive"])).toBeNull();
     expect(stepProblem("goal", base, "onedrive")).toMatch(/can't connect/);

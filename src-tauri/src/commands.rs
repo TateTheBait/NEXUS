@@ -143,7 +143,7 @@ pub async fn rename_many(state: State<'_, AppState>, transfers: State<'_, Transf
 pub async fn delete_entries(state: State<'_, AppState>, transfers: State<'_, TransferManager>, provider_id: String, paths: Vec<String>, permanent: bool) -> NexusResult<crate::ops::DeleteReport> {
     let from = crate::undo::now_ms();
     let report = state.registry.get(&provider_id)?.delete(paths, permanent).await?;
-    // Only Windows' own Recycle Bin can be restored from; OneDrive's is on its website.
+    // Only Windows' own Recycle Bin can be restored from; cloud drives have theirs on their websites.
     if report.recycled && !report.deleted.is_empty() && !crate::providers::is_server(&provider_id) {
         let names: Vec<String> = report.deleted.iter().map(|p| p.rsplit('\\').next().unwrap_or(p).to_string()).collect();
         transfers.undo_log().push(format!("delete of {}", crate::undo::what(&names)), None, Action::Restore { paths: report.deleted.clone(), from, to: crate::undo::now_ms() });
@@ -567,21 +567,16 @@ pub async fn connection_connect(sftp: State<'_, Arc<SftpManager>>, id: i64, secr
 /// Cloud services this build can sign in to.
 #[tauri::command]
 pub fn cloud_services() -> Vec<&'static str> {
-    if crate::onedrive::CLIENT_ID.is_empty() {
-        vec![]
-    } else {
-        vec!["onedrive"]
-    }
+    crate::cloud::SERVICES.iter().filter(|s| s.offered().is_ok()).map(|s| s.protocol).collect()
 }
 
 /// Sign in to a saved cloud connection in the user's browser, then connect.
 #[tauri::command]
 pub async fn connection_sign_in(app: tauri::AppHandle, sftp: State<'_, Arc<SftpManager>>, id: i64) -> NexusResult<ConnectOutcome> {
-    if crate::onedrive::CLIENT_ID.is_empty() {
-        return Err(crate::onedrive::not_offered());
-    }
+    let service = sftp.cloud_service(id)?;
+    service.offered()?;
     let open = move |url: &str| app.opener().open_url(url, None::<&str>).map_err(|_| NexusError::new(ErrorKind::Internal, "Windows could not open your browser.").op("sign_in"));
-    sftp.sign_in(id, crate::onedrive::places().app, Box::new(open)).await
+    sftp.sign_in(id, (service.app)(), Box::new(open)).await
 }
 
 #[tauri::command]

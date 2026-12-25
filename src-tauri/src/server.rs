@@ -37,14 +37,18 @@ pub fn handles(protocol: &str) -> bool {
 
 /// Signed in to in the browser instead of with a password.
 pub fn in_browser(protocol: &str) -> bool {
-    protocol == "onedrive"
+    crate::cloud::service(protocol).is_some()
 }
 
 /// Connect and sign in. Blocking.
 pub fn open(p: &ConnectionProfile, secret: Option<&str>, steps: Option<&mut Vec<TestStep>>) -> Result<Arc<dyn Server>, OpenError> {
+    if let Some(s) = crate::cloud::service(&p.protocol) {
+        s.offered().map_err(OpenError::Failed)?;
+    }
     match p.protocol.as_str() {
         "webdav" => crate::webdav::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         "onedrive" => crate::onedrive::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
+        "dropbox" => crate::dropbox::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         "s3" => crate::s3::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
         _ => crate::ftp::open(p, secret, steps).map(|c| Arc::new(c) as Arc<dyn Server>),
     }

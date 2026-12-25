@@ -63,7 +63,7 @@ then Guided Connect explains the desktop-app route.
 
 1. [x] Shared sign-in through the browser
 2. [ ] OneDrive: built and tested against a stand-in; needs the registration below, then a try with a real account
-3. [ ] Dropbox
+3. [ ] Dropbox: built and tested against a stand-in; needs the registration below, then a try with a real account
 4. [ ] Google Drive (last: access to a whole Drive needs a formal review by Google before others can use it)
 
 ### Registering NEXUS with Microsoft (owner)
@@ -78,7 +78,22 @@ From Microsoft's documentation, read on 2026-12-24. Microsoft asks for an Azure 
 4. Copy the **Application (client) ID** from the Overview page. It is not a secret. No client secret is needed; don't
    create one.
 
-The ID goes into the build as `NEXUS_ONEDRIVE_CLIENT_ID`, or as the default in `src-tauri/src/onedrive/mod.rs`.
+The ID goes into the build as `NEXUS_ONEDRIVE_CLIENT_ID`, or as the default in `src-tauri/src/cloud.rs`.
+
+### Registering NEXUS with Dropbox (owner)
+
+From Dropbox's documentation, read on 2026-12-24. An ordinary Dropbox account is enough.
+
+1. Open the Developer Console (www.dropbox.com/developers/console/apps) and choose **Create app**. Access type:
+   **Full Dropbox**. App names can't contain or imitate "Dropbox"; see their branding guide.
+2. **Permissions** tab: turn on `account_info.read`, `files.metadata.read`, `files.content.read` and
+   `files.content.write`, and save.
+3. **Settings** tab, OAuth 2: add these three Redirect URIs exactly: `http://localhost:47811`,
+   `http://localhost:47812`, `http://localhost:47813`. Turn on **Allow public clients**.
+4. Copy the **App key**. It is not a secret. The **App secret** is: NEXUS doesn't need it, so never share it.
+
+The key goes into the build as `NEXUS_DROPBOX_CLIENT_ID`. A new app works only for its owner; "Enable additional users"
+allows up to 500, and after 50 Dropbox wants an application for production status within two weeks.
 
 ## 1.0 — Ready for strangers
 

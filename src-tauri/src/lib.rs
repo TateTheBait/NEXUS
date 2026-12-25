@@ -24,6 +24,8 @@ pub mod smb;
 pub mod server;
 mod webdav;
 mod ftp;
+mod cloud;
+mod dropbox;
 mod oauth;
 mod onedrive;
 mod s3;

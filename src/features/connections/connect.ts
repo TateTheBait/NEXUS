@@ -1,5 +1,6 @@
 // The connect flow: the backend never accepts an unknown host key or guesses a
 // password; each of those comes back as an outcome that the user answers here.
+import { cloudOf } from "../../lib/cloud";
 import { api } from "../../lib/ipc";
 import { queryClient } from "../../lib/queryClient";
 import { confirmDialog, toast, toastError } from "../../stores/ui";
@@ -84,7 +85,7 @@ export async function connect(
       }
       case "needs_secret": {
         if (out.what === "browser sign-in") {
-          const done = await askBrowserSignIn(id, conn.name, out.rejected);
+          const done = await askBrowserSignIn(conn, out.rejected);
           refreshConnections();
           return done;
         }
@@ -112,13 +113,13 @@ export async function disconnect(id: number) {
     toastError(e, "Couldn't disconnect");
   }
   refreshConnections();
-  for (const p of ["sftp", "smb", "webdav", "ftp", "s3", "onedrive"]) queryClient.invalidateQueries({ queryKey: ["listing", `${p}:${id}`] });
+  for (const p of ["sftp", "smb", "webdav", "ftp", "s3", "onedrive", "dropbox"]) queryClient.invalidateQueries({ queryKey: ["listing", `${p}:${id}`] });
 }
 
 export async function deleteConnection(c: ConnectionState) {
   const ok = await confirmDialog({
     title: "Delete this connection?",
-    body: `"${c.name}" will be removed from NEXUS, along with its bookmarks${c.hasSavedSecret ? c.protocol === "onedrive" ? " and the sign-in saved in Windows Credential Manager" : " and the password or key saved in Windows Credential Manager" : ""}. Files ${c.protocol === "onedrive" ? "in OneDrive" : "on the server"} are not affected.`,
+    body: `"${c.name}" will be removed from NEXUS, along with its bookmarks${c.hasSavedSecret ? cloudOf(c.protocol) ? " and the sign-in saved in Windows Credential Manager" : " and the password or key saved in Windows Credential Manager" : ""}. Files ${cloudOf(c.protocol) ? `in ${cloudOf(c.protocol)!.label}` : "on the server"} are not affected.`,
     confirmLabel: "Delete connection",
     destructive: true,
   });

@@ -31,17 +31,18 @@ afterEach(() => {
 
 const ask = async () => {
   let answer!: Promise<unknown>;
-  await act(async () => void (answer = askBrowserSignIn(4, "OneDrive", false)));
+  await act(async () => void (answer = askBrowserSignIn({ id: 4, name: "My files", protocol: "dropbox" }, false)));
   return { answer };
 };
 
 it("opens the browser only when asked, and can be tried again", async () => {
   const { answer } = await ask();
   expect(signIn).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Dropbox's sign-in page");
   signIn.mockRejectedValueOnce({ kind: "timeout", message: "It took too long." });
   await click("Open sign-in page");
   expect(document.body.textContent).toContain("It took too long.");
-  const done: ConnectOutcome = { status: "connected", providerId: "onedrive:4", home: "/", startPath: "/" };
+  const done: ConnectOutcome = { status: "connected", providerId: "dropbox:4", home: "/", startPath: "/" };
   signIn.mockResolvedValueOnce(done);
   await click("Try again");
   expect(await answer).toEqual(done);

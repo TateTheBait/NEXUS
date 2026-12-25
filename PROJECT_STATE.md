@@ -126,7 +126,9 @@ See ARCHITECTURE.md. Additions this phase:
 - `src-tauri/src/oauth.rs` (browser sign-in) and `src-tauri/src/onedrive/`. Off until `NEXUS_ONEDRIVE_CLIENT_ID` is set
   at build time; the owner has to register the app (steps in `DEVELOPMENT_ROADMAP.md`). No new download: `rand`,
   used by the tests before, is now part of the app.
-- Tests: Rust **216 passed**, 9 ignored; vitest **94 passed**; `tsc` clean.
+- `src-tauri/src/cloud.rs` (shared by all cloud drives) and `src-tauri/src/dropbox/`, off until
+  `NEXUS_DROPBOX_CLIENT_ID` is set. Next: Google Drive, as another `Drive`.
+- Tests: Rust **224 passed**, 10 ignored; vitest **94 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

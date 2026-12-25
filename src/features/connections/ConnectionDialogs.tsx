@@ -2,12 +2,13 @@ import { AlertTriangle, CheckCircle2, CircleHelp, ExternalLink, Info, KeyRound, 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { btn, DialogFrame } from "../../components/DialogHost";
 import { Tip } from "../../components/ui";
+import { CLOUDS, cloudOf } from "../../lib/cloud";
 import { api } from "../../lib/ipc";
 import { toastError } from "../../stores/ui";
 import type { AuthMethod, ConnectionProfile, NexusError, Protocol, TestReport } from "../../types/nexus";
 import { useCloudServices, useConnections } from "../queries";
 import { connectAndOpen, refreshConnections } from "./connect";
-import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, ONEDRIVE_FIELD_HELP, ONEDRIVE_HELP_SECTIONS, parseDavAddress, parseQuickAddress, sendsInTheClear, parseS3Address, parseUncAddress, S3_FIELD_HELP, S3_HELP_SECTIONS, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
+import { DAV_FIELD_HELP, DAV_HELP_SECTIONS, FIELD_HELP, FTP_FIELD_HELP, FTP_HELP_SECTIONS, HELP_SECTIONS, hostKeyFileFor, CLOUD_FIELD_HELP, DROPBOX_HELP_SECTIONS, ONEDRIVE_HELP_SECTIONS, parseDavAddress, parseQuickAddress, sendsInTheClear, parseS3Address, parseUncAddress, S3_FIELD_HELP, S3_HELP_SECTIONS, SMB_FIELD_HELP, SMB_HELP_SECTIONS } from "./help";
 import { GOALS, hostProblem, keyIdProblem, planFor, portProblem, STEP_LABEL, stepProblem, stepsFor, type Goal, type Step } from "./guided";
 import { askHostKey, useConnectionDialogs, type ConnectionDialog } from "./store";
 
@@ -131,13 +132,13 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const changeMode = (m: "guided" | "quick") => {
     setMode(m);
     localStorage.setItem("nexus.connectMode", m);
-    // OneDrive has fewer steps than the others.
-    if (m === "guided" && f.protocol === "onedrive") {
-      setGoal("onedrive");
+    // Cloud drives have fewer steps than the others.
+    if (m === "guided" && (f.protocol === "onedrive" || f.protocol === "dropbox")) {
+      setGoal(f.protocol);
       setStep("finish");
       return;
     }
-    if (m === "guided" && goal === "onedrive") {
+    if (m === "guided" && goal && cloudOf(goal)) {
       setGoal(null);
       setStep("goal");
       return;
@@ -165,7 +166,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   const smb = f.protocol === "smb";
   const dav = f.protocol === "webdav";
   const s3 = f.protocol === "s3";
-  const drive = f.protocol === "onedrive";
+  const drive = cloudOf(f.protocol);
   const ftp = f.protocol === "ftp" || f.protocol === "ftps";
   // WebDAV and S3 addresses have their port in them.
   const portNum = smb ? 445 : dav || s3 || drive ? 443 : Number(f.port);
@@ -180,7 +181,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     ? !hostProblem(f.host, "s3") && !keyIdProblem(f.username)
     : f.host.trim() && f.username.trim() && !portError && (f.auth === "password" || f.auth === "agent" || (f.auth === "private_key" && f.keyPath.trim()));
   const setProtocol = (p: Protocol) => {
-    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" || p === "s3" || p === "onedrive" ? "443" : p === "sftp" ? "22" : "21", startPath: "", rememberSecret: p === "onedrive" || (x.protocol !== "onedrive" && x.rememberSecret), host: parseDavAddress(x.host) && p !== "webdav" && p !== "s3" ? "" : x.host }));
+    setF((x) => ({ ...x, protocol: p, auth: p === "smb" ? "windows" : "password", port: p === "smb" ? "445" : p === "webdav" || p === "s3" || cloudOf(p) ? "443" : p === "sftp" ? "22" : "21", startPath: "", rememberSecret: !!cloudOf(p) || (!cloudOf(x.protocol) && x.rememberSecret), host: parseDavAddress(x.host) && p !== "webdav" && p !== "s3" ? "" : x.host }));
     setReport(null);
     setError(null);
   };
@@ -190,7 +191,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
     id: d.initial?.id ?? 0,
     protocol: f.protocol,
     name: f.name.trim(),
-    host: drive ? "OneDrive" : f.host.trim(),
+    host: drive ? drive.label : f.host.trim(),
     port: portNum,
     username: drive ? (d.initial?.username ?? "") : smb && f.auth === "windows" ? "" : f.username.trim(),
     auth: f.auth,
@@ -269,13 +270,13 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   };
 
   const secretLabel = s3 ? "Secret access key" : f.auth === "private_key" ? "Key passphrase" : "Password";
-  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : s3 ? S3_HELP_SECTIONS : drive ? ONEDRIVE_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
+  const helpSections = smb ? SMB_HELP_SECTIONS : dav ? DAV_HELP_SECTIONS : s3 ? S3_HELP_SECTIONS : f.protocol === "onedrive" ? ONEDRIVE_HELP_SECTIONS : f.protocol === "dropbox" ? DROPBOX_HELP_SECTIONS : ftp ? FTP_HELP_SECTIONS : HELP_SECTIONS;
   const rememberBox = (
     <label className="flex cursor-pointer items-start gap-1.5 text-fg-1">
       <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={f.rememberSecret} onChange={(e) => set("rememberSecret", e.target.checked)} />
       <span>
         Remember the {drive ? "sign-in" : f.protocol !== "sftp" && !s3 ? "password" : secretLabel.toLowerCase()} in Windows Credential Manager
-        <span className="block text-[11px] text-fg-3">{f.rememberSecret ? (drive ? ONEDRIVE_FIELD_HELP.remember : FIELD_HELP.remember) : existing?.hasSavedSecret ? "The saved one will be removed when you save." : drive ? "You'll sign in again each time NEXUS starts." : "You'll be asked each time you connect."}</span>
+        <span className="block text-[11px] text-fg-3">{f.rememberSecret ? (drive ? CLOUD_FIELD_HELP.remember : FIELD_HELP.remember) : existing?.hasSavedSecret ? "The saved one will be removed when you save." : drive ? "You'll sign in again each time NEXUS starts." : "You'll be asked each time you connect."}</span>
       </span>
     </label>
   );
@@ -410,10 +411,10 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
   );
   const driveFields = (
     <>
-      <Field label="Name" help={ONEDRIVE_FIELD_HELP.name} htmlFor="c-name">
-        <input id="c-name" ref={hostRef} className={input} placeholder="OneDrive" value={f.name} onChange={(e) => set("name", e.target.value)} />
+      <Field label="Name" help={CLOUD_FIELD_HELP.name} htmlFor="c-name">
+        <input id="c-name" ref={hostRef} className={input} placeholder={drive?.label} value={f.name} onChange={(e) => set("name", e.target.value)} />
       </Field>
-      <Field label="Start folder" help={ONEDRIVE_FIELD_HELP.startPath} htmlFor="c-start">
+      <Field label="Start folder" help={CLOUD_FIELD_HELP.startPath} htmlFor="c-start">
         <input id="c-start" className={`${input} font-mono`} placeholder="Top folder" spellCheck={false} value={f.startPath} onChange={(e) => set("startPath", e.target.value)} />
       </Field>
       {rememberBox}
@@ -618,7 +619,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
           <h3 className="text-[13px] font-semibold text-fg-1">Check and save</h3>
           <p className="text-[12px] text-fg-2">
             {drive ? (
-              "When you connect, NEXUS opens Microsoft's sign-in page in your browser."
+              `When you connect, NEXUS opens ${drive.company}'s sign-in page in your browser.`
             ) : (
               <>
                 Connecting to <span className="font-mono text-fg-1">{smb ? `\\\\${f.host}\\${f.startPath}` : dav || s3 ? `${f.host.trim()} as ${f.username}` : `${f.username}@${f.host}${f.port !== (ftp ? "21" : "22") ? `:${f.port}` : ""}`}</span>. Use Test connection to check everything before saving; nothing is saved until you choose Save.
@@ -634,7 +635,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
 
   return (
     <DialogFrame
-      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : s3 ? "New S3 connection" : drive ? "New OneDrive connection" : ftp ? "New FTP connection" : "New SFTP connection"}
+      title={d.initial ? `Edit ${d.initial.name}` : guidedOn ? "New connection" : smb ? "New SMB connection" : dav ? "New WebDAV connection" : s3 ? "New S3 connection" : drive ? `New ${drive.label} connection` : ftp ? "New FTP connection" : "New SFTP connection"}
       onClose={close}
       width={showHelp ? 860 : 520}
     >
@@ -667,7 +668,7 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
           {guidedOn ? guided : (
             <>
               {!d.initial && (
-                <div role="radiogroup" aria-label="Connection type" className="flex rounded-[3px] border border-line-strong p-0.5">
+                <div role="radiogroup" aria-label="Connection type" className={`${cloud.length ? "grid grid-cols-4" : "flex"} rounded-[3px] border border-line-strong p-0.5`}>
                   {(
                     [
                       ["sftp", "SFTP", "Linux servers, web hosts"],
@@ -675,10 +676,11 @@ function EditorDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "edit
                       ["webdav", "WebDAV", "Nextcloud and web storage"],
                       ["ftps", "FTP", "Older servers and web hosts"],
                       ["s3", "S3", "Amazon, R2, B2 and others"],
-                      ["onedrive", "OneDrive", "Personal Microsoft accounts"],
+                      ["onedrive", CLOUDS.onedrive.label, CLOUDS.onedrive.accounts],
+                      ["dropbox", CLOUDS.dropbox.label, CLOUDS.dropbox.accounts],
                     ] as const
                   )
-                    .filter(([p]) => p !== "onedrive" || cloud.includes(p))
+                    .filter(([p]) => !cloudOf(p) || cloud.includes(p))
                     .map(([p, label, sub]) => (
                     <button
                       key={p}
@@ -937,6 +939,7 @@ function SecretDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "secr
 
 /** Sign in on the provider's page in the user's browser. It opens only when they ask for it. */
 function BrowserSignInDialog({ d, close }: { d: Extract<ConnectionDialog, { kind: "browser" }>; close: () => void }) {
+  const company = cloudOf(d.protocol)?.company ?? "The provider";
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<NexusError | null>(null);
   const cancelled = useRef(false);
@@ -957,7 +960,7 @@ function BrowserSignInDialog({ d, close }: { d: Extract<ConnectionDialog, { kind
         close();
         return;
       }
-      setError({ kind: "authentication_failed", message: "Microsoft didn't accept the new sign-in. Try again." } as NexusError);
+      setError({ kind: "authentication_failed", message: `${company} didn't accept the new sign-in. Try again.` } as NexusError);
     } catch (e) {
       if (!cancelled.current) setError(e as NexusError);
     }
@@ -966,11 +969,11 @@ function BrowserSignInDialog({ d, close }: { d: Extract<ConnectionDialog, { kind
   return (
     <DialogFrame title={`Sign in to ${d.connectionName}`} onClose={cancel} width={420}>
       <div className="space-y-2.5 text-fg-1">
-        {d.rejected && !waiting && !error && <p>Microsoft no longer accepts the saved sign-in. This happens after a password change, or when it hasn't been used for a long time.</p>}
+        {d.rejected && !waiting && !error && <p>{company} no longer accepts the saved sign-in. This happens after a password change, for example, or when NEXUS was disconnected from the account.</p>}
         <p>
           {waiting
-            ? "Finish signing in on Microsoft's page in your browser, then come back here."
-            : "NEXUS opens Microsoft's sign-in page in your browser. You type your password there, not here."}
+            ? `Finish signing in on ${company}'s page in your browser, then come back here.`
+            : `NEXUS opens ${company}'s sign-in page in your browser. You type your password there, not here.`}
         </p>
         {waiting && (
           <div className="flex items-center gap-1.5 text-fg-2" role="status">

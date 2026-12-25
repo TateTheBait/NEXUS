@@ -255,7 +255,7 @@ export interface Bookmark {
 
 export type AuthMethod = "password" | "private_key" | "windows" | "agent";
 /** `ftps` is encrypted, `ftp` is not; both use the provider id `ftp:<id>`. */
-export type Protocol = "sftp" | "smb" | "webdav" | "ftps" | "ftp" | "s3" | "onedrive";
+export type Protocol = "sftp" | "smb" | "webdav" | "ftps" | "ftp" | "s3" | "onedrive" | "dropbox";
 
 /** A saved connection. Never contains a password or passphrase. */
 export interface ConnectionProfile {
@@ -315,11 +315,9 @@ export interface TestReport {
 
 export const isRemote = (providerId: string) => providerId !== "local";
 export const connectionIdOf = (providerId: string): number | null => {
-  const m = /^(?:sftp|smb|webdav|ftp|s3|onedrive):(\d+)$/.exec(providerId);
+  const m = /^(?:sftp|smb|webdav|ftp|s3|onedrive|dropbox):(\d+)$/.exec(providerId);
   return m ? Number(m[1]) : null;
 };
-/** Has a recycle bin of its own, on its website. Ctrl+Z can't restore from there. */
-export const hasCloudBin = (providerId: string) => providerId.startsWith("onedrive:");
 /** Providers whose paths are ordinary Windows paths (drive or \\server\share). */
 export const usesWindowsPaths = (providerId: string) => providerId === "local" || providerId.startsWith("smb:");
 

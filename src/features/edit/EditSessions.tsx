@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, FolderOpen, Loader2, Lock, Upload, X, XCircle } from "lucide-react";
+import { cloudOf } from "../../lib/cloud";
 import { useMemo } from "react";
 import { IconButton } from "../../components/ui";
 import { formatDate } from "../../lib/format";
@@ -47,7 +48,7 @@ function Row({ s }: { s: EditSession }) {
         <st.Icon size={13} className={`shrink-0 ${st.cls} ${spin}`} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="truncate text-fg-1" title={s.remotePath}>
-            {baseName(s.remotePath)} <span className="text-fg-3">· {s.providerId.startsWith("sftp:") ? "SFTP" : s.providerId.startsWith("ftp:") ? "FTP" : s.providerId.startsWith("s3:") ? "S3" : s.providerId.startsWith("onedrive:") ? "OneDrive" : s.providerId.startsWith("webdav:") ? "WebDAV" : s.providerId.startsWith("archive:") ? "archive" : s.providerId}</span>
+            {baseName(s.remotePath)} <span className="text-fg-3">· {s.providerId.startsWith("sftp:") ? "SFTP" : s.providerId.startsWith("ftp:") ? "FTP" : s.providerId.startsWith("s3:") ? "S3" : cloudOf(s.providerId) ? cloudOf(s.providerId)!.label : s.providerId.startsWith("webdav:") ? "WebDAV" : s.providerId.startsWith("archive:") ? "archive" : s.providerId}</span>
           </div>
           <div className="flex flex-wrap gap-x-2 text-[11px] text-fg-3">
             <span className={st.cls}>{st.label}</span>

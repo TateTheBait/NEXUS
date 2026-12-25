@@ -120,5 +120,15 @@ Personal Microsoft accounts only.
 - Deleted items go to OneDrive's recycle bin and are restored on its website. Ctrl+Z can't do it.
 - Folders shared by other people are shown as links and can't be opened yet.
 
+## Dropbox
+Offered only in builds made with NEXUS's own Dropbox app key.
+
+- The user signs in on Dropbox's page in their browser. NEXUS never sees the password.
+- The browser comes back to `http://localhost:47811`, `:47812` or `:47813`; Dropbox allows only registered addresses.
+  "NEXUS could not listen for the answer": other programs are using all three.
+- Deleted items are restored on Dropbox's website, for a limited time. Ctrl+Z can't do it.
+- NEXUS doesn't delete a shared folder itself: that can affect other people. A folder that contains one is not checked.
+- Dropbox Paper documents are shown but can't be opened or copied.
+
 ## Not available yet
-Google Drive and Dropbox. No help is shown for them until they exist.
+Google Drive. No help is shown for them until they exist.

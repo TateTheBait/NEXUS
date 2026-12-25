@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { cloudOf } from "../../lib/cloud";
 import { Cloud, HardDrive, Loader2, Plus, Server } from "lucide-react";
 import { useEffect, useState } from "react";
 import { queryClient } from "../../lib/queryClient";
@@ -37,7 +38,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
   const status = st.label + (c.statusDetail && !busy ? ` — ${c.statusDetail}` : "");
   const spinning = busy || c.status === "reconnecting" || c.status === "connecting";
   const where =
-    c.protocol === "onedrive"
+    cloudOf(c.protocol)
       ? c.username || "not signed in yet"
       : c.protocol === "webdav"
       ? `${c.username} at ${c.host.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}`
@@ -72,7 +73,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
               <Loader2 size={15} className="animate-spin text-network" aria-hidden />
             ) : c.protocol === "smb" ? (
               <HardDrive size={15} strokeWidth={1.75} className="text-network" aria-hidden />
-            ) : c.protocol === "webdav" || c.protocol === "s3" || c.protocol === "onedrive" ? (
+            ) : c.protocol === "webdav" || c.protocol === "s3" || cloudOf(c.protocol) ? (
               <Cloud size={15} strokeWidth={1.75} className="text-network" aria-hidden />
             ) : (
               <Server size={15} strokeWidth={1.75} className="text-network" aria-hidden />
@@ -87,7 +88,7 @@ function ConnectionItem({ c, active }: { c: ConnectionState; active: boolean }) 
             <span className="block truncate text-[10.5px] text-fg-3">
               {c.status === "connected" || c.status === "disconnected" ? (
                 <>
-                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : c.protocol === "onedrive" ? "OneDrive" : c.protocol.toUpperCase()}
+                  {c.protocol === "smb" ? "SMB" : c.protocol === "webdav" ? "WebDAV" : (cloudOf(c.protocol)?.label ?? c.protocol.toUpperCase())}
                   {sendsInTheClear(c) && <span className="text-warning"> (not encrypted)</span>} · {where}
                   <span className="sr-only">, {status}</span>
                 </>

@@ -207,9 +207,9 @@ export const S3_HELP_SECTIONS: { title: string; body: string[] }[] = [
   },
 ];
 
-export const ONEDRIVE_FIELD_HELP = {
+export const CLOUD_FIELD_HELP = {
   name: "Any name you like. It is shown in the sidebar.",
-  startPath: "The folder to open first. Leave it empty for the top of your OneDrive.",
+  startPath: "The folder to open first. Leave it empty for the top folder.",
   remember: "Keeps you signed in, in Windows Credential Manager under your Windows account. Your password isn't in it: NEXUS never gets it.",
 } as const;
 
@@ -231,6 +231,29 @@ export const ONEDRIVE_HELP_SECTIONS: { title: string; body: string[] }[] = [
     body: [
       "Deleted items go to OneDrive's recycle bin. You can restore them on the OneDrive website, but not with Ctrl+Z.",
       "Folders other people shared with you are shown, but NEXUS can't open them yet.",
+      "An open folder is read again every 30 seconds.",
+    ],
+  },
+];
+
+export const DROPBOX_HELP_SECTIONS: { title: string; body: string[] }[] = [
+  {
+    title: "Signing in",
+    body: [
+      "NEXUS opens Dropbox's own sign-in page in your browser. You type your password there; NEXUS never sees it.",
+      "Dropbox then asks whether NEXUS may read and change your files. You can take that back at any time in your Dropbox account settings, under connected apps.",
+    ],
+  },
+  {
+    title: "Is Dropbox already on this PC?",
+    body: ["If you use the Dropbox desktop app, your Dropbox folder is on this PC, and NEXUS browses it like any other. You need this connection for another account, or to work without syncing."],
+  },
+  {
+    title: "Good to know",
+    body: [
+      "Deleted items can be restored on the Dropbox website for a limited time, but not with Ctrl+Z.",
+      "NEXUS doesn't delete shared folders. Leave them or stop sharing them on the Dropbox website.",
+      "Dropbox Paper documents exist only on the website. NEXUS shows them but can't copy or open them.",
       "An open folder is read again every 30 seconds.",
     ],
   },

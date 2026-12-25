@@ -17,7 +17,7 @@ export type ConnectionDialog =
   | { kind: "editor"; initial: ConnectionProfile | null; connectAfterSave: boolean }
   | { kind: "host_key"; key: HostKeyInfo; connectionName: string; resolve: (a: HostKeyAnswer) => void }
   | { kind: "host_key_changed"; key: HostKeyInfo; error: NexusError; connectionName: string; resolve: (a: ChangedKeyAnswer) => void }
-  | { kind: "browser"; id: number; connectionName: string; rejected: boolean; resolve: (a: Connected | null) => void }
+  | { kind: "browser"; id: number; connectionName: string; protocol: string; rejected: boolean; resolve: (a: Connected | null) => void }
   | {
       kind: "secret";
       what: "password" | "passphrase" | "secret access key";
@@ -57,5 +57,5 @@ export const askSecret = (spec: Omit<Extract<ConnectionDialog, { kind: "secret" 
   new Promise<SecretAnswer | null>((resolve) => push({ ...spec, kind: "secret", resolve }));
 
 /** Sign in on the provider's page; null if the user cancelled. */
-export const askBrowserSignIn = (id: number, connectionName: string, rejected: boolean) =>
-  new Promise<Connected | null>((resolve) => push({ kind: "browser", id, connectionName, rejected, resolve }));
+export const askBrowserSignIn = (c: { id: number; name: string; protocol: string }, rejected: boolean) =>
+  new Promise<Connected | null>((resolve) => push({ kind: "browser", id: c.id, connectionName: c.name, protocol: c.protocol, rejected, resolve }));

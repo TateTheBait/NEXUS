@@ -24,6 +24,11 @@ pub struct App {
     pub authorize: Url,
     pub token: Url,
     pub scope: &'static str,
+    /// More for the address of the sign-in page.
+    pub extra: &'static [(&'static str, &'static str)],
+    /// Ports to wait on, tried in this order; 0 is any. Some providers accept only the exact
+    /// addresses that were registered.
+    pub ports: &'static [u16],
 }
 
 /// Shows the user a page in their browser.
@@ -105,7 +110,14 @@ impl App {
     pub fn sign_in(&self, open: &dyn Fn(&str) -> NexusResult<()>, stop: &AtomicBool, wait: Duration) -> NexusResult<Tokens> {
         let fail = |k, m: String| NexusError::new(k, m).op("sign_in");
         let local = |e: io::Error| fail(ErrorKind::Internal, "NEXUS could not listen for the answer from the browser.".into()).with_detail(e.to_string());
-        let four = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(local)?;
+        let mut four = Err(io::Error::other("no port to wait on"));
+        for p in self.ports {
+            four = TcpListener::bind((Ipv4Addr::LOCALHOST, *p));
+            if four.is_ok() {
+                break;
+            }
+        }
+        let four = four.map_err(local)?;
         let port = four.local_addr().map_err(local)?.port();
         // "localhost" can mean either; if the other is taken by someone else the browser tries both.
         let six = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok();
@@ -121,13 +133,12 @@ impl App {
             ("client_id", self.client_id.as_str()),
             ("response_type", "code"),
             ("redirect_uri", &back),
-            ("response_mode", "query"),
             ("scope", self.scope),
             ("state", &state),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
-            ("prompt", "select_account"),
         ]);
+        page.query_pairs_mut().extend_pairs(self.extra);
         open(page.as_str())?;
 
         let end = Instant::now() + wait;
@@ -148,7 +159,7 @@ impl App {
             }
             std::thread::sleep(Duration::from_millis(100));
         };
-        let t = self.ask(&[("client_id", &self.client_id), ("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &back), ("code_verifier", &verifier), ("scope", self.scope)]);
+        let t = self.ask(&[("client_id", &self.client_id), ("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &back), ("code_verifier", &verifier)]);
         match t {
             Ok(t) if !t.refresh.is_empty() => Ok(t),
             Ok(_) => Err(fail(ErrorKind::AuthenticationFailed, format!("{} didn't allow NEXUS to stay signed in.", self.service))),

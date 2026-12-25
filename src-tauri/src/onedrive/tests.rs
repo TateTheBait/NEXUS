@@ -1,15 +1,20 @@
 use super::test_server::{start, TestServer};
 use super::*;
+use crate::cloud::{CloudFs, CloudProvider};
 use crate::db::AuthMethod;
 use crate::db::Store;
-use crate::providers::ProviderRegistry;
+use crate::oauth::Refused;
+use crate::providers::{ProviderRegistry, StorageProvider};
 use crate::sftp::SftpManager;
-use crate::transfer::vfs::LocalFs;
+use crate::server::Server;
+use crate::transfer::vfs::{LocalFs, Vfs};
 use crate::transfer::{ConflictPolicy, JobSnapshot, JobStatus, TransferKind, TransferManager};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 fn profile() -> ConnectionProfile {
     ConnectionProfile {
@@ -97,7 +102,7 @@ fn stays_signed_in_and_notices_when_it_is_not() {
     assert!(matches!(open_at(&s.places(), &profile(), None, None), Err(OpenError::NeedsSecret { rejected: false })));
     assert!(matches!(open_at(&s.places(), &profile(), Some("old"), None), Err(OpenError::NeedsSecret { rejected: true })));
     let c = connect(&s);
-    assert_eq!((c.account(), c.id.as_str()), (Some("me@example.com"), "drive1"));
+    assert_eq!((c.account(), c.base.id.as_str()), (Some("me@example.com"), "drive1"));
     let kept = Arc::new(Mutex::new(vec![]));
     let k = kept.clone();
     c.keep_secret(Box::new(move |s| k.lock().unwrap().push(s.to_string())));
@@ -118,7 +123,7 @@ fn stays_signed_in_and_notices_when_it_is_not() {
 async fn browses_and_changes_a_folder() {
     let s = start();
     let c = connect(&s);
-    let p = OneDriveProvider(c.clone());
+    let p = CloudProvider(c.clone());
     s.state().put("/Docs/ü +%#1.txt", Some(b"hello"));
     s.state().put("/top.txt", Some(b"x"));
     let e = &p.list_dir("/docs").await.unwrap().entries[0];
@@ -156,7 +161,7 @@ fn shared_folders_are_links_and_pages_stay_on_the_server() {
     let id = s.state().put("/Team", None);
     s.state().nodes.get_mut(&id).unwrap().shared = true;
     assert_eq!(c.item("/Team").unwrap().unwrap().kind, VKind::Link);
-    assert!(OneDriveFs(c.clone()).remove_dir("/Team").is_err());
+    assert!(CloudFs(c.clone()).remove_dir("/Team").is_err());
     // The token is not sent elsewhere, and files don't come without encryption.
     s.state().next_link = Some("https://evil.example/v1.0/me/drive/root/children".into());
     assert!(c.items("/many").is_err());
@@ -168,7 +173,7 @@ fn shared_folders_are_links_and_pages_stay_on_the_server() {
 #[test]
 fn only_empty_folders_are_removed_one_by_one() {
     let s = start();
-    let f = OneDriveFs(connect(&s));
+    let f = CloudFs(connect(&s));
     f.mkdir_all("/a/b/c").unwrap();
     f.mkdir_all("/A/b").unwrap();
     s.state().put("/a/b/x", Some(b"1"));
@@ -184,7 +189,7 @@ fn only_empty_folders_are_removed_one_by_one() {
 #[test]
 fn reads_from_the_middle_and_notices_a_broken_download() {
     let s = start();
-    let f = OneDriveFs(connect(&s));
+    let f = CloudFs(connect(&s));
     let data = bytes(300_000);
     s.state().put("/f", Some(&data));
     let rest = |at: u64| -> io::Result<Vec<u8>> {
@@ -202,7 +207,7 @@ fn reads_from_the_middle_and_notices_a_broken_download() {
 fn uploads_survive_interruptions_and_are_checked() {
     let s = start();
     let c = connect(&s);
-    let f = OneDriveFs(c.clone());
+    let f = CloudFs(c.clone());
     let data = bytes((PART * 2 + 1000) as u32);
     let send = |dst: &str, data: &[u8]| -> io::Result<()> {
         let mut w = f.create_for("/tmp", dst, data.len() as u64, Some(1_600_000_000_000))?;
@@ -246,7 +251,7 @@ fn uploads_survive_interruptions_and_are_checked() {
 
 fn transfers(c: &Arc<OneDrive>) -> TransferManager {
     let c = c.clone();
-    TransferManager::new(Arc::new(|_| {}), 2, Arc::new(move |id: &str| Ok(if id == "local" { Arc::new(LocalFs) as Arc<dyn Vfs> } else { Arc::new(OneDriveFs(c.clone())) })))
+    TransferManager::new(Arc::new(|_| {}), 2, Arc::new(move |id: &str| Ok(if id == "local" { Arc::new(LocalFs) as Arc<dyn Vfs> } else { Arc::new(CloudFs(c.clone())) })))
 }
 
 async fn wait(m: &TransferManager, id: u64) -> JobSnapshot {
@@ -272,22 +277,22 @@ async fn transfers_both_ways_and_within_the_drive() {
     fs::write(tree.join("big #1.png"), &big).unwrap();
     fs::write(tree.join("empty"), "").unwrap();
     let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
-    let r = wait(&m, m.start(TransferKind::Copy, "local", vec![text(&tree)], &c.pid, "/", ConflictPolicy::Ask).unwrap()).await;
+    let r = wait(&m, m.start(TransferKind::Copy, "local", vec![text(&tree)], &c.base.pid, "/", ConflictPolicy::Ask).unwrap()).await;
     assert_eq!((r.status, r.done_files), (JobStatus::Completed, 2), "{r:?}");
     assert!(s.data("/Fotos ü/big #1.png").unwrap() == big && s.data("/Fotos ü/empty").unwrap().is_empty());
     assert!(s.find("/Fotos ü/leer").is_some() && !s.state().log.iter().any(|l| l.contains("nexus-partial")));
 
     s.state().put("/B", None);
-    let r = wait(&m, m.start(TransferKind::Move, &c.pid, vec!["/Fotos ü".into()], &c.pid, "/B", ConflictPolicy::Ask).unwrap()).await;
+    let r = wait(&m, m.start(TransferKind::Move, &c.base.pid, vec!["/Fotos ü".into()], &c.base.pid, "/B", ConflictPolicy::Ask).unwrap()).await;
     assert_eq!(r.status, JobStatus::Completed, "{r:?}");
     fs::remove_dir_all(&tree).unwrap();
-    let r = wait(&m, m.start(TransferKind::Move, &c.pid, vec!["/B/Fotos ü".into()], "local", &text(pc.path()), ConflictPolicy::Ask).unwrap()).await;
+    let r = wait(&m, m.start(TransferKind::Move, &c.base.pid, vec!["/B/Fotos ü".into()], "local", &text(pc.path()), ConflictPolicy::Ask).unwrap()).await;
     assert_eq!((r.status, r.read_back_files), (JobStatus::Completed, 2), "{r:?}");
     assert!(fs::read(tree.join("big #1.png")).unwrap() == big && s.find("/B/Fotos ü").is_none());
 
     // No room: the original stays, and nothing is left behind.
     s.state().full = true;
-    let r = wait(&m, m.start(TransferKind::Move, "local", vec![text(&tree.join("big #1.png"))], &c.pid, "/B", ConflictPolicy::Ask).unwrap()).await;
+    let r = wait(&m, m.start(TransferKind::Move, "local", vec![text(&tree.join("big #1.png"))], &c.base.pid, "/B", ConflictPolicy::Ask).unwrap()).await;
     assert!(r.status == JobStatus::Failed && r.errors[0].message.contains("space"), "{r:?}");
     assert!(tree.join("big #1.png").exists() && s.state().uploads() == 0);
 }

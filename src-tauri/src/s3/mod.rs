@@ -9,6 +9,7 @@
 //! keep old versions would keep, and charge for, every one of them.
 
 mod api;
+pub use api::hex;
 #[cfg(test)]
 mod test_server;
 #[cfg(test)]

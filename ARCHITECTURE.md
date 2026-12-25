@@ -142,9 +142,14 @@ file from being copied onto itself through two connections.
 Cloud drives sign in through `oauth.rs`: the provider's page opens in the user's browser, a listener on localhost
 takes the one-time code (only with the right `state`), and PKCE ties it to this process. Only the refresh token is
 kept, in Credential Manager (`vault.rs` splits long ones); `Server::keep_secret` saves it again whenever the provider
-replaces it. OneDrive (`onedrive/`) uses Microsoft Graph. Uploads wait with their last part unsent until `rename`,
-like S3. Download and upload addresses are on other servers and never get the token. The app's ID comes from
-`NEXUS_ONEDRIVE_CLIENT_ID` at build time; without it `cloud_services` is empty and the window doesn't offer OneDrive.
+replaces it.
+
+`cloud.rs` holds what cloud drives share: the `Drive` trait has only the single steps (list, move, delete, send a
+part), and browsing, replacing, uploads and their checks are written once on top of it. Uploads wait with their last
+part unsent until `rename`, like S3. `onedrive/` uses Microsoft Graph; its download and upload addresses are on other
+servers and never get the token. `dropbox/` uses the Dropbox API; a replacement names the version it replaces. The app
+IDs come from `NEXUS_ONEDRIVE_CLIENT_ID` and `NEXUS_DROPBOX_CLIENT_ID` at build time (`cloud::SERVICES`); a service
+without one isn't offered.
 
 ## Archives
 `archive.rs` opens an archive file into an in-memory index (names validated once, unsafe ones dropped

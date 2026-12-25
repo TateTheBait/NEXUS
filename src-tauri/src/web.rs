@@ -177,10 +177,14 @@ impl Http {
 
     /// Start sending a file of exactly `size` bytes.
     pub fn upload(self: &Arc<Self>, target: &str, size: u64, headers: &[(&str, &str)]) -> io::Result<Upload> {
+        self.upload_by("PUT", target, size, headers)
+    }
+
+    pub fn upload_by(self: &Arc<Self>, method: &str, target: &str, size: u64, headers: &[(&str, &str)]) -> io::Result<Upload> {
         let length = size.to_string();
         let mut all = vec![("Content-Length", length.as_str())];
         all.extend_from_slice(headers);
-        let call = self.open("PUT", target, &all)?;
+        let call = self.open(method, target, &all)?;
         call.send(&[])?;
         Ok(Upload { call, left: size })
     }

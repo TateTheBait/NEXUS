@@ -1,7 +1,7 @@
 //! Saved connections (SQLite, no secrets), secrets (Windows Credential
 //! Manager), SSH host-key trust, and live sessions registered as `sftp:<id>`
-//! `smb:<id>`, `webdav:<id>`, `ftp:<id>`, `s3:<id>` or `onedrive:<id>` providers. SMB specifics
-//! live in `crate::smb`; WebDAV, FTP, S3 and OneDrive are behind `crate::server`.
+//! `smb:<id>`, `webdav:<id>`, `ftp:<id>`, `s3:<id>`, `onedrive:<id>` or `dropbox:<id>` providers.
+//! SMB specifics live in `crate::smb`; WebDAV, FTP, S3 and cloud drives are behind `crate::server`.
 
 pub mod agent;
 pub mod provider;
@@ -17,7 +17,7 @@ use crate::transfer::vfs::Vfs;
 use crate::smb;
 use crate::vault;
 use crate::server::{self, Server};
-use crate::{ftp, oauth, onedrive, s3, webdav};
+use crate::{cloud, ftp, oauth, s3, webdav};
 use provider::{SftpConn, SftpFs, SftpProvider};
 use serde::Serialize;
 use session::{HostKeyCheck, HostKeyInfo, OpenError, TestStep};
@@ -198,7 +198,7 @@ pub fn provider_id_for(p: &ConnectionProfile) -> String {
         "webdav" => webdav::provider_id(p.id),
         "ftp" | "ftps" => ftp::provider_id(p.id),
         "s3" => s3::provider_id(p.id),
-        "onedrive" => onedrive::provider_id(p.id),
+        c if server::in_browser(c) => format!("{c}:{}", p.id),
         _ => provider::provider_id(p.id),
     }
 }
@@ -224,7 +224,7 @@ pub fn validate_profile(p: &ConnectionProfile) -> NexusResult<()> {
         "webdav" => return webdav::validate(p),
         "ftp" | "ftps" => return ftp::validate(p),
         "s3" => return s3::validate(p),
-        "onedrive" => return Ok(()),
+        c if server::in_browser(c) => return Ok(()),
         _ => return Err(NexusError::new(ErrorKind::Unsupported, "Only SFTP, SMB, WebDAV, FTP and S3 connections are available so far.").op("save_connection")),
     }
     if p.auth == AuthMethod::Windows {
@@ -409,14 +409,14 @@ impl SftpManager {
             if p.name.trim().is_empty() {
                 p.name = smb::unc_root(&p).unwrap_or_else(|_| p.host.clone());
             }
-        } else if server::in_browser(&p.protocol) {
-            p.host = "OneDrive".into();
+        } else if let Some(service) = cloud::service(&p.protocol) {
+            p.host = service.label.into();
             p.port = 443;
             p.auth = AuthMethod::Password;
             p.key_path = None;
             p.start_path = p.start_path.filter(|s| !s.trim().is_empty()).map(|s| provider::normalize(&format!("/{}", s.trim().replace('\\', "/")))).transpose()?;
             if p.name.trim().is_empty() {
-                p.name = "OneDrive".into();
+                p.name = service.label.into();
             }
         } else if p.protocol == "s3" {
             let (url, typed) = s3::address(&p.host)?;
@@ -693,13 +693,16 @@ impl SftpManager {
         c.keep_secret(Box::new(move |s| drop(vault::store(&target, &who, s))));
     }
 
+    /// The service a saved cloud connection belongs to.
+    pub fn cloud_service(&self, id: i64) -> NexusResult<&'static cloud::Service> {
+        let p = self.store.get_connection(id)?;
+        cloud::service(&p.protocol).ok_or_else(|| NexusError::new(ErrorKind::Unsupported, "This connection doesn't sign in through a browser.").op("sign_in"))
+    }
+
     /// Let the user sign in to a cloud connection in their browser, then connect. `open`
     /// shows them the page.
     pub async fn sign_in(&self, id: i64, app: oauth::App, open: oauth::OpenPage) -> NexusResult<ConnectOutcome> {
-        let profile = self.store.get_connection(id)?;
-        if !server::in_browser(&profile.protocol) {
-            return Err(NexusError::new(ErrorKind::Unsupported, "This connection doesn't sign in through a browser.").op("sign_in"));
-        }
+        self.cloud_service(id)?;
         let stop = Arc::new(AtomicBool::new(false));
         if let Some(old) = self.sign_ins.lock().unwrap().insert(id, stop.clone()) {
             old.store(true, Ordering::Relaxed);
@@ -840,7 +843,7 @@ impl SftpManager {
                     .hint("Connect to it from Remote & Cloud in the sidebar, then try again."))
             };
         }
-        if let Some(id) = ["webdav:", "ftp:", "s3:", "onedrive:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
+        if let Some(id) = ["webdav:", "ftp:", "s3:", "onedrive:", "dropbox:"].iter().find_map(|p| provider_id.strip_prefix(p)).and_then(|s| s.parse::<i64>().ok()) {
             return match self.servers.lock().unwrap().get(&id) {
                 Some(c) => Ok(c.clone().vfs()),
                 None => Err(NexusError::new(ErrorKind::NotConnected, "This server is not connected.")
