@@ -51,7 +51,7 @@ One provider at a time, each finished before the next: same safety tests, same c
 
 1. [x] WebDAV (Nextcloud, many NAS devices); tested against rclone's server, not yet Nextcloud or a NAS
 2. [x] FTPS and FTP (FTP with a clear "not encrypted" warning); plain FTP tested against rclone's server, FTPS uploads still to try
-3. [x] S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, MinIO, …); still to try with a real key
+3. [x] S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, MinIO, …); tested against SeaweedFS, not yet a real account
 
 WebDAV needed no new library, FTPS one (`schannel`). S3 needed none.
 Needs: a real server or account of each kind to test against.

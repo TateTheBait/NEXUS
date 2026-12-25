@@ -78,7 +78,7 @@ TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · rus
 [CONNECTION_HELP](CONNECTION_HELP.md) · [TESTING](TESTING.md)
 
 ## Known limitations
-- No cloud drives yet: OneDrive, Dropbox and Google Drive are built but need app registrations with Microsoft, Dropbox and Google first. S3 storage hasn't been tried with a real account. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
+- No cloud drives yet: OneDrive, Dropbox and Google Drive are built but need app registrations with Microsoft, Dropbox and Google first. S3 storage is tested automatically against SeaweedFS, not yet with a real account. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
 - The installer is not code-signed, so Windows SmartScreen warns before running it.
 - SFTP is tested automatically against Windows' OpenSSH server and rclone; not yet against OpenSSH on Linux or a NAS.
 - WebDAV is tested automatically against rclone's server, not yet against Nextcloud or a NAS.
