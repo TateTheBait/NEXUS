@@ -332,7 +332,7 @@ impl Runner {
         }
         let mut w = zip.finish().map_err(|e| format!("Could not finish the archive: {e}."))?;
         w.flush().map_err(|e| io_msg(&e, &tmp.to_string_lossy()))?;
-        w.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| io_msg(&e, &tmp.to_string_lossy()))?;
+        vfs::sync_to_disk(&w.into_inner().map_err(|e| e.to_string())?).map_err(|e| io_msg(&e, &tmp.to_string_lossy()))?;
         Ok(true)
     }
 
@@ -396,7 +396,7 @@ impl Runner {
             self.mgr.update(self.id, false, |s| s.done_files += 1);
         }
         let f = w.finish().map_err(|e| format!("Could not finish the archive: {e}."))?;
-        f.sync_all().map_err(|e| io_msg(&e, &tmp_s))?;
+        vfs::sync_to_disk(&f).map_err(|e| io_msg(&e, &tmp_s))?;
         Ok(Some(written))
     }
 
@@ -444,7 +444,7 @@ impl Runner {
         let enc = tar.into_inner().map_err(|e| format!("Could not finish the archive: {e}."))?;
         let mut f = enc.finish().map_err(|e| format!("Could not finish the archive: {e}."))?;
         f.flush().map_err(|e| io_msg(&e, &tmp_s))?;
-        f.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| io_msg(&e, &tmp_s))?;
+        vfs::sync_to_disk(&f.into_inner().map_err(|e| e.to_string())?).map_err(|e| io_msg(&e, &tmp_s))?;
         Ok(Some(written))
     }
 

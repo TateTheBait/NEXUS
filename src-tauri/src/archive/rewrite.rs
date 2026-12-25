@@ -454,7 +454,7 @@ fn finish(out: &mut Out, records: &[Record], comment: &[u8]) -> io::Result<()> {
     out.write_all(&e)?;
     out.write_all(comment)?;
     out.flush()?;
-    out.w.get_ref().sync_all()
+    crate::transfer::vfs::sync_to_disk(out.w.get_ref())
 }
 
 /// Read the new archive back and compare it with what was meant to be written.

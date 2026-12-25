@@ -181,6 +181,15 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 
 pub struct LocalFs;
 
+/// Make sure a file is on the disk itself, where the place it is on can do that.
+pub fn sync_to_disk(f: &File) -> io::Result<()> {
+    match f.sync_all() {
+        // ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED: some network servers have no flush.
+        Err(e) if matches!(e.raw_os_error(), Some(1 | 50)) => Ok(()),
+        r => r,
+    }
+}
+
 fn local_stat(md: &fs::Metadata) -> VStat {
     let ft = md.file_type();
     VStat {
@@ -292,11 +301,7 @@ impl Vfs for LocalFs {
     }
 
     fn sync_file(&self, path: &str) -> io::Result<()> {
-        match fs::OpenOptions::new().write(true).open(path)?.sync_all() {
-            // ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED: some network servers have no flush.
-            Err(e) if matches!(e.raw_os_error(), Some(1 | 50)) => Ok(()),
-            r => r,
-        }
+        sync_to_disk(&fs::OpenOptions::new().write(true).open(path)?)
     }
 
     fn origin_mark(&self, path: &str) -> Option<Vec<u8>> {
