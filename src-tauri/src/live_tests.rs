@@ -132,9 +132,9 @@ async fn round_trip(line: &str) {
     assert!(fs::read(back.join("new näme.bin")).unwrap() == big);
     assert_eq!(names(made.clone()).await, ["tree"]);
 
-    let r = p.delete(vec![made], true).await.unwrap();
+    let r = p.delete(vec![made.clone()], true).await.unwrap();
     assert!(r.failed.is_empty(), "delete: {r:?}");
-    assert!(!names(start).await.contains(&folder));
+    assert!(!names(start).await.contains(&folder), "still there after deleting, with {:?}", p.list_dir(&made).await.map(|l| l.entries.into_iter().map(|e| e.name).collect::<Vec<_>>()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

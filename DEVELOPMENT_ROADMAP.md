@@ -49,8 +49,8 @@ What people coming from Explorer or a two-pane manager miss first.
 
 One provider at a time, each finished before the next: same safety tests, same capability report.
 
-1. [x] WebDAV (Nextcloud, many NAS devices); still to try against a real server
-2. [x] FTPS and FTP (FTP with a clear "not encrypted" warning); uploads still to try against a real server
+1. [x] WebDAV (Nextcloud, many NAS devices); tested against rclone's server, not yet Nextcloud or a NAS
+2. [x] FTPS and FTP (FTP with a clear "not encrypted" warning); plain FTP tested against rclone's server, FTPS uploads still to try
 3. [x] S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, MinIO, …); still to try with a real key
 
 WebDAV needed no new library, FTPS one (`schannel`). S3 needed none.

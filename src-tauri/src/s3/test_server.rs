@@ -46,7 +46,8 @@ pub struct Behaviour {
     pub web_page: AtomicBool,
     /// The slash at the end of a name is lost, as with rclone.
     pub no_folders: AtomicBool,
-    /// A folder's own object isn't in its listing and can't be copied, as with SeaweedFS.
+    /// A folder's own object isn't in its listing, can't be copied, and stays when it is deleted
+    /// together with others although the answer says otherwise, as with SeaweedFS.
     pub shy_folders: AtomicBool,
     /// Keys that may not be deleted.
     pub locked: Mutex<BTreeSet<String>>,
@@ -231,7 +232,7 @@ fn answer(method: &str, wire: &str, headers: &HashMap<String, String>, body: &[u
                 let k = o.get("Key").unwrap();
                 if how.locked.lock().unwrap().contains(k) {
                     errors += "<Error><Code>AccessDenied</Code></Error>";
-                } else {
+                } else if !(k.ends_with('/') && how.shy_folders.load(Ordering::SeqCst)) {
                     objects.remove(k);
                 }
             }

@@ -80,9 +80,9 @@ TanStack Query/Virtual · Dockview · Apache ECharts · SQLite (rusqlite) · rus
 ## Known limitations
 - No cloud drives yet: OneDrive, Dropbox and Google Drive are built but need app registrations with Microsoft, Dropbox and Google first. S3 storage hasn't been tried with a real account. Multi-part archives are not supported (password-protected ZIP, RAR and 7z are).
 - The installer is not code-signed, so Windows SmartScreen warns before running it.
-- Tested automatically against NEXUS's own SFTP test server; not yet against OpenSSH on Linux or a NAS.
-- WebDAV is tested only against NEXUS's own test server, not yet against Nextcloud or a NAS.
-- FTP and FTPS: reading was tried on two public servers; uploads and changes only on NEXUS's own test server.
+- SFTP is tested automatically against Windows' OpenSSH server and rclone; not yet against OpenSSH on Linux or a NAS.
+- WebDAV is tested automatically against rclone's server, not yet against Nextcloud or a NAS.
+- FTP is tested automatically against rclone's server. FTPS: listing was tried on a public server; uploads and changes only on NEXUS's own test server.
 
 ## Credits and disclosures
 Built with AI assistance (Claude Code). Uses open-source libraries listed in `package.json` and `src-tauri/Cargo.toml`. RAR extraction uses

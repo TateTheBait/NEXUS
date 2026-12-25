@@ -338,9 +338,11 @@ impl S3Conn {
         if let Some(i) = self.head(bucket, key)? {
             return Ok(Some(i));
         }
-        let prefix = format!("{key}/");
-        let there = !self.page(bucket, &prefix, true, 1, None)?.objects.is_empty() || self.own_object(bucket, &prefix)?.is_some();
-        Ok(there.then_some(FOLDER))
+        Ok(self.folder_there(bucket, &format!("{key}/"))?.then_some(FOLDER))
+    }
+
+    fn folder_there(&self, bucket: &str, prefix: &str) -> io::Result<bool> {
+        Ok(!self.page(bucket, prefix, true, 1, None)?.objects.is_empty() || self.own_object(bucket, prefix)?.is_some())
     }
 
     /// The object that keeps a folder itself. Some servers (SeaweedFS) leave it out when the
@@ -519,7 +521,39 @@ impl S3Conn {
             let _ = self.delete_many(tb, &made);
             return Err(e);
         }
-        self.delete_many(fb, &all.into_iter().map(|x| x.0).collect::<Vec<_>>())
+        self.delete_many(fb, &all.into_iter().map(|x| x.0).collect::<Vec<_>>())?;
+        self.finish_delete(fb, &old, "Everything was copied, but the server still lists the old folder")
+    }
+
+    /// Servers that store real folders (SeaweedFS) say "deleted" about folders they kept because
+    /// another one was still inside, so look, and remove what is left from the inside out.
+    /// Only folders' own objects are deleted here, never files.
+    fn finish_delete(&self, bucket: &str, prefix: &str, kept: &str) -> io::Result<()> {
+        if !self.folder_there(bucket, prefix)? {
+            return Ok(());
+        }
+        // Parents come before what is in them.
+        let mut folders = vec![prefix.to_string()];
+        let mut at = 0;
+        while at < folders.len() {
+            let (within, mut next) = (folders[at].clone(), None);
+            loop {
+                let p = self.page(bucket, &within, false, 1000, next.as_deref())?;
+                folders.extend(p.folders.into_iter().filter(|f| f.len() > within.len() && f.starts_with(&within) && f.ends_with('/')));
+                if folders.len() > MOST_ITEMS {
+                    return Err(io::Error::other(kept.to_string()));
+                }
+                next = p.next;
+                if next.is_none() {
+                    break;
+                }
+            }
+            at += 1;
+        }
+        for f in folders.iter().rev() {
+            self.delete_one(bucket, f)?;
+        }
+        if self.folder_there(bucket, prefix)? { Err(io::Error::other(kept.to_string())) } else { Ok(()) }
     }
 
     /// Delete an object, or a folder with everything in it.
@@ -532,7 +566,8 @@ impl S3Conn {
             return self.delete_one(bucket, key);
         }
         let all = self.everything(bucket, &format!("{key}/"))?;
-        self.delete_many(bucket, &all.into_iter().map(|x| x.0).collect::<Vec<_>>())
+        self.delete_many(bucket, &all.into_iter().map(|x| x.0).collect::<Vec<_>>())?;
+        self.finish_delete(bucket, &format!("{key}/"), "The server still lists the folder after deleting it. Refresh to see what is left")
     }
 
     fn make_dir(&self, path: &str) -> io::Result<()> {
