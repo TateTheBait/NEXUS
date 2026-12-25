@@ -176,6 +176,33 @@ describe("browser demo backend", () => {
     expect(Object.values(after).filter((d) => d !== "same")).toEqual(["right_only"]);
   });
 
+  it("queues, reorders, and retries only what failed", async () => {
+    const { call, done, job, names, start, until } = setup();
+    const file = `${HOME}\\Documents\\Invoices\\Invoice 1040.docx`;
+    await done(await start("copy", [file], "E:\\"));
+    const held = [await start("copy", [file], "E:\\"), await start("copy", [file], "E:\\")];
+    for (const id of held) await until(id, (j) => j.status === "awaiting_conflict");
+    const [x, y, z] = [await start("copy", [file], "D:\\"), await start("copy", [file], "D:\\Footage"), await start("copy", [file], "D:\\Footage\\Exports")];
+    await call("transfer_reorder", { id: z, by: -1 });
+    expect([(await job(x!)).queuePlace, (await job(y!)).queuePlace, (await job(z!)).queuePlace]).toEqual([1, 3, 2]);
+    await call("transfer_cancel", { id: x });
+    expect(await job(x!)).toMatchObject({ status: "cancelled", queuePlace: null });
+    expect((await job(z!)).queuePlace).toBe(1);
+    for (const id of held) await call("transfer_resolve_conflict", { id, action: "skip", applyToRemaining: false });
+    expect((await done(y!)).status).toBe("completed");
+
+    // A folder is in the way of one file.
+    await call("create_folder", { providerId: "local", parent: "E:\\", name: "Invoices" });
+    await call("create_folder", { providerId: "local", parent: "E:\\Invoices", name: "Invoice 1040.docx" });
+    const first = await done(await start("move", [`${HOME}\\Documents\\Invoices`], "E:\\"));
+    expect(first).toMatchObject({ status: "completed_with_errors", doneFiles: 2, retryItems: 1 });
+    await call("delete_entries", { providerId: "local", paths: ["E:\\Invoices\\Invoice 1040.docx"], permanent: true });
+    const again = await done(await call("transfer_retry", { id: first.id }));
+    expect(again).toMatchObject({ status: "completed", totalFiles: 1, doneFiles: 1, retryItems: 0 });
+    expect(await names("E:\\Invoices")).toHaveLength(3);
+    expect(await names(`${HOME}\\Documents`)).not.toContain("Invoices");
+  });
+
   it("opens archives, needs the password, and opens what it compressed", async () => {
     const { call, names, done, start } = setup();
     const z = await call("archive_open", { providerId: "local", path: `${HOME}\\Downloads\\Protected files.zip` });

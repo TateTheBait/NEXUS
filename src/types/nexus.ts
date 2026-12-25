@@ -232,6 +232,10 @@ export interface TransferJob {
   warnings: ItemIssue[];
   conflict: Conflict | null;
   message: string | null;
+  /** Place in the queue while it waits for its turn, from 1. */
+  queuePlace: number | null;
+  /** Retry does only these failed items again; 0 = the whole transfer. */
+  retryItems: number;
   createdAt: number;
   finishedAt: number | null;
 }

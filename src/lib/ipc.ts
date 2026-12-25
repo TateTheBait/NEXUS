@@ -157,6 +157,11 @@ export const api = {
   transferResolveConflict: (id: number, action: ConflictAction, applyToRemaining: boolean) =>
     call<void>("transfer_resolve_conflict", { id, action, applyToRemaining }),
   transferRetry: (id: number) => call<number>("transfer_retry", { id }),
+  /** Move a waiting transfer in the queue: -1 is one place earlier. */
+  transferReorder: (id: number, by: number) => call<void>("transfer_reorder", { id, by }),
+  /** Bytes per second for all transfers together, 0 for no limit. */
+  transferSpeedLimit: () => call<number>("transfer_speed_limit"),
+  transferSetSpeedLimit: (bytesPerSec: number) => call<void>("transfer_set_speed_limit", { bytesPerSec }),
   transferClearFinished: () => call<void>("transfer_clear_finished"),
   clipboardWriteFiles: (paths: string[], cut: boolean) => call<number>("clipboard_write_files", { paths, cut }),
   clipboardReadFiles: () => call<WindowsClipboard>("clipboard_read_files"),

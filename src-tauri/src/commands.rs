@@ -252,6 +252,27 @@ pub fn transfer_set_verify_mode(transfers: State<'_, TransferManager>, store: St
     Ok(())
 }
 
+pub const SPEED_LIMIT: &str = "transfers.speed_limit";
+
+/// Bytes per second for all transfers together, 0 for no limit.
+#[tauri::command]
+pub fn transfer_speed_limit(transfers: State<'_, TransferManager>) -> u64 {
+    transfers.speed_limit()
+}
+
+#[tauri::command]
+pub fn transfer_set_speed_limit(transfers: State<'_, TransferManager>, store: State<'_, std::sync::Arc<Store>>, bytes_per_sec: u64) -> NexusResult<()> {
+    store.set_setting(SPEED_LIMIT, &bytes_per_sec.to_string())?;
+    transfers.set_speed_limit(bytes_per_sec);
+    Ok(())
+}
+
+/// Move a waiting transfer in the queue: -1 is one place earlier.
+#[tauri::command]
+pub fn transfer_reorder(transfers: State<'_, TransferManager>, id: u64, by: i32) -> NexusResult<()> {
+    transfers.reorder(id, by)
+}
+
 // ---- Bookmarks ---------------------------------------------------------------
 
 use crate::db::{Bookmark, Store};

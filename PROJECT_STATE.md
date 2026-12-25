@@ -1,6 +1,6 @@
 # NEXUS — Project State
 
-_Last updated: 2026-12-24 · Version 0.2.1. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
+_Last updated: 2026-12-24 · Version 0.3.0. Phases 1–8 built. The plan from here is in DEVELOPMENT_ROADMAP.md; what works is in FEATURE_STATUS.md._
 
 ## Summary
 
@@ -110,7 +110,7 @@ See ARCHITECTURE.md. Additions this phase:
 - `instance.rs` (one process per sign-in), `clipboard.rs` (`CF_HDROP`), release profile `panic = "unwind"`.
 - Undo added after 0.2.0 was built: `undo.rs`, `recycle_bin.rs`, `src/stores/undo.ts`.
 - Drag and drop with other programs: `drag.rs` (uses the `windows` and `webview2-com` versions Tauri already brings).
-- Tests: Rust **156 passed**, 5 ignored; vitest **80 passed**; `tsc` clean.
+- Tests: Rust **159 passed**, 5 ignored; vitest **82 passed**; `tsc` clean.
 
 ## Tests (2026-12-21, end of Phase 8 + Phase 4 follow-ups)
 

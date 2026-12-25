@@ -846,6 +846,8 @@ mod tests {
             warnings: vec![],
             conflict: None,
             message: None,
+            queue_place: None,
+            retry_items: 0,
             created_at: 1000,
             finished_at: Some(2000),
         };

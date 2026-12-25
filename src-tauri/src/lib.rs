@@ -143,6 +143,9 @@ pub fn run() {
             if let Some(mode) = app.state::<Arc<db::Store>>().get_setting(commands::VERIFY_MODE).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()) {
                 transfers.set_verify_mode(mode);
             }
+            if let Some(limit) = app.state::<Arc<db::Store>>().get_setting(commands::SPEED_LIMIT).ok().flatten().and_then(|s| s.parse().ok()) {
+                transfers.set_speed_limit(limit);
+            }
             let undo_app = app.handle().clone();
             transfers.undo_log().on_change(move |state| {
                 let _ = undo_app.emit("undo://changed", state);
@@ -249,6 +252,9 @@ pub fn run() {
             commands::transfer_pause,
             commands::transfer_resolve_conflict,
             commands::transfer_retry,
+            commands::transfer_reorder,
+            commands::transfer_speed_limit,
+            commands::transfer_set_speed_limit,
             commands::transfer_clear_finished,
             commands::clipboard_write_files,
             commands::clipboard_read_files,

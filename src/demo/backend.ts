@@ -713,6 +713,11 @@ export function createBackend(emit: (event: string, payload: unknown) => void, p
     transfer_pause: (a) => transfers.pause(a.id, a.paused),
     transfer_resolve_conflict: (a) => transfers.resolve(a.id, a.action, a.applyToRemaining),
     transfer_retry: (a) => transfers.retry(a.id),
+    transfer_reorder: (a) => transfers.reorder(a.id, a.by),
+    transfer_speed_limit: () => transfers.limit,
+    transfer_set_speed_limit: (a) => {
+      transfers.limit = a.bytesPerSec;
+    },
     transfer_clear_finished: () => transfers.clearFinished(),
     // The page can't reach the Windows clipboard; copy and paste work inside the demo.
     clipboard_read_files: () => ({ sequence: 0, files: null }),

@@ -55,6 +55,11 @@ Menu/shortcut/drop → `actions.startTransfer` → `transfer_start` → `Transfe
 dialog, toasts, listing refresh. A conflict pauses the job until the user decides; nothing is
 overwritten without that decision.
 
+The queue is an ordered list with two places (`start_waiting`). A paused transfer that hasn't started keeps its place
+without holding up the others; one that is cancelled before its turn leaves at once. The speed limit is one shared
+clock (`throttle`) for all copies and moves, read-back included; compressing isn't limited. A transfer remembers the
+items it couldn't do (`Failed`), and Retry runs only those when they are all that is missing; otherwise it starts over.
+
 Safety rules every provider follows: `Vfs::rename` without `replace` must fail when the target exists;
 `sync_file` runs before a source is deleted or a file is replaced; a move that copies is read back and compared
 (SHA-256) unless the user turned that off; a source whose size or date changed while it was read fails the item.

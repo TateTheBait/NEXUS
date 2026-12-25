@@ -36,7 +36,17 @@ interface Running {
   /** Kept for what the user started. */
   record?: Record;
   again?: Again;
+  begin?: () => Promise<void>;
+  failed: Failed;
+  /** Only these, from an earlier transfer. */
+  only?: Failed;
 }
+/** What a transfer couldn't do, and a move's folders that weren't empty yet. */
+interface Failed {
+  items: { src: string; dst: string }[];
+  dirs: string[];
+}
+const nothing = (): Failed => ({ items: [], dirs: [] });
 class Cancelled extends Error {}
 
 export class DemoTransfers {
@@ -44,6 +54,10 @@ export class DemoTransfers {
   private next = 0;
   history: HistoryEntry[] = [];
   verify: VerifyMode = "moves";
+  /** Bytes per second for all together, 0 for no limit. */
+  limit = 0;
+  private waiting: Running[] = [];
+  private free = 2;
 
   constructor(
     private space: (providerId: string) => Space,
@@ -57,6 +71,47 @@ export class DemoTransfers {
   ) {}
 
   list = () => [...this.jobs.values()].map((r) => structuredClone(r.job));
+
+  private enqueue(r: Running, src: Space, dst: Space) {
+    this.jobs.set(r.job.id, r);
+    r.begin = () => this.run(r, src, dst);
+    this.waiting.push(r);
+    this.update(r);
+    this.startWaiting();
+  }
+
+  /** In order; paused ones keep their place but don't hold up the others. */
+  private startWaiting() {
+    while (this.free > 0) {
+      const at = this.waiting.findIndex((r) => r.job.status !== "paused");
+      if (at < 0) break;
+      const [r] = this.waiting.splice(at, 1);
+      this.free--;
+      r!.job.queuePlace = null;
+      void r!.begin!().finally(() => {
+        this.free++;
+        this.startWaiting();
+      });
+    }
+    this.numberQueue();
+  }
+
+  private numberQueue() {
+    this.waiting.forEach((r, i) => {
+      if (r.job.queuePlace === i + 1) return;
+      r.job.queuePlace = i + 1;
+      this.update(r);
+    });
+  }
+
+  reorder(id: number, by: number) {
+    const r = this.get(id);
+    const at = this.waiting.indexOf(r);
+    if (at < 0) throw fail("unsupported", "This transfer is not waiting in the queue any more.");
+    this.waiting.splice(at, 1);
+    this.waiting.splice(Math.max(0, Math.min(this.waiting.length, at + by)), 0, r);
+    this.numberQueue();
+  }
 
   start(kind: TransferKind, providerId: string, sources: string[], destProvider: string, destination: string, policy: ConflictPolicy, byUser = false): number {
     if (kind === "remove") throw fail("unsupported", "Copies are only removed by undoing them.");
@@ -79,13 +134,11 @@ export class DemoTransfers {
     const job: TransferJob = {
       id: ++this.next, kind, undo: false, providerId, destinationProviderId: destProvider, sources, destination, policy, status: "queued",
       totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, readBackFiles: 0, checking: false, skippedFiles: 0, resumedFiles: 0,
-      current: null, bytesPerSec: 0, errors: [], warnings: [], conflict: null, message: null, createdAt: Date.now(), finishedAt: null,
+      current: null, bytesPerSec: 0, errors: [], warnings: [], conflict: null, message: null, queuePlace: null, retryItems: 0, createdAt: Date.now(), finishedAt: null,
     };
-    const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1 };
+    const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1, failed: nothing() };
     if (byUser && kind !== "compress") r.record = newRecord(job);
-    this.jobs.set(job.id, r);
-    this.update(r);
-    void this.run(r, src, dst);
+    this.enqueue(r, src, dst);
     return job.id;
   }
 
@@ -102,13 +155,11 @@ export class DemoTransfers {
     const dst = this.space(e.destinationProviderId);
     const job: TransferJob = {
       ...structuredClone(from), ...e, sources: [...e.sources], id: ++this.next, undo: again.back, policy: "ask", status: "queued",
-      totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, readBackFiles: 0, skippedFiles: 0, errors: [], warnings: [], message: null, createdAt: Date.now(), finishedAt: null,
+      totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, readBackFiles: 0, skippedFiles: 0, errors: [], warnings: [], message: null, queuePlace: null, retryItems: 0, createdAt: Date.now(), finishedAt: null,
     };
     // Doing a copy again needs the first job's folders, not those of the job that removed it.
-    const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1, again, record: newRecord(what === "remove_copies" ? from : job) };
-    this.jobs.set(job.id, r);
-    this.update(r);
-    void this.run(r, src, dst);
+    const r: Running = { job, cancelled: false, decide: null, owed: 0, rate: 1, failed: nothing(), again, record: newRecord(what === "remove_copies" ? from : job) };
+    this.enqueue(r, src, dst);
     return job.id;
   }
 
@@ -190,14 +241,21 @@ export class DemoTransfers {
     const r = this.get(id);
     r.cancelled = true;
     r.decide?.("cancel");
+    const at = this.waiting.indexOf(r);
+    if (at < 0) return;
+    this.waiting.splice(at, 1);
+    r.job.status = "cancelled";
+    this.finish(r);
+    this.numberQueue();
   }
   pause(id: number, paused: boolean) {
     const r = this.get(id);
     if (isFinished(r.job.status)) throw fail("unsupported", "This transfer has already finished.");
     if (r.job.status === "awaiting_conflict") return;
-    r.job.status = paused ? "paused" : "running";
+    r.job.status = paused ? "paused" : this.waiting.includes(r) ? "queued" : "running";
     r.job.bytesPerSec = 0;
     this.update(r);
+    if (!paused) this.startWaiting();
   }
   resolve(id: number, action: ConflictAction, rest: boolean) {
     const r = this.get(id);
@@ -206,8 +264,18 @@ export class DemoTransfers {
     r.decide(action);
   }
   retry(id: number) {
-    const { job, again, record } = this.get(id);
+    const { job, again, record, failed, only } = this.get(id);
     if (!isFinished(job.status) || job.status === "completed") throw fail("unsupported", "Only failed, cancelled or partially completed transfers can be retried.");
+    // Only what failed: files that arrived are left alone and not asked about.
+    const what = job.retryItems > 0 ? failed : only;
+    if (what) {
+      const next: TransferJob = {
+        ...structuredClone(job), sources: what.items.map((i) => i.src), id: ++this.next, status: "queued",
+        totalBytes: 0, doneBytes: 0, totalFiles: 0, doneFiles: 0, verifiedFiles: 0, readBackFiles: 0, skippedFiles: 0, errors: [], warnings: [], message: null, retryItems: 0, createdAt: Date.now(), finishedAt: null,
+      };
+      this.enqueue({ job: next, cancelled: false, decide: null, owed: 0, rate: 1, failed: nothing(), only: what, record: record && newRecord(next) }, this.space(job.providerId), this.space(job.destinationProviderId));
+      return next.id;
+    }
     if (again) return this.replay(again);
     return this.start(job.kind, job.providerId, job.sources, job.destinationProviderId, job.destination, "ask", !!record);
   }
@@ -219,15 +287,17 @@ export class DemoTransfers {
   private async spend(r: Running, bytes: number) {
     let left = bytes;
     do {
-      const step = Math.min(left, r.rate / 10 - r.owed);
+      const running = [...this.jobs.values()].filter((x) => x.job.status === "running").length;
+      const rate = this.limit && this.pace ? Math.min(r.rate, this.limit / Math.max(1, running)) : r.rate;
+      const step = Math.max(0, Math.min(left, rate / 10 - r.owed));
       left -= step;
       r.owed += step;
       r.job.doneBytes += step;
-      if (r.owed >= r.rate / 10) {
+      if (r.owed >= rate / 10 - 1e-6) {
         r.owed = 0;
         if (this.pace) await sleep(100 * this.pace);
         while (r.job.status === "paused" && !r.cancelled) await sleep(100);
-        r.job.bytesPerSec = r.rate;
+        r.job.bytesPerSec = rate;
         if (!r.cancelled) this.update(r);
       }
       if (r.cancelled) throw new Cancelled();
@@ -276,7 +346,13 @@ export class DemoTransfers {
       else if (r.again?.what === "remove_copies") await this.removeCopies(r, r.again.rec, src);
       else if (r.again) await this.copyAgain(r, r.again.rec, src, dst);
       else if (job.kind === "compress") await this.compress(r, nodes, src, dst);
-      else {
+      else if (r.only) {
+        for (const { src: from, dst: to } of r.only.items) {
+          const n = src.find(from);
+          if (n) await this.item(r, src, n, dst, this.ensureDir(r, dst, parentOf(to)!), baseName(to));
+        }
+        this.dropEmpty(r, src, [...r.only.dirs].reverse());
+      } else {
         const dir = dst.getDir(job.destination);
         for (const n of nodes) await this.item(r, src, n, dst, dir);
       }
@@ -289,6 +365,20 @@ export class DemoTransfers {
         job.message = (e as { message?: string }).message ?? String(e);
       }
     }
+    if (job.status !== "cancelled" && r.failed.items.length === job.errors.length && (!r.again || r.again.what === "copy_again")) job.retryItems = r.failed.items.length;
+    this.finish(r);
+  }
+
+  private itemFailed(r: Running, path: string, dst: Space, dir: DemoNode, name: string, message: string) {
+    const folder = dst.pathOf(dir);
+    const sep = folder.includes("\\") ? "\\" : "/";
+    r.failed.items.push({ src: path, dst: folder.endsWith(sep) ? folder + name : folder + sep + name });
+    r.job.errors.push({ path, message });
+  }
+
+  private finish(r: Running) {
+    const { job } = r;
+    job.queuePlace = null;
     const rec = r.record;
     if (rec && (rec.pairs.length || rec.copies.length || rec.removed.length || (job.kind === "copy" && rec.created.length))) this.onRecord(rec, job.kind, r.again);
     job.doneBytes = Math.round(job.doneBytes);
@@ -318,7 +408,7 @@ export class DemoTransfers {
       existing = undefined;
     }
     if (existing && existing.dir !== n.dir) {
-      job.errors.push({ path, message: `"${n.name}" already exists there as a ${existing.dir ? "folder" : "file"}.` });
+      this.itemFailed(r, path, dst, dir, as, `"${n.name}" already exists there as a ${existing.dir ? "folder" : "file"}.`);
       return;
     }
     if (n.dir) {
@@ -349,11 +439,11 @@ export class DemoTransfers {
         src.detach(n);
         record?.removed.push(path);
         this.changed(from);
-      }
+      } else if (job.kind === "move") r.failed.dirs.push(path);
       return;
     }
     if (!this.readable(job.providerId, n)) {
-      job.errors.push({ path, message: "This file is protected. Enter the archive's password first." });
+      this.itemFailed(r, path, dst, dir, as, "This file is protected. Enter the archive's password first.");
       return;
     }
     if (existing) {

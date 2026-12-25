@@ -31,7 +31,7 @@ Result of an audit of everything that replaces or deletes files.
 - [x] A damaged file can't crash the app; only one NEXUS runs at a time
 - [ ] Hand checks by the owner: password and passphrase prompts, drag and drop, tab drag-out, a NAS
 
-## 0.3 — Everyday file manager (next)
+## 0.3 — Everyday file manager (built, being checked)
 
 What people coming from Explorer or a two-pane manager miss first.
 
@@ -42,9 +42,10 @@ What people coming from Explorer or a two-pane manager miss first.
 - [x] Drag files in from Explorer and out to other programs
 - [x] Rename many files at once, with a preview (F2 on a selection)
 - [x] Space bar preview, and a command palette (Ctrl+Shift+P) for every action
-- [ ] Transfers: reorder the queue, a speed limit, and a retry of only the failed files
+- [x] Transfers: reorder the queue, a speed limit, and a retry of only the failed files
+- [ ] Hand checks by the owner in the desktop app: undo and redo, renaming many, Space, the palette, the queue
 
-## 0.4 — More places
+## 0.4 — More places (next)
 
 One provider at a time, each finished before the next: same safety tests, same capability report.
 

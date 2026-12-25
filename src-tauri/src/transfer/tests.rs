@@ -664,3 +664,102 @@ async fn a_source_that_changes_while_it_is_moved_is_kept() {
     assert_eq!(fs::read_to_string(&src).unwrap(), "newer");
     assert!(walk(&dst).is_empty(), "no copy or partial file is left");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_queue_can_be_reordered_paused_and_cancelled() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let log = Arc::new(Mutex::new(vec![]));
+    let seen = log.clone();
+    let emit = move |s: &JobSnapshot| {
+        if s.status == JobStatus::Completed {
+            seen.lock().unwrap().push(s.id);
+        }
+    };
+    let m = TransferManager::new(Arc::new(emit), 1, Arc::new(|_: &str| Ok(Arc::new(vfs::LocalFs) as Arc<dyn vfs::Vfs>)));
+    let start = |n: &str| {
+        fs::write(d.path().join(n), n).unwrap();
+        m.start(TransferKind::Copy, "local", vec![s(&d.path().join(n))], "local", &s(&out), ConflictPolicy::Ask).unwrap()
+    };
+    fs::write(out.join("first"), "in the way").unwrap();
+    let first = start("first");
+    wait_conflict(&m, first).await; // holds the only place
+    let [a, b, c, e] = ["a", "b", "c", "e"].map(start);
+    let places = || [a, b, c, e].map(|id| m.get(id).unwrap().queue_place);
+    assert_eq!(places(), [Some(1), Some(2), Some(3), Some(4)]);
+    m.reorder(c, -1).unwrap();
+    m.reorder(a, 99).unwrap();
+    assert_eq!(places(), [Some(4), Some(2), Some(1), Some(3)]);
+    assert!(m.reorder(first, 1).is_err(), "it has started");
+
+    m.cancel(b).unwrap();
+    assert_eq!(m.get(b).unwrap().status, JobStatus::Cancelled, "at once, not when its turn comes");
+    m.set_paused(c, true).unwrap();
+    assert_eq!(places(), [Some(3), None, Some(1), Some(2)]);
+
+    m.resolve_conflict(first, ConflictAction::Replace, false).unwrap();
+    wait(&m, e).await;
+    wait(&m, a).await;
+    assert_eq!(m.get(c).unwrap().status, JobStatus::Paused, "a paused one doesn't hold up the others");
+    m.set_paused(c, false).unwrap();
+    wait(&m, c).await;
+    assert_eq!(*log.lock().unwrap(), [first, e, a, c]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_speed_limit_holds_and_can_be_lifted() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("out");
+    fs::create_dir(&out).unwrap();
+    for n in ["a", "b", "big"] {
+        fs::write(d.path().join(n), vec![1u8; if n == "big" { 50_000_000 } else { 100_000 }]).unwrap();
+    }
+    let m = mgr();
+    let start = |n: &str| m.start(TransferKind::Copy, "local", vec![s(&d.path().join(n))], "local", &s(&out), ConflictPolicy::Ask).unwrap();
+    m.set_speed_limit(200_000);
+    let t = Instant::now();
+    let (a, b) = (start("a"), start("b"));
+    wait(&m, a).await;
+    wait(&m, b).await;
+    let took = t.elapsed().as_secs_f64();
+    assert!((0.9..3.0).contains(&took), "both together: {took}");
+    let big = start("big");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(m.get(big).unwrap().done_bytes < 1_000_000);
+    m.set_speed_limit(0);
+    assert_eq!(wait(&m, big).await.status, JobStatus::Completed);
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_does_only_what_failed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("out");
+    fs::create_dir(&out).unwrap();
+    // Merging with an existing folder, so the move goes file by file.
+    for kind in [TransferKind::Copy, TransferKind::Move] {
+        let tree = d.path().join("tree");
+        fs::create_dir_all(tree.join("sub")).unwrap();
+        fs::create_dir_all(out.join("tree")).unwrap();
+        for n in ["a", "sub/held", "sub/z"] {
+            fs::write(tree.join(n), n).unwrap();
+        }
+        let m = mgr();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(tree.join("sub/held")).unwrap();
+        let id = m.start_by_user(kind, "local", vec![s(&tree)], "local", &s(&out), ConflictPolicy::Ask).unwrap();
+        let r = wait(&m, id).await;
+        assert_eq!((r.status, r.done_files, r.retry_items), (JobStatus::CompletedWithErrors, 2, 1), "{r:?}");
+        let r = wait(&m, m.retry(id).unwrap()).await;
+        assert_eq!((r.status, r.total_files, r.retry_items), (JobStatus::Failed, 1, 1), "{r:?}");
+        drop(held);
+        // Without asking about the files that arrived.
+        let r = wait(&m, m.retry(r.id).unwrap()).await;
+        assert_eq!((r.status, r.total_files, r.done_files), (JobStatus::Completed, 1, 1), "{r:?}");
+        assert_eq!(fs::read_to_string(out.join("tree/sub/held")).unwrap(), "sub/held");
+        assert_eq!(tree.exists(), kind == TransferKind::Copy, "a move leaves no empty folders");
+        assert_eq!(m.undo_log().state().undo.unwrap().label, format!("{} of \"held\"", if kind == TransferKind::Copy { "copy" } else { "move" }));
+        fs::remove_dir_all(out.join("tree")).unwrap();
+    }
+}

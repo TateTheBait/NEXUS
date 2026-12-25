@@ -21,7 +21,7 @@ across local drives, network shares, remote servers, cloud storage and archives 
   password / key / SSH-agent sign-in, two-factor questions (one-time codes), Unix permissions, free
   space. Passwords only in Windows Credential Manager
 - Copy, move, rename, delete (Recycle Bin), new folder, bookmarks; one verified transfer queue with
-  conflicts, pause, cancel and retry; moves are read back and compared before the original is deleted
+  conflicts, pause, cancel, an order you can change, a speed limit, and a retry of only what failed; moves are read back and compared before the original is deleted
 - Copy, cut and paste files between NEXUS and Windows Explorer
 - Drag files to and from Explorer and other programs
 - Space bar preview, and a command palette (Ctrl+Shift+P) for every action

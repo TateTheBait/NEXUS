@@ -31,7 +31,6 @@ use vfs::{VKind, VStat, Vfs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -148,6 +147,10 @@ pub struct JobSnapshot {
     pub warnings: Vec<ItemIssue>,
     pub conflict: Option<Conflict>,
     pub message: Option<String>,
+    /// Place in the queue while it waits for its turn, from 1.
+    pub queue_place: Option<u32>,
+    /// Retry does only these failed items again; 0 = the whole transfer.
+    pub retry_items: u64,
     pub created_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -166,6 +169,7 @@ struct JobEntry {
     snap: JobSnapshot,
     ctl: Arc<JobControl>,
     origin: Origin,
+    failed: Option<Arc<Failed>>,
 }
 
 /// Who asked for a transfer.
@@ -174,6 +178,29 @@ enum Origin {
     User,
     Other,
     Replay(Again),
+    /// The failed part of an earlier transfer.
+    Retry { what: Arc<Failed>, by_user: bool },
+}
+
+/// What a transfer couldn't do.
+#[derive(Debug, Default)]
+struct Failed {
+    /// (source, destination)
+    items: Vec<(String, String)>,
+    /// A move's source folders that weren't empty yet, deepest first.
+    dirs: Vec<String>,
+}
+
+/// Transfers waiting for their turn, in order.
+struct Queue {
+    free: usize,
+    waiting: VecDeque<Waiting>,
+}
+
+struct Waiting {
+    id: u64,
+    ctl: Arc<JobControl>,
+    run: Box<dyn FnOnce() + Send>,
 }
 
 /// An undo or redo that runs as a transfer.
@@ -241,8 +268,14 @@ const MAX_UNDO_PAIRS: usize = 200_000;
 struct Inner {
     jobs: Mutex<Vec<JobEntry>>,
     next_id: AtomicU64,
-    slots: Arc<Semaphore>,
+    queue: Mutex<Queue>,
     emit: Emitter,
+    /// Held from taking a snapshot to sending it, so an older one never arrives last.
+    emitting: Mutex<()>,
+    /// Bytes per second for all transfers together; 0 = no limit.
+    limit: AtomicU64,
+    /// When the next bytes may be transferred, under a limit.
+    next_bytes: Mutex<Instant>,
     resolve: Resolver,
     verify: Mutex<VerifyMode>,
     undo: UndoLog,
@@ -284,8 +317,11 @@ impl TransferManager {
             inner: Arc::new(Inner {
                 jobs: Mutex::new(Vec::new()),
                 next_id: AtomicU64::new(1),
-                slots: Arc::new(Semaphore::new(concurrency.max(1))),
+                queue: Mutex::new(Queue { free: concurrency.max(1), waiting: VecDeque::new() }),
                 emit,
+                emitting: Mutex::new(()),
+                limit: AtomicU64::new(0),
+                next_bytes: Mutex::new(Instant::now()),
                 resolve,
                 verify: Mutex::new(VerifyMode::default()),
                 undo: UndoLog::default(),
@@ -302,6 +338,43 @@ impl TransferManager {
         *self.inner.verify.lock().unwrap() = mode;
     }
 
+    pub fn speed_limit(&self) -> u64 {
+        self.inner.limit.load(Ordering::Relaxed)
+    }
+
+    /// Bytes per second for all transfers together, 0 for no limit. Applies at once.
+    pub fn set_speed_limit(&self, limit: u64) {
+        self.inner.limit.store(limit, Ordering::Relaxed);
+        *self.inner.next_bytes.lock().unwrap() = Instant::now();
+    }
+
+    /// Wait as long as these bytes should take under the limit.
+    fn throttle(&self, bytes: usize, ctl: &JobControl) {
+        let limit = self.speed_limit();
+        if limit == 0 {
+            return;
+        }
+        let until = {
+            let mut next = self.inner.next_bytes.lock().unwrap();
+            *next = (*next).max(Instant::now()) + Duration::from_secs_f64(bytes as f64 / limit as f64);
+            *next
+        };
+        while !ctl.cancel.load(Ordering::Relaxed) && self.speed_limit() == limit {
+            match until.checked_duration_since(Instant::now()) {
+                Some(d) if !d.is_zero() => std::thread::sleep(d.min(Duration::from_millis(100))),
+                _ => break,
+            }
+        }
+    }
+
+    /// How much to read at once: little enough for a limit to give an even speed.
+    fn chunk(&self) -> usize {
+        match self.speed_limit() {
+            0 => 1 << 20,
+            n => (n / 8).clamp(16 << 10, 1 << 20) as usize,
+        }
+    }
+
     pub fn list(&self) -> Vec<JobSnapshot> {
         self.inner.jobs.lock().unwrap().iter().map(|j| j.snap.clone()).collect()
     }
@@ -311,6 +384,7 @@ impl TransferManager {
     }
 
     fn update(&self, id: u64, emit: bool, f: impl FnOnce(&mut JobSnapshot)) {
+        let _sending = emit.then(|| self.inner.emitting.lock().unwrap());
         let snap = {
             let mut jobs = self.inner.jobs.lock().unwrap();
             let Some(j) = jobs.iter_mut().find(|j| j.snap.id == id) else { return };
@@ -459,30 +533,82 @@ impl TransferManager {
             warnings: vec![],
             conflict: None,
             message: None,
+            queue_place: None,
+            retry_items: 0,
             created_at: now_ms(),
             finished_at: None,
         };
         let ctl = Arc::new(JobControl { cancel: AtomicBool::new(false), paused: AtomicBool::new(false), conflict_tx: Mutex::new(None) });
-        self.inner.jobs.lock().unwrap().push(JobEntry { snap: snap.clone(), ctl: ctl.clone(), origin: origin.clone() });
-        (self.inner.emit)(&snap);
+        self.inner.jobs.lock().unwrap().push(JobEntry { snap: snap.clone(), ctl: ctl.clone(), origin: origin.clone(), failed: None });
+        self.update(id, true, |_| {});
 
         let me = self.clone();
-        let slots = self.inner.slots.clone();
+        let job_ctl = ctl.clone();
         // Tauri's runtime handle works from any thread, including the main thread
         // that synchronous commands run on (tokio::spawn would panic there).
-        tauri::async_runtime::spawn(async move {
-            let Ok(_permit) = slots.acquire_owned().await else { return };
-            if ctl.cancel.load(Ordering::Relaxed) {
-                me.finish(id, JobStatus::Cancelled, None);
-                return;
-            }
-            let runner = me.clone();
-            let res = tauri::async_runtime::spawn_blocking(move || Runner::new(runner, id, ctl, kind, src_fs, srcs, dst_fs, dest, policy, origin).run()).await;
-            if let Err(e) = res {
-                me.finish(id, JobStatus::Failed, Some(format!("The transfer stopped unexpectedly: {e}")));
-            }
+        let run = Box::new(move || {
+            tauri::async_runtime::spawn(async move {
+                let runner = me.clone();
+                let res = tauri::async_runtime::spawn_blocking(move || Runner::new(runner, id, job_ctl, kind, src_fs, srcs, dst_fs, dest, policy, origin).run()).await;
+                if let Err(e) = res {
+                    me.finish(id, JobStatus::Failed, Some(format!("The transfer stopped unexpectedly: {e}")));
+                }
+                me.inner.queue.lock().unwrap().free += 1;
+                me.start_waiting();
+            });
         });
+        self.inner.queue.lock().unwrap().waiting.push_back(Waiting { id, ctl, run });
+        self.start_waiting();
         id
+    }
+
+    /// Start what there is room for, in order. Paused transfers keep their place but don't
+    /// hold up the others.
+    fn start_waiting(&self) {
+        loop {
+            let next = {
+                let mut q = self.inner.queue.lock().unwrap();
+                let at = q.waiting.iter().position(|w| !w.ctl.paused.load(Ordering::Relaxed));
+                match at {
+                    Some(at) if q.free > 0 => {
+                        q.free -= 1;
+                        q.waiting.remove(at).unwrap()
+                    }
+                    _ => break,
+                }
+            };
+            self.update(next.id, false, |s| s.queue_place = None);
+            (next.run)();
+        }
+        self.number_queue();
+    }
+
+    fn number_queue(&self) {
+        let ids: Vec<u64> = self.inner.queue.lock().unwrap().waiting.iter().map(|w| w.id).collect();
+        for (i, id) in ids.into_iter().enumerate() {
+            if self.get(id).is_some_and(|s| s.queue_place != Some(i as u32 + 1)) {
+                // Looked up again under the job lock: its turn may have come meanwhile.
+                self.update(id, true, |s| s.queue_place = self.inner.queue.lock().unwrap().waiting.iter().position(|w| w.id == id).map(|at| at as u32 + 1));
+            }
+        }
+    }
+
+    fn is_waiting(&self, id: u64) -> bool {
+        self.inner.queue.lock().unwrap().waiting.iter().any(|w| w.id == id)
+    }
+
+    /// Move a waiting transfer `by` places back (or, negative, forward) in the queue.
+    pub fn reorder(&self, id: u64, by: i32) -> NexusResult<()> {
+        {
+            let mut q = self.inner.queue.lock().unwrap();
+            let at = q.waiting.iter().position(|w| w.id == id);
+            let at = at.ok_or_else(|| NexusError::new(ErrorKind::Unsupported, "This transfer is not waiting in the queue any more.").op("reorder"))?;
+            let to = (at as i64 + by as i64).clamp(0, q.waiting.len() as i64 - 1) as usize;
+            let w = q.waiting.remove(at).unwrap();
+            q.waiting.insert(to, w);
+        }
+        self.number_queue();
+        Ok(())
     }
 
     fn finish(&self, id: u64, status: JobStatus, message: Option<String>) {
@@ -491,6 +617,7 @@ impl TransferManager {
             s.current = None;
             s.conflict = None;
             s.checking = false;
+            s.queue_place = None;
             s.bytes_per_sec = 0.0;
             if message.is_some() {
                 s.message = message;
@@ -506,6 +633,16 @@ impl TransferManager {
         if let Some(tx) = ctl.conflict_tx.lock().unwrap().take() {
             let _ = tx.send((ConflictAction::Cancel, false));
         }
+        // Not started yet: gone at once, not only when its turn comes.
+        let waiting = {
+            let mut q = self.inner.queue.lock().unwrap();
+            let at = q.waiting.iter().position(|w| w.id == id);
+            at.and_then(|at| q.waiting.remove(at))
+        };
+        if waiting.is_some() {
+            self.finish(id, JobStatus::Cancelled, None);
+            self.number_queue();
+        }
         Ok(())
     }
 
@@ -516,13 +653,17 @@ impl TransferManager {
             return Err(NexusError::new(ErrorKind::Unsupported, "This transfer has already finished.").op("pause"));
         }
         ctl.paused.store(paused, Ordering::Relaxed);
+        let waiting = self.is_waiting(id);
         self.update(id, true, |s| {
             if paused && matches!(s.status, JobStatus::Running | JobStatus::Queued) {
                 s.status = JobStatus::Paused;
             } else if !paused && s.status == JobStatus::Paused {
-                s.status = JobStatus::Running;
+                s.status = if waiting { JobStatus::Queued } else { JobStatus::Running };
             }
         });
+        if !paused {
+            self.start_waiting();
+        }
         Ok(())
     }
 
@@ -543,10 +684,23 @@ impl TransferManager {
         if !s.status.is_finished() || s.status == JobStatus::Completed {
             return Err(NexusError::new(ErrorKind::Unsupported, "Only failed, cancelled or partially completed transfers can be retried.").op("retry"));
         }
-        let origin = self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| j.origin.clone()).unwrap_or(Origin::Other);
-        if let Origin::Replay(again) = origin {
-            return self.replay(again);
+        let (origin, failed) = self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| (j.origin.clone(), j.failed.clone())).unwrap_or((Origin::Other, None));
+        let again = match (origin, failed) {
+            // Only what failed: files that arrived are left alone and not asked about.
+            (Origin::User | Origin::Replay(Again { what: Replay::CopyAgain(_), .. }), Some(what)) => Some((what, true)),
+            (Origin::Other, Some(what)) => Some((what, false)),
+            (Origin::Retry { by_user, .. }, Some(what)) => Some((what, by_user)),
+            (Origin::Retry { what, by_user }, None) => Some((what, by_user)),
+            (Origin::Replay(again), _) => return self.replay(again),
+            _ => None,
+        };
+        if let Some((what, by_user)) = again {
+            let fs = |p: &str| (self.inner.resolve)(p).map_err(|e| e.op("retry"));
+            let ends = Ends { src_fs: fs(&s.provider_id)?, src_provider: s.provider_id.clone(), dst_fs: fs(&s.destination_provider_id)?, dst_provider: s.destination_provider_id.clone() };
+            let sources = what.items.iter().map(|i| i.0.clone()).collect();
+            return Ok(self.launch(s.kind, ends, sources, s.destination.clone(), s.policy, Origin::Retry { what, by_user }));
         }
+        let origin = self.inner.jobs.lock().unwrap().iter().find(|j| j.snap.id == id).map(|j| j.origin.clone()).unwrap_or(Origin::Other);
         // Retrying with Ask means files that already arrived show up as conflicts the user can skip.
         self.start_as(origin, s.kind, &s.provider_id, s.sources.clone(), &s.destination_provider_id, &s.destination, s.policy)
     }
@@ -589,6 +743,7 @@ struct Runner {
     done: Record,
     /// Source and copy of the last copied file, as they were right after.
     copied: Option<(VStat, VStat)>,
+    failed: Failed,
 }
 
 enum Resolution {
@@ -638,6 +793,7 @@ impl Runner {
             origin,
             done: Record::default(),
             copied: None,
+            failed: Failed::default(),
         }
     }
 
@@ -654,6 +810,12 @@ impl Runner {
                 s.errors.push(it)
             }
         });
+    }
+
+    /// An error of one item that Retry can do again by itself.
+    fn fail(&mut self, src: &str, dst: &str, message: String) {
+        self.failed.items.push((src.into(), dst.into()));
+        self.issue(false, src, message);
     }
 
     fn wait_if_paused(&mut self) {
@@ -695,12 +857,28 @@ impl Runner {
         }
         let (status, message) = self.run_steps();
         self.offer_undo();
+        self.keep_failed(status);
         self.mgr.finish(self.id, status, message);
+    }
+
+    /// Retry can be limited to what failed if that is all that is missing.
+    fn keep_failed(&mut self, status: JobStatus) {
+        let failed = std::mem::take(&mut self.failed);
+        let n = failed.items.len();
+        let all = self.mgr.get(self.id).is_some_and(|s| s.errors.len() == n);
+        let undo = matches!(&self.origin, Origin::Replay(Again { what: Replay::MoveBack(_) | Replay::RemoveCopies(_), .. }));
+        if status == JobStatus::Cancelled || n == 0 || !all || undo {
+            return;
+        }
+        if let Some(j) = self.mgr.inner.jobs.lock().unwrap().iter_mut().find(|j| j.snap.id == self.id) {
+            j.failed = Some(Arc::new(failed));
+            j.snap.retry_items = n as u64;
+        }
     }
 
     /// What folder rules do is not recorded.
     fn recording(&self) -> bool {
-        !matches!(self.origin, Origin::Other) && self.done.pairs.len() + self.done.copies.len() <= MAX_UNDO_PAIRS
+        !matches!(self.origin, Origin::Other | Origin::Retry { by_user: false, .. }) && self.done.pairs.len() + self.done.copies.len() <= MAX_UNDO_PAIRS
     }
 
     fn moved(&mut self, src: &str, dst: &str) {
@@ -847,6 +1025,7 @@ impl Runner {
             Origin::Replay(Again { what: Replay::RemoveCopies(record), .. }) => return self.run_remove(&record),
             Origin::Replay(Again { what: Replay::MoveBack(record), .. }) => self.plan_undo(&record),
             Origin::Replay(Again { what: Replay::CopyAgain(record), .. }) => self.plan_copies(&record),
+            Origin::Retry { what, .. } => self.plan_retry(&what),
             _ => self.plan(),
         };
         if self.cancelled() {
@@ -907,7 +1086,7 @@ impl Runner {
                             });
                             self.progress(bytes, true);
                         }
-                        Err(e) => self.issue(false, &src, io_msg(&e, &src)),
+                        Err(e) => self.fail(&src, &dst, io_msg(&e, &src)),
                     }
                 }
                 Step::File { src, dst, size } => {
@@ -923,6 +1102,8 @@ impl Runner {
         for d in std::mem::take(&mut self.moved_dirs) {
             if self.src_fs.remove_dir(&d).is_ok() {
                 self.done.removed_dirs.push(d);
+            } else {
+                self.failed.dirs.push(d);
             }
         }
 
@@ -978,6 +1159,43 @@ impl Runner {
         }
         // Folders the move made go again, if nothing else is in them by then.
         self.moved_dirs.extend(record.created_dirs.iter().rev().cloned());
+        steps
+    }
+
+    /// The steps for what failed before.
+    fn plan_retry(&mut self, failed: &Failed) -> Vec<Step> {
+        let mut steps = vec![];
+        let mut parents = HashSet::new();
+        for (src, dst) in &failed.items {
+            if self.cancelled() {
+                break;
+            }
+            let st = match self.src_fs.lstat(src) {
+                Ok(Some(st)) => st,
+                Ok(None) => {
+                    // A move that did succeed when this was tried before?
+                    if self.kind != TransferKind::Move || !matches!(self.dst_fs.lstat(dst), Ok(Some(_))) {
+                        self.fail(src, dst, "It no longer exists.".into());
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    self.fail(src, dst, io_msg(&e, src));
+                    continue;
+                }
+            };
+            if let Some(dir) = self.dst_fs.parent(dst) {
+                if parents.insert(dir.clone()) && matches!(self.dst_fs.lstat(&dir), Ok(None)) {
+                    steps.push(Step::Mkdir { dst: dir });
+                }
+            }
+            match st.kind {
+                VKind::Dir => self.plan_dir(src, dst, &mut steps),
+                VKind::File => steps.push(Step::File { src: src.clone(), dst: dst.clone(), size: st.size }),
+                _ => self.issue(true, src, "Skipped: it is no longer a regular file.".into()),
+            }
+        }
+        self.moved_dirs.extend(failed.dirs.iter().cloned());
         steps
     }
 
@@ -1037,7 +1255,7 @@ impl Runner {
         let items = match self.src_fs.list(src) {
             Ok(r) => r,
             Err(e) => {
-                self.issue(false, src, io_msg(&e, src));
+                self.fail(src, dst, io_msg(&e, src));
                 return;
             }
         };
@@ -1070,12 +1288,12 @@ impl Runner {
             Ok(None) => return Resolution::Write { dst: dst.to_string(), replace: false },
             Ok(Some(st)) => st,
             Err(e) => {
-                self.issue(false, src, format!("Could not check the destination: {}", io_msg(&e, dst)));
+                self.fail(src, dst, format!("Could not check the destination: {}", io_msg(&e, dst)));
                 return Resolution::Skip;
             }
         };
         if dst_st.kind == VKind::Dir {
-            self.issue(false, src, format!("A folder named \"{dst}\" is in the way of this file."));
+            self.fail(src, dst, format!("A folder named \"{dst}\" is in the way of this file."));
             return Resolution::Skip;
         }
         let action = match self.sticky {
@@ -1153,7 +1371,7 @@ impl Runner {
                     });
                     self.progress(size, true);
                 }
-                Err(e) => self.issue(false, src, io_msg(&e, src)),
+                Err(e) => self.fail(src, dst, io_msg(&e, src)),
             }
             return true;
         }
@@ -1171,7 +1389,7 @@ impl Runner {
                             self.moved(src, &target);
                             self.done.replaced += replace as u64;
                         }
-                        Err(e) => self.issue(false, src, format!("Copied and verified, but the original could not be removed: {}", io_msg(&e, src))),
+                        Err(e) => self.fail(src, dst, format!("Copied and verified, but the original could not be removed: {}", io_msg(&e, src))),
                     }
                 } else if replace {
                     self.done.replaced += 1;
@@ -1182,7 +1400,7 @@ impl Runner {
             }
             Ok(false) => false,
             Err(msg) => {
-                self.issue(false, src, msg);
+                self.fail(src, dst, msg);
                 true
             }
         }
@@ -1261,7 +1479,8 @@ impl Runner {
                 cleanup();
                 return Ok(false);
             }
-            let n = match input.read(&mut buf) {
+            let most = self.mgr.chunk();
+            let n = match input.read(&mut buf[..most]) {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -1286,6 +1505,7 @@ impl Runner {
             }
             written += n as u64;
             self.progress(n as u64, false);
+            self.mgr.throttle(n, &self.ctl);
         }
         drop(input);
         if let Err(e) = out.finish(src_st.modified) {
@@ -1370,9 +1590,13 @@ impl Runner {
             if self.cancelled() {
                 return Ok(false);
             }
-            match r.read(&mut buf) {
+            let most = self.mgr.chunk();
+            match r.read(&mut buf[..most]) {
                 Ok(0) => return Ok(true),
-                Ok(n) => h.update(&buf[..n]),
+                Ok(n) => {
+                    h.update(&buf[..n]);
+                    self.mgr.throttle(n, &self.ctl);
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
